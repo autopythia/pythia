@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +17,7 @@ from unittest import mock
 
 from pythia.interaction import Environment, cli
 from pythia.interaction import _save_lock
-from pythia.interaction._save_lock import LOCK_NAME, adopt, describe, holder, take
+from pythia.interaction._save_lock import LOCK_NAME, adopt, describe, holder, last, take
 from pythia_test.test_interaction_cli import _Model, _Terminal, _answer
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -58,22 +59,37 @@ class SaveLockTests(unittest.TestCase):
     def test_its_holder_says_what_it_is_doing_in_place(self):
         lock = self.take()
         since = holder(self.private)["since"]
-        lock.note(phase="tool: exec_command", retrying=False)
+        lock.note(phase="tool: exec_command", retrying=False, cwd="/work/repo", afk=0)
         owner = holder(self.private)
         self.assertEqual((owner["phase"], owner["retrying"], owner["pid"], owner["since"]),
                          ("tool: exec_command", False, os.getpid(), since))
+        self.assertEqual((owner["cwd"], owner["afk"]), ("/work/repo", 0))
         self.assertEqual(os.stat(self.private / LOCK_NAME).st_size, 512)  # padded, in place
         # A restarted CLI goes on with the line as it was.
         inherited = os.dup(lock.fileno())
         lock.close()
         adopted = adopt(inherited, self.private)
         self.addCleanup(adopted.close)
-        adopted.note(phase="idle")
+        adopted.note(phase="idle", afk=since)
         owner = holder(self.private)
         self.assertEqual((owner["phase"], owner["retrying"], owner["since"]), ("idle", False, since))
+        self.assertEqual((owner["cwd"], owner["afk"]), ("/work/repo", since))
         adopted.close()
         adopted.note(phase="sampling")  # once it's let go, nothing
         self.assertIsNone(holder(self.private))
+        # The line stays, which says what the last holder said, such as where it worked.
+        self.assertEqual({name: last(self.private)[name] for name in ("phase", "cwd", "afk")},
+                         {"phase": "idle", "cwd": "/work/repo", "afk": since})
+
+    def test_a_note_that_makes_no_sense_isn_t_said(self):
+        self.assertIsNone(last(self.private))  # no lock file yet
+        lock = self.take()
+        lock.note(cwd="/" + "x" * 256, afk=-1, phase=7)
+        written = json.loads((self.private / LOCK_NAME).read_bytes())
+        self.assertEqual(set(written), {"program", "pid", "node", "boot", "since"})
+        lock.note(cwd="/" + "x" * 255, afk=0)
+        owner = holder(self.private)
+        self.assertEqual((owner["cwd"], owner["afk"]), ("/" + "x" * 255, 0))
 
     def test_another_process_holds_it_until_it_ends(self):
         environment = {**os.environ, "PYTHONPATH": os.pathsep.join(

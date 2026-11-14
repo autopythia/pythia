@@ -6,9 +6,11 @@ held means that a CLI runs on the save, and one that's free, that none does,
 though one may have crashed there. A reboot keeps it, as the restarted CLI
 inherits its descriptor (``adopt``). The file holds a line of JSON that names
 the holder: the program, its PID, the node, the kernel's boot ID, and when it
-took the lock (``describe``); and what the CLI is doing, as it changes, its
-``phase`` and whether an automatic retry is under way (``retrying``), which
-the CLI rewrites in place (``SaveLock.note``). ``1`` is the root context's
+took the lock (``describe``); where it works (``cwd``); and what the CLI is
+doing, as it changes, its ``phase``, whether an automatic retry is under way
+(``retrying``), and since when its user is away (``afk``), or 0, which the
+CLI rewrites in place (``SaveLock.note``). The line stays once the lock is let
+go, and says what the last holder said (``last``). ``1`` is the root context's
 number, as the contexts plan names the file. A save in the original format
 has no private directory, and no lock.
 
@@ -52,7 +54,7 @@ _MAX_LINE = 4096
 _LINE_BYTES = 512
 # A holder's fields, each with its kind.
 _FIELDS = {"program": str, "pid": int, "node": str, "boot": str, "since": float,
-           "phase": str, "retrying": bool}
+           "phase": str, "retrying": bool, "cwd": str, "afk": float}
 _FLAGS = os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
 _BUSY = (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK)
 
@@ -76,8 +78,10 @@ class SaveLock:
 
     def note(self, **fields) -> None:
         """Say more in the holder's line, such as what the CLI is doing, in place of what
-        it said; at best: a line that can't be written changes nothing."""
-        owner = {**self.owner, **fields}
+        it said; at best: a line that can't be written changes nothing, and a field that
+        makes no sense, as a path too long, isn't said."""
+        owner = {**self.owner, **{name: value for name, value in fields.items()
+                                  if _sensible(name, value)}}
         if owner != self.owner and self.descriptor >= 0:
             with suppress(OSError):
                 _write(self.descriptor, owner)
@@ -121,6 +125,22 @@ def holder(private) -> Optional[dict]:
         return None
     try:
         return _line(descriptor) if _held(descriptor) else None
+    finally:
+        os.close(descriptor)
+
+
+def last(private) -> Optional[dict]:
+    """The line in the lock file of the save whose private directory is ``private``,
+    whether a CLI holds the lock or not: what its holder says, or what the last one
+    said, with only the fields that make sense, or {} if it can't be read; None if
+    there's no lock file. It takes no lock. Raises ``OSError`` when the file can't be
+    opened."""
+    try:
+        descriptor = os.open(lock_path(private), os.O_RDONLY | _FLAGS)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    try:
+        return _line(descriptor)
     finally:
         os.close(descriptor)
 
@@ -240,4 +260,5 @@ def _sensible(name: str, value) -> bool:
     return isinstance(value, kind)
 
 
-__all__ = ["LOCK_NAME", "SaveLock", "adopt", "describe", "holder", "lock_path", "take"]
+__all__ = ["LOCK_NAME", "SaveLock", "adopt", "describe", "holder", "last", "lock_path",
+           "take"]

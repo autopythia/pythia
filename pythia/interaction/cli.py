@@ -690,9 +690,12 @@ class _UIState:
 
     def note_activity(self) -> None:
         """Say in the save's lock, if this CLI holds it, what the CLI is doing: its
-        phase, and whether an automatic retry is under way."""
+        phase, whether an automatic retry is under way, and since when the user is
+        away (AFK), or 0."""
         if self.lock is not None:
-            self.lock.note(phase=self.phase, retrying=self.auto_retrying)
+            away = None if self.afk is None else self.afk.since
+            self.lock.note(phase=self.phase, retrying=self.auto_retrying,
+                           afk=0 if away is None else away)
 
     def notice(self, text: str) -> None:
         text = text.rstrip("\r\n")
@@ -4260,6 +4263,7 @@ async def _run(
                     state.handle_key(key.key, key.data or "")
                 if state.afk is not None and not state.closing:
                     state.afk.tick(may_enable=_afk_may_enable(state))
+                    state.note_activity()
                 if terminal.closed and state.stop_level != Urgency.PREEMPT:
                     # No one is left to press again: stop and cancel at once.
                     state.request_stop(Urgency.PREEMPT)
@@ -4660,6 +4664,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 raise
             model = None
         cwd = Path(args.cwd).expanduser().resolve()
+        if lock is not None:
+            lock.note(cwd=str(cwd))
         if _icron_enabled(args):
             icron = Icron()
         # The media and ui tools queue in one outbox, under one image cap.

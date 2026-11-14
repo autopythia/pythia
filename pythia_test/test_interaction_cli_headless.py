@@ -20,7 +20,7 @@ from pythia.interaction import (
     ModelResponseError, ModelSample, ModelSampleBoundary, ToolCall, ToolResult, Tools,
     TurnSummary, cli, demo, load_interaction_save, save_interaction_save,
 )
-from pythia.interaction._save_lock import holder, take
+from pythia.interaction._save_lock import holder, last, take
 from pythia.interaction.loop import kernel
 from pythia_test.test_interaction_cli_retry import _rejected
 from pythia.interaction.codex_auth import CodexAuthUnavailable
@@ -134,7 +134,10 @@ class HeadlessCLITests(unittest.TestCase):
         code, _, _, stderr = self.run_main(["--prompt", "hello"], answer)
         self.assertEqual(code, 0, stderr)
         self.assertEqual((seen[0]["program"], seen[0]["pid"]), ("pythia", os.getpid()))
+        # Where it works, --cwd, which the line keeps once it's let go; and no AFK.
+        self.assertEqual((seen[0]["cwd"], seen[0]["afk"]), (str(self.root.resolve()), 0))
         self.assertIsNone(holder(private))  # it let go as it ended
+        self.assertEqual(last(private)["cwd"], str(self.root.resolve()))
         self.assertNotIn("lock", stderr)
 
     def test_its_lock_says_what_it_is_doing(self):

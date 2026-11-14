@@ -3,8 +3,10 @@ doc/cli-auto-plan.md)."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 import json
+import os
 import re
 import unittest
 from unittest import mock
@@ -13,6 +15,7 @@ import warnings
 from pythia.interaction import Icron, IcronError, InteractionConfig, cli
 from pythia.interaction import _cli_afk
 from pythia.interaction._cli_afk import AUTOAFK_USAGE, AUTONOAFK_USAGE, Afk
+from pythia.interaction._save_lock import holder, take
 from pythia.interaction.loop.icron import WAKE_HEADER
 from pythia.interaction.loop.supervision import Yield
 from pythia.interaction.model_catalog import AfkDefaults, AfkWhen, parse_afk_when
@@ -888,6 +891,33 @@ class SessionTests(_IcronControllerCase):
         self.assertEqual(statuses[1], "idle")
         texts = [item.text for item in terminal.items]
         self.assertIn("[cli] afk: off after 1s: you wrote to main.", texts)
+
+    async def test_its_lock_says_since_when_the_user_is_away(self):
+        private = self.directory / "interaction._private"
+        os.mkdir(private, 0o700)
+        lock, _ = take(private)
+        self.addCleanup(lock.close)
+        model = _Model(self.path, _answer("Hello."), _answer("Carrying on."))
+        seen = []
+
+        def away(then):
+            return lambda t: (seen.append(holder(private)["afk"]), then(t))
+
+        def cancel(t):  # as /cron cancel does: AFK ends at a tick, while main is idle
+            text = "\n".join(item.text for item in t.items)
+            self.icron.cancel(re.search(r"\(job (\S+)\)", text).group(1), by="user")
+
+        terminal = _Terminal(_once([
+            (_idle_with("[assistant] Hello."), away(lambda t: t.submit("/afk"))),
+            (lambda t, s: _has(t, "afk: on;"), lambda t: self.advance(1)),
+            (_idle_with("[assistant] Carrying on."), away(cancel)),
+            (lambda t, s: _has(t, "afk: off;"), away(_exit))]))
+        args = cli._build_parser().parse_args(["--prompt", "hello"])
+        environment = cli.Environment((self.icron.tool(),))
+        await asyncio.wait_for(cli._run(model, environment, terminal, args, self.path,
+                                        icron=self.icron, lock=lock), timeout=8)
+        self.assertTrue(terminal.exited)
+        self.assertEqual(seen, [0, NOW, 0])
 
     async def test_a_duration_turns_afk_on_in_a_session(self):
         model = _Model(self.path, _answer("Hello."), _answer("Carrying on."))
