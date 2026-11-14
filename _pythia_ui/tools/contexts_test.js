@@ -734,6 +734,45 @@
       ]
     ],
     [
+      "the panel's parts start open or folded, as the bar's settings say; a fold that the program asks to keep, the host hears",
+      function () {
+        var kept = [];
+        var it = page({
+          aside: true,
+          sections: { starred: true, turns: false },
+          keep_sections: function (starred, turns) {
+            kept.push("keep: starred " + starred + ", turns " + turns);
+          }
+        });
+        answer(it, "/f/page", null, LOG);
+        var before = facts(it, "Sections").concat(facts(it, "Panel"));
+        it.view.send(["Toggled", ["Pins"], false]);
+        return before.concat(kept, facts(it, "Sections"), it.said.slice(1));
+      },
+      [
+        "Sections(True, False)",
+        'Panel(Pins, "Starred", True, True, Side, 0)',
+        'Panel(TurnList, "Turns", True, False, Side, 1)',
+        "keep: starred false, turns false",
+        "Sections(True, False)"
+      ]
+    ],
+    [
+      "without the settings, the panel's parts open, and a fold to keep goes nowhere",
+      function () {
+        var it = page({ aside: true });
+        answer(it, "/f/page", null, LOG);
+        var before = facts(it, "Sections").length + " sections";
+        it.view.send(["Toggled", ["TurnList"], false]);
+        return [before].concat(facts(it, "Panel"), it.said.slice(1));
+      },
+      [
+        "0 sections",
+        'Panel(Pins, "Starred", True, True, Side, 0)',
+        'Panel(TurnList, "Turns", True, True, Side, 1)'
+      ]
+    ],
+    [
       "stars kept while the pins come: the page asks once more, after; pins that can't come, the page says why",
       function () {
         var it = page({

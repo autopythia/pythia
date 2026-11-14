@@ -217,6 +217,15 @@ rel TurnText(n: Int, text: Text) key n
 TurnText(n, head + ": " + title) :- Turn(n, head, title, _), title /= ""
 TurnText(n, head) :- Turn(n, head, "", _)
 
+-- Each part of the panel, Starred and Turns, folds by its arrow, and
+-- opens, as the host says (Sections), for every log; the host keeps what
+-- the reader chooses (KeepSections). Both are open while it says nothing.
+input Sections(starred: Bool, turns: Bool) one
+effect KeepSections(starred: Bool, turns: Bool)
+rel SectionsOpen(starred: Bool, turns: Bool) one
+SectionsOpen(s, t) :- Sections(s, t)
+SectionsOpen(True, True) :- not Sections()
+
 -- Each run open or folded: open as the host says (Opens), or as a jump
 -- reaches into it.
 rel RunOpen(run: Int, open: Bool) key run
@@ -343,13 +352,13 @@ Window(Top, title=t) :- Page(t, items, turnto, begin):
     Label(After, text="couldn't load the later rows: " + why, tone=Error, order=finish * 2 + 1) :- Last(upto), Length(finish), upto < finish, LaterFailed(upto, why)
 
 Hud(Side, place=TopRight) :- Aside(True):
-  Panel(Pins, title="Starred"):
+  Panel(Pins, title="Starred", fold=True, open=s) :- SectionsOpen(s, _):
     Label(NoPins, text="Nothing is starred yet.", tone=Dim) :- not Pin()
     for Pinned(n):
       Label(PinTurn(n), text=words, tone=Dim, order=start * 2 - 1) :- TurnText(n, words), Turn(n, _, _, start)
     for Pin(l, n, tone, label, gist):
       ListRow(PinRow(l), text=label + " " + gist, on=Jump(l), order=l * 2)
-  Panel(TurnList, title="Turns"):
+  Panel(TurnList, title="Turns", fold=True, open=t) :- SectionsOpen(_, t):
     for TurnText(n, words):
       ListRow(TurnRow(n), text=words, on=Visit(n), order=n)
 
@@ -431,6 +440,12 @@ on Starred(Said(l), v):
 
 on Starred(Ent(i), v):
   Star(i, v)
+
+on Toggled(Pins, v):
+  KeepSections(v, t) :- SectionsOpen(_, t)
+
+on Toggled(TurnList, v):
+  KeepSections(s, v) :- SectionsOpen(s, _)
 
 on Toggled(Ent(i), True):
   Asked(i) :- Item(line=i, body=True), not Body(line=i)

@@ -109,15 +109,83 @@ var glui = (function () {
     });
   }
 
+  // A details element, for a widget that folds, which sends Toggled when
+  // it opens or closes; show(open) opens or closes it as `open` says, when
+  // it's made, and whenever `open` changes, but not otherwise, so that it
+  // stays as it was opened or closed in between; and the toggle event that
+  // follows, which a browser fires later, sends nothing, since the program
+  // knows.
+  function folding(w, view) {
+    var it = view.doc.createElement("details");
+    // The `open` last shown in it, or null for none yet; and whether it's
+    // open as `open` made it, until its toggle event comes, or null.
+    var shown = null;
+    var echo = null;
+    it.addEventListener("toggle", function () {
+      var mine = echo !== null && it.open === echo;
+      echo = null;
+      if (!mine) {
+        view.send(["Toggled", w.id, it.open]);
+      }
+    });
+    return {
+      element: it,
+      show: function (open) {
+        if (shown !== open) {
+          shown = open;
+          if (it.open !== open) {
+            echo = open;
+            it.open = open;
+          }
+        }
+      }
+    };
+  }
+
+  // A panel: its title, then its children. With `fold`, it's a details
+  // element (folding), whose summary is its title, after an arrow that
+  // glui.css turns as it opens, as an entry's; its children show when it's
+  // open.
   function panel(w, view) {
     var e = element(view, "section");
-    var title = element(view, "div", "g-panel-title");
+    var name = view.doc.createTextNode("");
+    var arrow = element(view, "span", "g-panel-arrow");
+    arrow.setAttribute("aria-hidden", "true");
     var body = element(view, "div", "g-panel-body");
-    e.appendChild(title);
-    e.appendChild(body);
+    var folds = null;
+    var details = null;
+    // Makes the panel's parts anew, for `fold`, with the same title and
+    // body, the body holding the children still.
+    function build(fold) {
+      e.textContent = "";
+      var title = element(view, fold ? "summary" : "div", "g-panel-title");
+      if (fold) {
+        takesReturn(title);
+        title.appendChild(arrow);
+      }
+      title.appendChild(name);
+      var holder = e;
+      details = null;
+      if (fold) {
+        details = folding(w, view);
+        e.appendChild(details.element);
+        holder = details.element;
+      }
+      holder.appendChild(title);
+      holder.appendChild(body);
+      folds = fold;
+    }
     return made(w, e, body, null, function () {
-      text(title, w.fields.title);
-      return ["g-panel"];
+      if (folds !== w.fields.fold) {
+        build(w.fields.fold);
+      }
+      if (details !== null) {
+        details.show(w.fields.open);
+      }
+      if (name.data !== w.fields.title) {
+        name.data = w.fields.title;
+      }
+      return w.fields.fold ? ["g-panel", "g-fold"] : ["g-panel"];
     });
   }
 
@@ -1145,15 +1213,11 @@ var glui = (function () {
 
   // A log's entry: its mark, label and text, then its children. Its mark
   // links to `to`, if that's one of the host's own paths, as a link does;
-  // and to nothing for "". With `fold`, it's a details element, whose
-  // summary shows the first three, and which sends Toggled when it opens or
-  // closes; its children show when it's open. It opens or closes as `open`
-  // says when it's made, and whenever `open` changes, but not otherwise,
-  // so that it stays as it was opened or closed in between; and the toggle
-  // event that follows, which a browser fires later, sends nothing, since
-  // the program knows. With `star`, a star comes after its mark, a button
-  // that sends Starred, as set or cleared, and that opens or folds nothing;
-  // a starred entry has the class g-starred, which glui.css tints.
+  // and to nothing for "". With `fold`, it's a details element (folding),
+  // whose summary shows the first three; its children show when it's open.
+  // With `star`, a star comes after its mark, a button that sends Starred,
+  // as set or cleared, and that opens or folds nothing; a starred entry has
+  // the class g-starred, which glui.css tints.
   function entry(w, view) {
     var e = element(view, "div");
     var star = element(view, "button", "g-entry-star");
@@ -1175,12 +1239,8 @@ var glui = (function () {
     var gist = element(view, "span", "g-entry-text");
     var body = element(view, "div", "g-entry-body");
     var folds = null;
-    // The details element, with fold; the `open` last shown in it, or null
-    // for none yet; and whether it's open as `open` made it, until its
-    // toggle event comes, or null.
+    // The details element, with fold (folding).
     var details = null;
-    var shown = null;
-    var echo = null;
     // Makes the entry's parts anew, for `fold`, with the same label, mark,
     // text and body, the body holding the children still: its head is its
     // label, its line's mark, its star, if it has one, its arrow, if it
@@ -1205,19 +1265,10 @@ var glui = (function () {
       head.appendChild(gist);
       var holder = e;
       details = null;
-      shown = null;
-      echo = null;
       if (fold) {
-        var it = view.doc.createElement("details");
-        it.addEventListener("toggle", function () {
-          var mine = echo !== null && it.open === echo;
-          echo = null;
-          if (!mine) {
-            view.send(["Toggled", w.id, it.open]);
-          }
-        });
-        e.appendChild(it);
-        holder = details = it;
+        details = folding(w, view);
+        e.appendChild(details.element);
+        holder = details.element;
       }
       holder.appendChild(head);
       holder.appendChild(body);
@@ -1230,12 +1281,8 @@ var glui = (function () {
       text(star, w.fields.starred ? "\u2605" : "\u2606");
       attr(star, "aria-pressed", w.fields.starred ? "true" : "false");
       attr(star, "aria-label", w.fields.starred ? "starred" : "star");
-      if (details !== null && shown !== w.fields.open) {
-        shown = w.fields.open;
-        if (details.open !== shown) {
-          echo = shown;
-          details.open = shown;
-        }
+      if (details !== null) {
+        details.show(w.fields.open);
       }
       var to = w.fields.to;
       text(mark, w.fields.mark);

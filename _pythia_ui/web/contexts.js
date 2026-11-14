@@ -59,6 +59,12 @@ var contexts = (function () {
     ["hidden", "hidden"],
     ["shown", "shown"]
   ];
+  // Whether each part of a log's panel, its starred lines and its turns, is
+  // open, the default, or folded, by its arrow.
+  var SECTION = [
+    ["open", "open"],
+    ["folded", "folded"]
+  ];
   // Whether an assistant's messages show as Markdown writes them, the
   // default, or as written.
   var TEXT = [
@@ -103,6 +109,10 @@ var contexts = (function () {
   //   fact, and o.formatting whether an assistant's messages show as
   //   Markdown writes them, as a Formatting fact, each of which the bar
   //   changes later (boot);
+  // - o.sections, for a log, says whether each part of its panel is open,
+  //   {starred, turns}, as a Sections fact; and o.keep_sections(starred,
+  //   turns), if given, hears what the program asks to keep of them
+  //   (KeepSections), which the host changes in every log (boot);
   // - o.grow, for a log, is the URL of what it gained since it had {lines}
   //   lines; and o.every(tick), if given, calls tick() every few seconds
   //   while the page shows, when a log asks what it gained, and an index its
@@ -186,6 +196,12 @@ var contexts = (function () {
             keepRoot(effect.fields.to, effect.fields.label, effect.fields.tags);
             return;
           }
+          if (effect.name === "KeepSections") {
+            if (o.keep_sections) {
+              o.keep_sections(effect.fields.starred, effect.fields.turns);
+            }
+            return;
+          }
           var ask = asks[effect.name];
           if (ask !== undefined) {
             load(ask, effect.fields[ask.field]);
@@ -207,6 +223,9 @@ var contexts = (function () {
     }
     if (typeof o.formatting === "boolean") {
       settings.push(["+", "Formatting", { markdown: o.formatting }]);
+    }
+    if (typeof o.sections === "object" && o.sections !== null) {
+      settings.push(["+", "Sections", { starred: o.sections.starred, turns: o.sections.turns }]);
     }
     if (settings.length > 0) {
       view.update(settings);
@@ -489,7 +508,7 @@ var contexts = (function () {
   //   a link to either, without a modifier key, shows in its tab instead;
   // - o.get, o.post and o.status, as start() takes them;
   // - o.settings(), what a log's tab starts with: {opening, aside,
-  //   formatting};
+  //   formatting, sections}; and o.keep_sections, as start() takes it;
   // - o.kept, the tabs that the session kept, {tabs: numbers, tab:
   //   number, places: {number: line or "end"}}, and o.open, the number of
   //   the tab to show at first, if a page names one; o.keep_tabs(numbers,
@@ -568,6 +587,8 @@ var contexts = (function () {
         opening: log ? settings.opening : undefined,
         aside: log ? settings.aside : undefined,
         formatting: log ? settings.formatting : undefined,
+        sections: log ? settings.sections : undefined,
+        keep_sections: o.keep_sections,
         facts: urls.facts,
         before: urls.before || null,
         after: urls.after || null,
@@ -1208,6 +1229,8 @@ var contexts = (function () {
       runs: remembered("runs", RUNS, kept.runs),
       panel: remembered("panel", PANEL, kept.panel),
       text: remembered("text", TEXT, kept.text),
+      starred: remembered("starred", SECTION, kept.starred),
+      turns: remembered("turns", SECTION, kept.turns),
       width: rememberedWord("width", WIDTH, kept.width),
       tabs: rememberedWord("tabs", TABS, kept.tabs),
       tab: rememberedWord("tab", TAB, kept.tab)
@@ -1270,6 +1293,30 @@ var contexts = (function () {
         if (tab.n !== 0 && tab.view !== null) {
           f(tab.view);
         }
+      });
+    };
+    // Whether each part of a log's panel is open, as a Sections fact says
+    // it; and what the program asks to keep of them (KeepSections), which
+    // every log shows, and the browser and the server's store keep.
+    var sections = function () {
+      return { starred: chosen.starred === "open", turns: chosen.turns === "open" };
+    };
+    var keepSections = function (starred, turns) {
+      var was = sections();
+      if (was.starred === starred && was.turns === turns) {
+        return;
+      }
+      chosen.starred = starred ? "open" : "folded";
+      chosen.turns = turns ? "open" : "folded";
+      remember("starred", chosen.starred);
+      remember("turns", chosen.turns);
+      keep();
+      var now = sections();
+      logs(function (view) {
+        view.update([
+          ["-", "Sections", was],
+          ["+", "Sections", now]
+        ]);
       });
     };
     menu(settings, "Look", LOOKS, chosen.look, function (value) {
@@ -1437,9 +1484,11 @@ var contexts = (function () {
               return {
                 opening: chosen.runs === "open",
                 aside: chosen.panel === "shown",
-                formatting: chosen.text === "markdown"
+                formatting: chosen.text === "markdown",
+                sections: sections()
               };
             },
+            keep_sections: keepSections,
             title: function (text) {
               document.title = text;
               heads();
@@ -1493,6 +1542,8 @@ var contexts = (function () {
         opening: log ? chosen.runs === "open" : undefined,
         aside: log ? chosen.panel === "shown" : undefined,
         formatting: log ? chosen.text === "markdown" : undefined,
+        sections: log ? sections() : undefined,
+        keep_sections: keepSections,
         grow: html.getAttribute("data-grow"),
         stars: html.getAttribute("data-stars"),
         pins: html.getAttribute("data-pins"),
@@ -1527,5 +1578,5 @@ var contexts = (function () {
     }
   }
 
-  return { start: start, tabs: tabs, placeOf: placeOf, LOOKS: LOOKS, THEMES: THEMES, RUNS: RUNS, PANEL: PANEL, TEXT: TEXT };
+  return { start: start, tabs: tabs, placeOf: placeOf, LOOKS: LOOKS, THEMES: THEMES, RUNS: RUNS, PANEL: PANEL, SECTION: SECTION, TEXT: TEXT };
 })();
