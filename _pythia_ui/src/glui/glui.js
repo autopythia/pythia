@@ -1047,7 +1047,8 @@ var glui = (function () {
   // so that it stays as it was opened or closed in between; and the toggle
   // event that follows, which a browser fires later, sends nothing, since
   // the program knows. With `star`, a star comes after its mark, a button
-  // that sends Starred, as set or cleared, and that opens or folds nothing.
+  // that sends Starred, as set or cleared, and that opens or folds nothing;
+  // a starred entry has the class g-starred, which glui.css tints.
   function entry(w, view) {
     var e = element(view, "div");
     var star = element(view, "button", "g-entry-star");
@@ -1137,7 +1138,8 @@ var glui = (function () {
       attr(mark, "href", to !== "" && own(to) ? to : null);
       text(label_, w.fields.label);
       text(gist, w.fields.text);
-      return ["g-entry"].concat(w.fields.fold ? ["g-fold"] : [], tone(w.fields.tone));
+      return ["g-entry"].concat(w.fields.fold ? ["g-fold"] : [],
+        w.fields.starred ? ["g-starred"] : [], tone(w.fields.tone));
     });
   }
 

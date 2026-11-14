@@ -999,7 +999,7 @@ main.g-window
         a.g-entry-mark href="/c/ui-0?turn=1" "1"
         span.g-entry-text
       div.g-entry-body
-    div.g-entry.g-tone-user
+    div.g-entry.g-starred.g-tone-user
       div.g-entry-head
         span.g-entry-label "[user]"
         a.g-entry-mark href="/c/ui-0?line=2" "2"
@@ -1084,7 +1084,7 @@ main.g-window
         a.g-entry-mark href="/c/ui-0?turn=1" "1"
         span.g-entry-text
       div.g-entry-body
-    div.g-entry.g-tone-user
+    div.g-entry.g-starred.g-tone-user
       div.g-entry-head
         span.g-entry-label "[user]"
         a.g-entry-mark href="/c/ui-0?line=2" "2"
@@ -1100,7 +1100,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1186,7 +1186,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1271,7 +1271,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1357,7 +1357,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1443,7 +1443,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1471,7 +1471,7 @@ main.g-window
               button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
               span.g-entry-text "all of it"
             div.g-entry-body
-    div.g-entry.g-tone-assistant
+    div.g-entry.g-starred.g-tone-assistant
       div.g-entry-head
         span.g-entry-label "[assistant]"
         a.g-entry-mark href="/c/ui-0?line=6" "6"
@@ -1539,7 +1539,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1567,7 +1567,7 @@ main.g-window
               button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
               span.g-entry-text "all of it"
             div.g-entry-body
-    div.g-entry.g-tone-assistant
+    div.g-entry.g-starred.g-tone-assistant
       div.g-entry-head
         span.g-entry-label "[assistant]"
         a.g-entry-mark href="/c/ui-0?line=6" "6"
@@ -1634,7 +1634,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1662,7 +1662,7 @@ main.g-window
               button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
               span.g-entry-text "all of it"
             div.g-entry-body
-    div.g-entry.g-tone-assistant
+    div.g-entry.g-starred.g-tone-assistant
       div.g-entry-head
         span.g-entry-label "[assistant]"
         a.g-entry-mark href="/c/ui-0?line=6" "6"
@@ -1731,7 +1731,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1759,7 +1759,7 @@ main.g-window
               button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
               span.g-entry-text "all of it"
             div.g-entry-body
-    div.g-entry.g-tone-assistant
+    div.g-entry.g-starred.g-tone-assistant
       div.g-entry-head
         span.g-entry-label "[assistant]"
         a.g-entry-mark href="/c/ui-0?line=6" "6"
@@ -1828,7 +1828,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1856,7 +1856,7 @@ main.g-window
               button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
               span.g-entry-text "all of it"
             div.g-entry-body
-    div.g-entry.g-tone-assistant
+    div.g-entry.g-starred.g-tone-assistant
       div.g-entry-head
         span.g-entry-label "[assistant]"
         a.g-entry-mark href="/c/ui-0?line=6" "6"
@@ -1927,7 +1927,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -1955,7 +1955,7 @@ main.g-window
               button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
               span.g-entry-text "all of it"
             div.g-entry-body
-    div.g-entry.g-tone-assistant
+    div.g-entry.g-starred.g-tone-assistant
       div.g-entry-head
         span.g-entry-label "[assistant]"
         a.g-entry-mark href="/c/ui-0?line=6" "6"
@@ -2024,7 +2024,7 @@ main.g-window
           span.g-entry-arrow aria-hidden="true"
           span.g-entry-text
         div.g-entry-body
-          div.g-entry.g-fold.g-tone-tool
+          div.g-entry.g-fold.g-starred.g-tone-tool
             details
               summary.g-entry-head
                 span.g-entry-label "[tool-call] exec_command"
@@ -2052,7 +2052,7 @@ main.g-window
               button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
               span.g-entry-text "all of it"
             div.g-entry-body
-    div.g-entry.g-tone-assistant
+    div.g-entry.g-starred.g-tone-assistant
       div.g-entry-head
         span.g-entry-label "[assistant]"
         a.g-entry-mark href="/c/ui-0?line=6" "6"

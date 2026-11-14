@@ -76,9 +76,11 @@ background:var(--g-hue);box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
 
 /* A widget that the page brought into view, as by a jump (glem's Reveal):
    it flashes in the selection's color, which fades to a tint that stays
-   until another is brought into view. */
-[data-revealed]{background-color:color-mix(in srgb,var(--glui-selection) 35%,transparent);
-animation:g-revealed 2.4s ease-out}
+   until another is brought into view. A starred entry has that tint
+   always. */
+[data-revealed],.g-entry.g-starred{
+background-color:color-mix(in srgb,var(--glui-selection) 35%,transparent)}
+[data-revealed]{animation:g-revealed 2.4s ease-out}
 @keyframes g-revealed{from{background-color:var(--glui-selection)}}
 
 /* Prose: text as Markdown writes it, with its blocks spaced, its quotes and
