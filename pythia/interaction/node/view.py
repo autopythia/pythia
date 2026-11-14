@@ -9,9 +9,10 @@ tabs needs: the index's facts, where a root's tab finds its log's URLs,
 come as JSON steps (``_pythia_ui/src/lem/host.rs``), from
 ``/TOKEN/lem/facts/`` and ``/TOKEN/lem/facts/c/N``: for a log, its turns, each
 with the line where it starts, and its last rows. A log's rows are its
-messages, each with its text, its compactions, each with its item, and its
-runs, the other items between two of those within a turn, each with what's in
-it. More rows come as either end of those on the page comes near the screen,
+messages, each with its text; its compactions and icron's wake-ups, each with
+its item, which folds; and its runs, the other items between two of those
+within a turn, each with what's in it. More rows come as either end of those
+on the page comes near the screen,
 from ``/TOKEN/lem/rows/N/before/LINE`` and ``/TOKEN/lem/rows/N/after/LINE``,
 so that a page holds what's been scrolled through, and those around a line
 that the page jumps to, from ``/TOKEN/lem/rows/N/around/LINE``; a run's items
@@ -54,8 +55,9 @@ from urllib.parse import quote
 
 from .._cli_editor import safe_text
 from ..display import _format_byte_count as byte_count
+from ..loop.icron import WAKE_HEADER
 from .activity import GRAY, activity
-from .contexts import Context, parse, shown_path
+from .contexts import Context, content_text, message_content, parse, shown_path
 from .store import Store
 from .pages import (GIST_CHARS, TITLE_CHARS, Block, Fold, Inline, Line, Note, Pages,
                     Renderer, Response, cut, gist, h, hidden, when)
@@ -114,11 +116,21 @@ SUMMARY_TOOLS = 3
 _TALK = (("message", "user"), ("message", "assistant"))
 _COMPACTIONS = frozenset(("context_prefix", "context_compaction", "opaque_compaction",
                           "compaction_metadata"))
+# How icron's wake-ups start (Wakeup.text): user messages whose rows are rows alone,
+# whose items fold, as a compaction's do.
+_WAKE = WAKE_HEADER + " at "
 
 
 def _alone(kind) -> bool:
     """Whether a line of ``kind``, as the index gives it, is a row alone (``spans``)."""
     return kind in _TALK or kind[0] in _COMPACTIONS
+
+
+def woke(record: dict) -> bool:
+    """Whether ``record`` is one of icron's wake-ups: a user message that starts with
+    its header and the time."""
+    return (record.get("type") == "message" and record.get("role") == "user"
+            and content_text(message_content(record)).startswith(_WAKE))
 
 
 class Files:
@@ -617,15 +629,17 @@ class View:
               found: List[Tuple[int, int]]) -> list:
         """The rows ``found`` (``spans``) of ``context``'s log, which cover lines ``low`` to
         ``high - 1``, from 0: a Chunk, those lines from 1; and a Message, with its text,
-        whole, up to ``MESSAGE_CUT`` characters, or a compaction's row (Lone), with its
-        Item, as a run's items come, or a Run, with what's in it, for each row."""
+        whole, up to ``MESSAGE_CUT`` characters; a row alone (Lone), a compaction's or an
+        icron wake-up's, with its Item, as a run's items come; or a Run, with what's in
+        it, for each row."""
         renderer = pages._renderer(context, cut=MESSAGE_CUT, fold=frozenset())
         index = context.index
         steps: list = [["+", "Chunk", {"first": low + 1, "last": high}]]
         for first, last in found:
             turn = context.turn_of(first)
-            if first == last and index.kind(first) in _TALK:
-                record = parse(index.read(first, first + 1)[0])
+            alone = first == last and _alone(index.kind(first))
+            record = parse(index.read(first, first + 1)[0]) if alone else None
+            if record is not None and index.kind(first) in _TALK and not woke(record):
                 shown = renderer.shown(record)
                 said = "" if shown is None else "\n\n".join(
                     text for text, _diff in texts(renderer, shown.parts))
@@ -634,8 +648,7 @@ class View:
                     "tone": "Dim" if shown is None else TONES.get(shown.css, "Dim"),
                     "label": "" if shown is None else safe_text(shown.label),
                     "text": safe_text(said)}])
-            elif first == last and _alone(index.kind(first)):
-                record = parse(index.read(first, first + 1)[0])
+            elif record is not None:
                 fact = item(renderer, first + 1, first + 1, record)
                 if fact is not None:
                     steps.append(["+", "Lone", {"line": first + 1, "turn": turn}])

@@ -2004,6 +2004,45 @@ class GrowTests(unittest.TestCase):
     def facts(steps, name):
         return [(step[0], fields) for step in steps for rel, fields in [step[1:]] if rel == name]
 
+    def test_icron_s_wake_ups_are_rows_alone_whose_text_folds(self):
+        wake = ("Wake-up from icron at 2026-11-14T02:02:07+00:00.\n\nJob 2ff6-1 (the user's, "
+                "from /afk; due 2026-11-14T02:01:59+00:00, every 1800 s):\nThe user is away.")
+        resumed = ("Wake-up from icron at 2026-11-14T02:32:07+00:00. It resumes your turn that "
+                   "ended with yield.\n\nJob k3f9-2 (main's):\nCheck the build.")
+        quoted = "Why did it say: Wake-up from icron at noon?"
+        self.append([*answer(), summary(),
+                     message("user", wake), BOUNDARY, *answer("On it."), summary(),
+                     message("user", resumed), BOUNDARY, *answer(), summary(),
+                     message("user", quoted), BOUNDARY, *answer(), summary()])  # lines 8 to 29
+        # Each a row alone, whose item folds, as a compaction's does: in a page's last rows,
+        # and in those that come before a line or around one. A message that only quotes
+        # the header is a message still.
+        for path in ("lem/facts/c/1", "lem/rows/1/before/29", "lem/rows/1/around/12"):
+            steps = self.steps(path)
+            said = {fields["line"]: fields["text"] for _, rel, fields in steps
+                    if rel == "Message"}
+            items = {fields["line"]: fields for _, rel, fields in steps if rel == "Item"}
+            self.assertEqual([fields["line"] for _, rel, fields in steps if rel == "Lone"],
+                             [12, 18], path)
+            self.assertEqual(sorted(said), [2, 8, 14, 20, 24, 26], path)
+            self.assertEqual(said[24], quoted)
+            for line, head in ((12, "Wake-up from icron at 2026-11-14T02:02:07+00:00. Job "
+                                    "2ff6-1 (the user's, from /afk;"),
+                               (18, "Wake-up from icron at 2026-11-14T02:32:07+00:00. It "
+                                    "resumes your turn")):
+                fact = items[line]
+                self.assertEqual((fact["run"], fact["tone"], fact["label"], fact["body"]),
+                                 (line, "User", "[user]", True), path)
+                self.assertTrue(fact["gist"].startswith(head), fact["gist"])
+                self.assertLessEqual(len(fact["gist"]), pages.GIST_CHARS)
+        # Its text, whole, once it's opened.
+        self.assertEqual([(fields["part"], fields["text"]) for _, rel, fields
+                          in self.steps("lem/body/1/12") if rel == "Body"], [(0, wake)])
+        self.assertTrue(view.woke(message("user", wake)))
+        for record in (message("assistant", wake), message("user", quoted),
+                       message("user", "Wake-up from icron, by hand.")):
+            self.assertFalse(view.woke(record), record)
+
     def test_a_message_shows_whole_up_to_its_cut(self):
         text = " ".join(["word"] * 1200)  # 5,999 characters, past the plain pages' cut
         self.append([message("assistant", text), sample(), SAMPLE_END])

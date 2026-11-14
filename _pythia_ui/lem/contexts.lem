@@ -99,14 +99,14 @@ input Activity(id: CtxId, hue: Hue, why: Text) key id
 -- items`, its title, the user's input, and the line where it starts. The
 -- stretches of it that came (Chunk), each from one line to another, and
 -- the rows there: messages, user and assistant, each with its text whole;
--- compactions, each a row alone (Lone), whose item comes with it, its own
--- run's, and shows in the log where its row is, as a run's items show in
--- their run; and runs, the other items between two of those within a turn,
--- each with what's in it and its last line. For a run that was opened, its
--- items, by line, each with its tone, label and gist, and whether it has a
--- body, or why the host couldn't send them; for an item that was opened,
--- its body's parts, or why the host couldn't send them; and why the host
--- couldn't send the rows before a line, or after one.
+-- compactions and wake-ups, each a row alone (Lone), whose item comes with
+-- it, its own run's, and shows in the log where its row is, as a run's
+-- items show in their run; and runs, the other items between two of those
+-- within a turn, each with what's in it and its last line. For a run that
+-- was opened, its items, by line, each with its tone, label and gist, and
+-- whether it has a body, or why the host couldn't send them; for an item
+-- that was opened, its body's parts, or why the host couldn't send them;
+-- and why the host couldn't send the rows before a line, or after one.
 input Turn(n: Int, label: Text, title: Text, line: Int) key n
 input Chunk(first: Int, last: Int) key first
 input Message(line: Int, turn: Int, tone: Tone, label: Text, text: Text) key line
