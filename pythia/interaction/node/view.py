@@ -26,9 +26,10 @@ sets or clears at ``/TOKEN/lem/stars/N``, and the server keeps by the root's
 key (``store.py``); and the pins of its page's panel: each line starred, and
 the user's messages that a starred answer answers, which come anew from
 ``/TOKEN/lem/pins/N`` once a star changes. The index's facts and a log's say
-what each context is doing, for the dot before it (``activity.py``), and so
-does each answer to what a log gained, since a context may change without a
-line. After this node's roots, the index's facts hold each remote node's
+what each context is doing, for the dot before it, and whether its user is
+away (``activity.py``); a log's, where its context works, as its CLI last said
+in its save's lock; and so does each answer to what a log gained, since a
+context may change without a line. After this node's roots, the index's facts hold each remote node's
 (``remote.py``): a row for the node, which says how many roots it has, or why
 it can't be reached, then its roots, as its own index gives them, by ids of
 their own, as ``NAME/ID``, linking through this server. The index's facts give
@@ -56,7 +57,8 @@ from urllib.parse import quote
 from .._cli_editor import safe_text
 from ..display import _format_byte_count as byte_count
 from ..loop.icron import WAKE_HEADER
-from .activity import GRAY, activity
+from .._save_lock import last
+from .activity import GRAY, away, doing
 from .contexts import Context, content_text, message_content, parse, shown_path
 from .store import Store
 from .pages import (GIST_CHARS, TITLE_CHARS, Block, Fold, Inline, Line, Note, Pages,
@@ -488,7 +490,7 @@ class View:
                 f"{pages.base}/lem/roots/{quote(context.id)}"}])
             steps.extend(["+", "Tagged", {"id": safe_text(context.label), "tag": tag}]
                          for tag in given["tags"])
-            steps.append(self.activity_fact(context, problem))
+            steps.extend(self.activity_facts(context, problem))
         rank = len(ordered)
         for listing in pages.listings():
             remote = self.remote_facts(listing, rank)
@@ -504,7 +506,7 @@ class View:
         the label that its node gives it, but neither its tags nor a way to keep them, here,
         until where they're kept is settled (decision 11 of the contexts view's plan)."""
         node = listing.remote
-        roots, doing = listing.roots(), listing.doing()
+        roots, busy, gone = listing.roots(), listing.doing(), listing.away()
         host = (node.hello or {}).get("host")
         title = listing.why or (f"{host if isinstance(host, str) else node.name}: "
                                 f"{len(roots)} root context{'' if len(roots) == 1 else 's'}")
@@ -515,19 +517,34 @@ class View:
             mine = {name: value for name, value in fields.items() if name not in ("tags", "keep")}
             steps.append(["+", "Context", {**mine, "id": f"{node.name}/{fields['id']}",
                                            "rank": rank, "node": node.name}])
-            if fields["id"] in doing:
-                steps.append(["+", "Activity", {**doing[fields["id"]],
-                                                "id": f"{node.name}/{fields['id']}"}])
+            for relation, found in (("Activity", busy), ("Away", gone)):
+                if fields["id"] in found:
+                    steps.append(["+", relation, {**found[fields["id"]],
+                                                  "id": f"{node.name}/{fields['id']}"}])
         return steps
 
     @staticmethod
-    def activity_fact(context: Context, problem: Optional[str] = None) -> list:
-        """What ``context`` is doing, for the dot before it (``activity``): an Activity, by
-        its label; gray, with why, for a context that can't be read."""
-        hue, why = (GRAY, f"Unknown: it can't be read: {problem}") if problem else \
-            activity(context)
-        return ["+", "Activity", {"id": safe_text(context.label), "hue": hue,
-                                  "why": safe_text(why)}]
+    def activity_facts(context: Context, problem: Optional[str] = None) -> list:
+        """What ``context`` is doing, for the dot before it (``doing``): an Activity, by
+        its label, gray, with why, for a context that can't be read; and whether its
+        user is away, an Away, as its CLI says, or ""."""
+        hue, why, owner = (GRAY, f"Unknown: it can't be read: {problem}", None) \
+            if problem else doing(context)
+        name = safe_text(context.label)
+        return [["+", "Activity", {"id": name, "hue": hue, "why": safe_text(why)}],
+                ["+", "Away", {"id": name, "text": away(owner)}]]
+
+    @staticmethod
+    def workdir_facts(context: Context) -> list:
+        """Where ``context`` works, as the CLI that holds its lock says, or the last one
+        said: a Workdir, by its label, with the path as the plain pages show one; none
+        until a CLI says it."""
+        try:
+            cwd = (last(context.private) or {}).get("cwd")
+        except OSError:
+            cwd = None
+        return [] if not cwd else [["+", "Workdir", {"id": safe_text(context.label),
+                                                   "path": safe_text(shown_path(cwd))}]]
 
     def log_facts(self, pages: Pages, cid: str) -> Optional[list]:
         """Root ``cid``'s log: its length; its turns (``turn_facts``); and its last rows
@@ -545,7 +562,8 @@ class View:
                                    "items": f"{pages.base}/c/{number}?line=",
                                    "turns": f"{pages.base}/c/{number}?turn=",
                                    "first": 1, "id": safe_text(context.label)}],
-                    self.activity_fact(context),
+                    *self.activity_facts(context),
+                    *self.workdir_facts(context),
                     ["+", "Length", {"lines": len(index)}],
                     *(["+", "Stars", {"line": line}] for line in self._stars(context)),
                     *self.pin_facts(pages, context),
@@ -731,7 +749,7 @@ class View:
                 lines = int(text)
                 if int(generation) != index.generation or lines > len(index):
                     return _plain(409, f"{context.label}'s log was replaced: load its page anew.")
-                steps: list = [self.activity_fact(context)]
+                steps: list = [*self.activity_facts(context), *self.workdir_facts(context)]
                 if lines < len(index):
                     steps += [["-", "Length", {"lines": lines}],
                               ["+", "Length", {"lines": len(index)}]]

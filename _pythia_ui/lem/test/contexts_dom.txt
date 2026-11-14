@@ -1964,6 +1964,202 @@ main.g-window
       div.g-entry-body
         pre.g-code "Here's a plan."
 
+=== a log's header, after its title: where its context works, and whether its user is away, smaller
+["+", "Workdir", {"id": "ui-0", "path": "~/space/devel/pythia"}]
+["+", "Away", {"id": "ui-0", "text": "afk since 02:10"}]
+---
+page title: "ui-0"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Starred"
+    div.g-panel-body
+      span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
+      button.g-listrow type="button" "[user] Plan the GUI"
+  section.g-panel
+    div.g-panel-title "Turns"
+    div.g-panel-body
+      button.g-listrow type="button" "The start · 1 item"
+      button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
+main.g-window
+  div.g-row
+    span.g-dot.g-hue-orange role="img" aria-label="Retrying: a model request failed, and the CLI samples again." title="Retrying: a model request failed, and the CLI samples again."
+    div.g-heading.g-level-1 role="heading" aria-level="1" "ui-0"
+    span.g-label.g-tone-dim title="~/space/devel/pythia" "~/space/devel/pythia"
+    span.g-label.g-tone-dim "afk since 02:10"
+  div.g-row
+    a.g-link href="/" "Contexts"
+  div.g-box
+    div.g-entry.g-tone-strong data-revealed
+      div.g-entry-head
+        span.g-entry-label "The start · 1 item"
+        a.g-entry-mark href="/c/ui-0?turn=0" "0"
+        span.g-entry-text
+      div.g-entry-body
+    div.g-entry.g-fold.g-tone-dim
+      details
+        summary.g-entry-head
+          span.g-entry-label "1 other, and more"
+          a.g-entry-mark href="/c/ui-0?line=1" "1"
+          span.g-entry-arrow aria-hidden="true"
+          span.g-entry-text
+        div.g-entry-body
+          span.g-label.g-tone-dim "loading"
+    div.g-entry.g-tone-strong
+      div.g-entry-head
+        span.g-entry-label "Turn 1 · 5 items"
+        a.g-entry-mark href="/c/ui-0?turn=1" "1"
+        span.g-entry-text
+      div.g-entry-body
+    div.g-entry.g-tone-user
+      div.g-entry-head
+        span.g-entry-label "[user]"
+        a.g-entry-mark href="/c/ui-0?line=2" "2"
+        button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
+        span.g-entry-text
+      div.g-entry-body
+        pre.g-code "Plan the GUI"
+    div.g-entry.g-fold.g-tone-dim
+      details
+        summary.g-entry-head
+          span.g-entry-label "2 tool calls: exec_command 2"
+          a.g-entry-mark href="/c/ui-0?line=3" "3"
+          span.g-entry-arrow aria-hidden="true"
+          span.g-entry-text
+        div.g-entry-body
+          div.g-entry.g-fold.g-starred.g-tone-tool
+            details
+              summary.g-entry-head
+                span.g-entry-label "[tool-call] exec_command"
+                a.g-entry-mark href="/c/ui-0?line=3" "3"
+                button.g-entry-star type="button" aria-pressed="true" aria-label="starred" "★"
+                span.g-entry-arrow aria-hidden="true"
+                span.g-entry-text "ls"
+              div.g-entry-body
+          div.g-entry.g-fold.g-tone-tool
+            details open
+              summary.g-entry-head
+                span.g-entry-label "[tool-ret] exec_command"
+                a.g-entry-mark href="/c/ui-0?line=4" "4"
+                button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
+                span.g-entry-arrow aria-hidden="true"
+                span.g-entry-text "2 lines"
+              div.g-entry-body
+                pre.g-code "a.txt\nb.txt"
+                pre.g-code.g-diff
+                  span.g-diff-add "+one line"
+          div.g-entry.g-tone-dim
+            div.g-entry-head
+              span.g-entry-label "[note]"
+              a.g-entry-mark href="/c/ui-0?line=5" "5"
+              button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
+              span.g-entry-text "all of it"
+            div.g-entry-body
+    div.g-entry.g-starred.g-tone-assistant
+      div.g-entry-head
+        span.g-entry-label "[assistant]"
+        a.g-entry-mark href="/c/ui-0?line=6" "6"
+        button.g-entry-star type="button" aria-pressed="true" aria-label="starred" "★"
+        span.g-entry-text
+      div.g-entry-body
+        pre.g-code "Here's a plan."
+
+=== back: the header says nothing of AFK, nor of where it works once the host says nothing
+["+", "Away", {"id": "ui-0", "text": ""}]
+["-", "Workdir", {"id": "ui-0", "path": "~/space/devel/pythia"}]
+---
+page title: "ui-0"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Starred"
+    div.g-panel-body
+      span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
+      button.g-listrow type="button" "[user] Plan the GUI"
+  section.g-panel
+    div.g-panel-title "Turns"
+    div.g-panel-body
+      button.g-listrow type="button" "The start · 1 item"
+      button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
+main.g-window
+  div.g-row
+    span.g-dot.g-hue-orange role="img" aria-label="Retrying: a model request failed, and the CLI samples again." title="Retrying: a model request failed, and the CLI samples again."
+    div.g-heading.g-level-1 role="heading" aria-level="1" "ui-0"
+  div.g-row
+    a.g-link href="/" "Contexts"
+  div.g-box
+    div.g-entry.g-tone-strong data-revealed
+      div.g-entry-head
+        span.g-entry-label "The start · 1 item"
+        a.g-entry-mark href="/c/ui-0?turn=0" "0"
+        span.g-entry-text
+      div.g-entry-body
+    div.g-entry.g-fold.g-tone-dim
+      details
+        summary.g-entry-head
+          span.g-entry-label "1 other, and more"
+          a.g-entry-mark href="/c/ui-0?line=1" "1"
+          span.g-entry-arrow aria-hidden="true"
+          span.g-entry-text
+        div.g-entry-body
+          span.g-label.g-tone-dim "loading"
+    div.g-entry.g-tone-strong
+      div.g-entry-head
+        span.g-entry-label "Turn 1 · 5 items"
+        a.g-entry-mark href="/c/ui-0?turn=1" "1"
+        span.g-entry-text
+      div.g-entry-body
+    div.g-entry.g-tone-user
+      div.g-entry-head
+        span.g-entry-label "[user]"
+        a.g-entry-mark href="/c/ui-0?line=2" "2"
+        button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
+        span.g-entry-text
+      div.g-entry-body
+        pre.g-code "Plan the GUI"
+    div.g-entry.g-fold.g-tone-dim
+      details
+        summary.g-entry-head
+          span.g-entry-label "2 tool calls: exec_command 2"
+          a.g-entry-mark href="/c/ui-0?line=3" "3"
+          span.g-entry-arrow aria-hidden="true"
+          span.g-entry-text
+        div.g-entry-body
+          div.g-entry.g-fold.g-starred.g-tone-tool
+            details
+              summary.g-entry-head
+                span.g-entry-label "[tool-call] exec_command"
+                a.g-entry-mark href="/c/ui-0?line=3" "3"
+                button.g-entry-star type="button" aria-pressed="true" aria-label="starred" "★"
+                span.g-entry-arrow aria-hidden="true"
+                span.g-entry-text "ls"
+              div.g-entry-body
+          div.g-entry.g-fold.g-tone-tool
+            details open
+              summary.g-entry-head
+                span.g-entry-label "[tool-ret] exec_command"
+                a.g-entry-mark href="/c/ui-0?line=4" "4"
+                button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
+                span.g-entry-arrow aria-hidden="true"
+                span.g-entry-text "2 lines"
+              div.g-entry-body
+                pre.g-code "a.txt\nb.txt"
+                pre.g-code.g-diff
+                  span.g-diff-add "+one line"
+          div.g-entry.g-tone-dim
+            div.g-entry-head
+              span.g-entry-label "[note]"
+              a.g-entry-mark href="/c/ui-0?line=5" "5"
+              button.g-entry-star type="button" aria-pressed="false" aria-label="star" "☆"
+              span.g-entry-text "all of it"
+            div.g-entry-body
+    div.g-entry.g-starred.g-tone-assistant
+      div.g-entry-head
+        span.g-entry-label "[assistant]"
+        a.g-entry-mark href="/c/ui-0?line=6" "6"
+        button.g-entry-star type="button" aria-pressed="true" aria-label="starred" "★"
+        span.g-entry-text
+      div.g-entry-body
+        pre.g-code "Here's a plan."
+
 === an assistant's message as Markdown writes it, as the host says
 ["+", "Formatting", {"markdown": true}]
 ["+", "Message", {"line": 6, "turn": 1, "tone": "Assistant", "label": "[assistant]", "text": "Here's **a plan**:\n\n- one\n- `two`"}]
@@ -2121,6 +2317,92 @@ main.g-window
 
 === the index's dots: what each context is doing, and none where the host says nothing
 ["+", "Activity", {"id": "ui-0", "hue": "Green", "why": "Running: sampling."}]
+---
+page title: "Contexts"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Contexts"
+  div.g-row
+    a.g-link href="/" "Contexts"
+  table.g-table
+    tbody
+      tr.g-tablerow.g-header
+        span.g-label "State"
+        span.g-label "Context"
+        span.g-label "Label"
+        span.g-label "Title"
+        span.g-label "Model"
+        span.g-label "Turns"
+        span.g-label "Lines"
+        span.g-label "Size"
+        span.g-label "Changed"
+      tr.g-tablerow
+        span.g-dot.g-hue-green role="img" aria-label="Running: sampling." title="Running: sampling."
+        a.g-link href="/c/ui-0" "ui-0"
+        span.g-label.g-tone-strong
+        span.g-label "Plan the GUI"
+        span.g-label.g-tone-dim "opus"
+        span.g-label "12"
+        span.g-label "2563"
+        span.g-label "13.7 MB"
+        span.g-label.g-tone-dim "5 min ago"
+      tr.g-tablerow
+        span.g-label
+        a.g-link href="/c/dev-1" "dev-1"
+        span.g-label.g-tone-strong
+        span.g-label "Let us start"
+        span.g-label.g-tone-dim "opus"
+        span.g-label "3"
+        span.g-label "120"
+        span.g-label "1.2 MB"
+        span.g-label.g-tone-dim "2 h ago"
+
+=== the index: "afk" beside the dot of a context whose user is away
+["+", "Away", {"id": "ui-0", "text": "afk since 02:10"}]
+---
+page title: "Contexts"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Contexts"
+  div.g-row
+    a.g-link href="/" "Contexts"
+  table.g-table
+    tbody
+      tr.g-tablerow.g-header
+        span.g-label "State"
+        span.g-label "Context"
+        span.g-label "Label"
+        span.g-label "Title"
+        span.g-label "Model"
+        span.g-label "Turns"
+        span.g-label "Lines"
+        span.g-label "Size"
+        span.g-label "Changed"
+      tr.g-tablerow
+        div.g-row
+          span.g-dot.g-hue-green role="img" aria-label="Running: sampling." title="Running: sampling."
+          span.g-label.g-tone-dim "afk"
+        a.g-link href="/c/ui-0" "ui-0"
+        span.g-label.g-tone-strong
+        span.g-label "Plan the GUI"
+        span.g-label.g-tone-dim "opus"
+        span.g-label "12"
+        span.g-label "2563"
+        span.g-label "13.7 MB"
+        span.g-label.g-tone-dim "5 min ago"
+      tr.g-tablerow
+        span.g-label
+        a.g-link href="/c/dev-1" "dev-1"
+        span.g-label.g-tone-strong
+        span.g-label "Let us start"
+        span.g-label.g-tone-dim "opus"
+        span.g-label "3"
+        span.g-label "120"
+        span.g-label "1.2 MB"
+        span.g-label.g-tone-dim "2 h ago"
+
+=== back: its dot alone
+["+", "Away", {"id": "ui-0", "text": ""}]
 ---
 page title: "Contexts"
 main.g-window

@@ -10,6 +10,9 @@ A dot has a hue, and words that say why:
 - Red, failed: the last turn ended in a failure, or the CLI stopped in the
   middle of a turn.
 
+Its words also say whether the user is away (AFK), as the CLI that runs says
+(``away``).
+
 A CLI that runs on a save holds its lock, and says there what it's doing:
 its phase, and whether it retries (``pythia.interaction._save_lock``). A
 save whose lock no CLI holds is at rest, and its log's tail says how its
@@ -49,6 +52,14 @@ _WAITING_SECONDS = 1800
 def activity(context: Context, now: Optional[float] = None) -> Tuple[str, str]:
     """``context``'s hue, and why, as a sentence. Reads its log's index, which it
     refreshes, its lock, and the last lines of its log."""
+    hue, why, _owner = doing(context, now)
+    return hue, why
+
+
+def doing(context: Context, now: Optional[float] = None
+          ) -> Tuple[str, str, Optional[dict]]:
+    """``context``'s hue and why, as ``activity`` gives them, and the line of the CLI
+    that holds its lock, or None while none does."""
     context.refresh()
     ended, last = _tail(context)
     try:
@@ -57,19 +68,31 @@ def activity(context: Context, now: Optional[float] = None) -> Tuple[str, str]:
     except OSError:
         owner, locked = None, False
     if owner is not None:
-        return _running(owner, _yielded(context, last) if ended == "ended" else False)
+        return (*_running(owner, _yielded(context, last) if ended == "ended" else False),
+                owner)
     if locked:
         if ended == "failed":
-            return RED, "Failed: its last turn ended in a failure, and no CLI runs on it."
+            return (RED, "Failed: its last turn ended in a failure, and no CLI runs on it.",
+                    None)
         if ended == "unfinished":
-            return RED, "Failed: its CLI stopped in the middle of a turn."
-        return GRAY, "Inactive: no CLI runs on it."
-    return _guess(ended, (time.time() if now is None else now) - context.index.changed)
+            return RED, "Failed: its CLI stopped in the middle of a turn.", None
+        return GRAY, "Inactive: no CLI runs on it.", None
+    return (*_guess(ended, (time.time() if now is None else now) - context.index.changed),
+            None)
+
+
+def away(owner: Optional[dict]) -> str:
+    """Whether the user of the CLI whose lock's line is ``owner`` is away, as its status
+    line says it: ``afk since 14:05``; or "", as for no CLI."""
+    since = (owner or {}).get("afk", 0)
+    return f"afk since {time.strftime('%H:%M', time.localtime(since))}" if since > 0 else ""
 
 
 def _running(owner: dict, yielded: bool) -> Tuple[str, str]:
     """The hue of a context that a CLI runs on, as the lock's line says, and why."""
     by = f" CLI {describe(owner)}."
+    if away(owner):
+        by = f" The user is away ({away(owner)})." + by
     phase = owner.get("phase")
     if owner.get("retrying"):
         return ORANGE, "Retrying: a model request failed, and the CLI samples again." + by

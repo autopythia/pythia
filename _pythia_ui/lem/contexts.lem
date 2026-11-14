@@ -95,6 +95,16 @@ Indexed(True) :- Node()
 -- failed, or its CLI stopped in the middle of one.
 input Activity(id: CtxId, hue: Hue, why: Text) key id
 
+-- Whether a context's user is away (AFK), as its CLI says, such as `afk
+-- since 02:10`, or "": in the index, beside its dot, and in its log's
+-- header, after its name. And where a context works, as its CLI last
+-- said: its working directory, in its log's header too, cut when it's too
+-- long; nothing until a CLI says it.
+input Away(id: CtxId, text: Text) key id
+input Workdir(id: CtxId, path: Text) key id
+rel AwayNow(id: CtxId)
+AwayNow(c) :- Away(c, t), t /= ""
+
 -- A log, in order. Its turns, each with its label, such as `Turn 12 · 51
 -- items`, its title, the user's input, and the line where it starts. The
 -- stretches of it that came (Chunk), each from one line to another, and
@@ -239,8 +249,9 @@ Continues(t) :- Chunk(_, t), Chunk(a, b), a <= t + 1, t + 1 <= b
 rel Gap(last: Int, first: Int)
 Gap(t, f) :- Ahead(t, f), not Farther(t, f), not Continues(t)
 
-id Top, TitleRow, TitleDot, Title, Crumbs, Crumb(Int), Rows, Head, Col(Int)
-id Ctx(Text, CtxId), Cell(Text, CtxId, Int), NodeRow(Text), NodeCell(Text, Int)
+id Top, TitleRow, TitleDot, Title, TitleDir, TitleAway, Crumbs, Crumb(Int), Rows, Head, Col(Int)
+id Ctx(Text, CtxId), Cell(Text, CtxId, Int), StateDot(Text, CtxId), StateAway(Text, CtxId)
+id NodeRow(Text), NodeCell(Text, Int)
 id TagRow(Text), TagFold(Text), TagName(Text), TagSize(Text), UntaggedRow, UntaggedCell
 id EditCell(Text, CtxId), Editor(CtxId), LabelField(CtxId), TagsField(CtxId), SaveRoot(CtxId), CancelRoot(CtxId)
 id Log, Before, After, TurnMark(Int), Said(Int), SaidText(Int), RunBox(Int), RunWait(Int)
@@ -251,6 +262,8 @@ Window(Top, title=t) :- Page(t, items, turnto, begin):
   Row(TitleRow):
     Dot(TitleDot, hue=h, text=why) :- Page(id=c), Activity(c, h, why)
     Heading(Title, text=t)
+    Label(TitleDir, text=p, tone=Dim) :- Page(id=c), Workdir(c, p)
+    Label(TitleAway, text=a, tone=Dim) :- Page(id=c), Away(c, a), a /= ""
   Row(Crumbs) :- Nav():
     for Nav(n, text, to):
       Link(Crumb(n), text=text, to=to, order=n)
@@ -274,7 +287,10 @@ Window(Top, title=t) :- Page(t, items, turnto, begin):
       Label(UntaggedCell, text="no tag", tone=Dim)
     for Placed(g, c, o):
       TableRow(Ctx(g, c), order=o):
-        Dot(Cell(g, c, 7), hue=h, text=why, order=-1) :- Activity(c, h, why)
+        Dot(Cell(g, c, 7), hue=h, text=why, order=-1) :- Activity(c, h, why), not AwayNow(c)
+        Row(Cell(g, c, 7), order=-1) :- AwayNow(c), Activity(id=c):
+          Dot(StateDot(g, c), hue=h, text=why) :- Activity(c, h, why)
+          Label(StateAway(g, c), text="afk", tone=Dim)
         Label(Cell(g, c, 7), text="", order=-1) :- not Activity(id=c)
         Link(Cell(g, c, 0), text=text(c), to=to) :- Context(id=c, to=to)
         Label(Cell(g, c, 8), text=label, tone=Strong) :- Context(id=c, label=label)
@@ -374,6 +390,7 @@ Key(Return, msg=Save(c)) :- Editing(_, c), Focused(TagsField(c))
 Key(Escape, msg=Cancel(c)) :- Editing(_, c), Focused(LabelField(c))
 Key(Escape, msg=Cancel(c)) :- Editing(_, c), Focused(TagsField(c))
 Tooltip(EditCell(g, c), text="its label and tags") :- Placed(g, c, _), Context(id=c, keep=k), k /= ""
+Tooltip(TitleDir, text=p) :- Page(id=c), Workdir(c, p)
 Tooltip(LabelField(c), text="its label") :- Editing(_, c)
 Tooltip(TagsField(c), text="its tags, apart by spaces") :- Editing(_, c)
 Tooltip(TagFold(g), text="fold its contexts") :- TagArrow(g, "▾")

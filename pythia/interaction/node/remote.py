@@ -68,6 +68,7 @@ ROOT = {"id": str, "title": str, "model": str, "turns": int, "lines": int, "size
         "changed": str, "rank": int, "to": str}
 ROOT_TOO = {"label": str, "tags": str, "keep": str}
 DOING = {"id": str, "hue": str, "why": str}
+AWAY = {"id": str, "text": str}
 HUES = frozenset((GRAY, GREEN, YELLOW, ORANGE, RED))
 
 
@@ -366,6 +367,11 @@ class Listing(NamedTuple):
         """What each of its roots is doing, by its id: the fields of its Activity."""
         return {fields["id"]: fields for fields in self._facts("Activity", DOING)
                 if fields["hue"] in HUES}
+
+    def away(self) -> Dict[str, dict]:
+        """Whether the user of each of its roots is away, by its id: the fields of its
+        Away, which a node of an earlier version doesn't give."""
+        return {fields["id"]: fields for fields in self._facts("Away", AWAY)}
 
 
 def listings(remotes: Sequence[Remote], wait: float = LISTING_WAIT) -> List[Listing]:

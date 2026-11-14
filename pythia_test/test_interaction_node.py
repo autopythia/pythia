@@ -2059,7 +2059,8 @@ class GrowTests(unittest.TestCase):
     def test_its_length_and_the_turns_that_changed(self):
         grow = self.grown()
         self.assertEqual(self.facts(self.steps("lem/facts/c/1"), "Length"), [("+", {"lines": 7})])
-        self.assertEqual([rel for _, rel, _ in self.steps(grow + "7")], ["Activity"])  # no lines
+        self.assertEqual([rel for _, rel, _ in self.steps(grow + "7")],
+                         ["Activity", "Away"])  # no lines
         self.append([*answer(), summary(), *turn("Two.")])  # lines 8 to 21
         steps = self.steps(grow + "7")
         self.assertEqual(self.facts(steps, "Length"), [("-", {"lines": 7}), ("+", {"lines": 21})])
@@ -2067,7 +2068,8 @@ class GrowTests(unittest.TestCase):
                           for _, fields in self.facts(steps, "Turn")],
                          [(0, "The start · 1 item", "", 1), (1, "Turn 1 · 7 items", "One.", 2),
                           (2, "Turn 2 · 7 items", "Two.", 12)])
-        self.assertEqual([rel for _, rel, _ in self.steps(grow + "21")], ["Activity"])
+        self.assertEqual([rel for _, rel, _ in self.steps(grow + "21")],
+                         ["Activity", "Away"])
         self.append(turn("Three."))  # lines 22 to 31: turn 2's labels stay, and 3's come
         steps = self.steps(grow + "21")
         self.assertEqual([fields["n"] for _, fields in self.facts(steps, "Turn")], [1, 2, 3])
@@ -2083,7 +2085,8 @@ class GrowTests(unittest.TestCase):
         response = self.get(grow + "1")
         self.assertEqual((response.status, response.body),
                          (409, "s (1)'s log was replaced: load its page anew.\n"))
-        self.assertEqual([rel for _, rel, _ in self.steps(self.grown() + "1")], ["Activity"])
+        self.assertEqual([rel for _, rel, _ in self.steps(self.grown() + "1")],
+                         ["Activity", "Away"])
 
     def test_stars_set_and_cleared_from_the_page_by_the_roots_key(self):
         own = {"origins": ["http://127.0.0.1:8765"], "marked": True,
@@ -2319,6 +2322,41 @@ class ActivityTests(unittest.TestCase):
         program = json.loads(PROGRAM.read_text())
         self.assertEqual(step_problems(program, steps("lem/facts/")), [])
 
+
+    def test_whether_its_user_is_away_and_where_it_works_as_its_cli_says(self):
+        app = server.App(self.roots, TOKEN)
+
+        def steps(path):
+            return json.loads(app.respond("GET", f"/{TOKEN}/{path}", ["127.0.0.1"]).body)
+
+        def said(path, relation):
+            return [fields for _, rel, fields in steps(path) if rel == relation]
+
+        page = app.respond("GET", f"/{TOKEN}/lem/c/1", ["127.0.0.1"]).body
+        grow = re.search(r'data-grow="/t0ken_x+/(lem/grow/1/[0-9]+/)\{lines\}"', page).group(1)
+        grow += str(len(self.roots.get("1")))
+        # No CLI has said where it works, nor that its user is away.
+        for path in ("lem/facts/", "lem/facts/c/1", grow):
+            self.assertEqual(said(path, "Away"), [{"id": "s (1)", "text": ""}], path)
+            self.assertEqual(said(path, "Workdir"), [], path)
+        # A CLI runs on it, in a directory of the user's, who is away: the index says so, and
+        # the log, and each answer to what the log gained, with where it works.
+        since = time.time() - 600
+        away = time.strftime("afk since %H:%M", time.localtime(since))
+        lock = self.held(phase="idle", cwd=str(Path.home() / "work"), afk=since)
+        for path in ("lem/facts/", "lem/facts/c/1", grow):
+            self.assertEqual(said(path, "Away"), [{"id": "s (1)", "text": away}], path)
+        for path in ("lem/facts/c/1", grow):
+            self.assertEqual(said(path, "Workdir"), [{"id": "s (1)", "path": "~/work"}], path)
+        self.assertIn(f"waits for input. The user is away ({away}). CLI PID", self.hue()[1])
+        program = json.loads(PROGRAM.read_text())
+        for path in ("lem/facts/", "lem/facts/c/1", grow):
+            self.assertEqual(step_problems(program, steps(path)), [], path)
+        # It ends: AFK ends with it; where it worked stays, as its lock's line last said.
+        lock.close()
+        self.assertEqual(said("lem/facts/c/1", "Away"), [{"id": "s (1)", "text": ""}])
+        self.assertEqual(said(grow, "Workdir"), [{"id": "s (1)", "path": "~/work"}])
+        self.assertNotIn("away", self.hue()[1])
 
 class ServerTests(unittest.TestCase):
     @classmethod

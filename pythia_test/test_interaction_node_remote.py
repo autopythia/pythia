@@ -544,6 +544,8 @@ class IndexTests(RemoteTest):
         self.assertEqual({root.get("node") for root in local}, {None})
         doing = {step[2]["id"] for step in steps if step[1] == "Activity"}
         self.assertTrue({root["id"] for root in mine} <= doing)
+        away = {step[2]["id"] for step in steps if step[1] == "Away"}
+        self.assertTrue({root["id"] for root in mine} <= away)
 
     def test_what_a_remote_lists_that_isnt_a_root_of_its_isnt_shown(self):
         base = f"/{TOKEN}/n/fake"
@@ -562,18 +564,24 @@ class IndexTests(RemoteTest):
                   root("misnamed", 9, label=5), ["+", "Context", "x"], ["-", "Context", {}], 7,
                   ["+", "Activity", {"id": "a (1)", "hue": "Green", "why": "w"}],
                   ["+", "Activity", {"id": "b (2)", "hue": "Pink", "why": "w"}],
-                  ["+", "Activity", {"id": "other", "hue": "Red", "why": "w"}]]
+                  ["+", "Activity", {"id": "other", "hue": "Red", "why": "w"}],
+                  ["+", "Away", {"id": "a (1)", "text": "afk since 02:10"}],
+                  ["+", "Away", {"id": "b (2)", "text": 5}],
+                  ["+", "Away", {"id": "named"}],
+                  ["+", "Away", {"id": "other", "text": "afk since 02:10"}]]
         answer = {"status": 200, "type": "application/json", "body": json.dumps(listed)}
         app = self.app(("fake", python(FAKE, json.dumps({"/lem/facts/": answer}))))
         steps = json.loads(app.respond("GET", f"/{TOKEN}/lem/facts/", [HOST]).body)
         shown = [[step[1], step[2].get("id", step[2].get("name")), step[2].get("rank"),
                   step[2].get("to", "")[len(base):]]
                  for step in steps if step[1] == "Node" or (
-                     step[1] in ("Context", "Activity") and step[2]["id"].startswith("fake/"))]
+                     step[1] in ("Context", "Activity", "Away")
+                     and step[2]["id"].startswith("fake/"))]
         local = len([step for step in steps if step[1] == "Context" and "/" not in step[2]["id"]])
         self.assertEqual(shown, [["Node", "fake", local, "/lem/"],
                                  ["Context", "fake/a (1)", local + 1, "/lem/c/1"],
                                  ["Activity", "fake/a (1)", None, ""],
+                                 ["Away", "fake/a (1)", None, ""],
                                  ["Context", "fake/b (2)", local + 2, "/lem/c/2"],
                                  ["Context", "fake/named", local + 3, "/lem/c/8"]])
         self.assertEqual([step[2].get("label") for step in steps if step[1] == "Context"
