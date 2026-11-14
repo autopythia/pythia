@@ -60,8 +60,13 @@ widget Code(text: Text, diff: Bool = False)
 
 -- Prose: text as Markdown writes it, which a front end shows formatted:
 -- its paragraphs, headings, lists, quotes, code and tables, and its
--- emphasis, code and links; never as HTML, which shows as written.
-widget Prose(text: Text)
+-- emphasis, code and links; never as HTML, which shows as written. With
+-- `links`, the host's map of links, a JSON object, Obsidian's links show
+-- too, [[target]], [[target|label]] and ![[target]], and so do the
+-- Markdown links and images whose targets it has: it maps each target,
+-- as written, to one of the host's own paths, or to why it goes nowhere,
+-- which shows dim.
+widget Prose(text: Text, links: Text = "")
 
 -- Tabs: a strip of tabs, its items, each its text; the active one is the
 -- tab of what shows. Picking a tab sends `Chosen`; one that `closes` has a

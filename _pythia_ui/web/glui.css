@@ -105,6 +105,11 @@ font:.92em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .g-prose .g-align-right{text-align:right}
 .g-prose .g-align-center{text-align:center}
 .g-prose-link{color:var(--glui-text-link)}
+/* A link that goes nowhere, as the host's map of links says: dim, as
+   Obsidian shows one to a page that isn't there. An image that a link
+   embeds: no wider than its place. */
+.g-prose-missing{color:var(--glui-text-dim);text-decoration:underline dotted}
+.g-prose-image{display:block;max-width:100%;height:auto}
 /* A figure, an SVG's image: on a light ground, since an SVG's own colors
    seldom suit a dark one; no wider than its place, and across it when the
    SVG gives no size (g-prose-across); then its source, in a fold, under a

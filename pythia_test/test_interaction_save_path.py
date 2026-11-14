@@ -109,6 +109,7 @@ class SaveArgumentTests(_SavePathTestCase):
         self.assertEqual(cli_args.pop("save_log_reasoning"), "nil")
         self.assertIsNone(cli_args.pop("rebooted"))
         self.assertIsNone(cli_args.pop("registry"))
+        self.assertIsNone(cli_args.pop("wiki"))
         self.assertIsNone(cli_args.pop("context"))
         self.assertFalse(cli_args.pop("list_roots"))
         self.assertIsNone(cli_args.pop("prompt_file"))

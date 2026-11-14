@@ -516,11 +516,11 @@ class ToolTests(_IcronCase):
         tool = self.icron.tool()
         # The tool timeout, as the command tools': its exec waits end before it.
         self.assertEqual((tool.spec.name, tool.timeout_seconds), ("icron", 59.0))
-        # The input is a call in Python, and code: the keywords are the methods' own,
-        # which the description and help() list. Other fields reach the handler,
-        # which reads the first version's form too.
+        # The input is a call in Python, code, and text, which code sees: the keywords
+        # are the methods' own, which the description and help() list. Other fields
+        # reach the handler, which reads the first version's form too.
         parameters = tool.spec.parameters
-        self.assertEqual(set(parameters["properties"]), {"call", "code"})
+        self.assertEqual(set(parameters["properties"]), {"call", "code", "text"})
         self.assertNotIn("required", parameters)
         self.assertNotIn("additionalProperties", parameters)
         ok, scheduled = self.call(call="schedule('Check CI run 123.', after=600)")
@@ -1184,6 +1184,134 @@ class RepeatTests(_IcronCase):
                                         "every=None, count=None): "), line)
         with self.assertRaisesRegex(TypeError, "unexpected keyword argument 'timing'"):
             icron.schedule("x", every=60, timing="turn")
+
+
+class TextTests(_IcronCase):
+    """The text field: a string that code sees as text, as is."""
+
+    def test_code_sees_the_text_field_as_is_and_no_later_run_does(self):
+        self.start()
+        handler = self.icron.tool().handler
+        given = 'a\\b "quoted" """three""" \'single\'\n\\n stays two characters\n'
+        outcome = handler({"code": "print(repr(text))\nicron.current.text == text",
+                           "text": given})
+        self.assertTrue(outcome.success, outcome.output)
+        lines = outcome.output.splitlines()
+        self.assertIn(f"  {given!r}", lines)
+        self.assertIn("Value: True", lines)
+        # A run without a text field has no text: code never takes another call's
+        # text for its own.
+        failed = handler({"code": "text"})
+        self.assertFalse(failed.success)
+        self.assertIn("NameError: name 'text' is not defined", failed.output)
+        # Code's own text stays; a run with a text field replaces it.
+        handler({"code": "text = 'mine'"})
+        self.assertIn("Value: 'mine'", handler({"code": "text"}).output.splitlines())
+        self.assertIn("Value: ''", handler({"code": "text", "text": ""}).output.splitlines())
+        self.assertEqual(call_text({"code": "x", "text": "t"}), ("icron.exec()", "x"))
+        self.assertEqual(call_text({"call": "schedule(after=60)", "code": "x", "text": "t"}),
+                         ("icron.schedule(after=60)", "x"))
+
+    def test_each_run_of_a_job_sees_its_text(self):
+        icron = self.start()
+        handler = icron.tool().handler
+        handler({"call": "schedule(every=60, count=2)", "code": "print(text, icron.current.text)",
+                 "text": "hi"})
+        job = icron.jobs()[0]
+        coded = icron.schedule(code="icron.schedule(code='print(text)', text='inner', after=60)",
+                               after=60, by="main")
+        self.advance(60)
+        self.assertTrue(_until(lambda: self.job(job.job_id).output == "hi hi\n"),
+                        self.job(job.job_id))
+        self.wait_for(coded.job_id, "done")
+        inner = next(each for each in icron.jobs()
+                     if each.job_id not in (job.job_id, coded.job_id))
+        self.advance(60)
+        self.assertEqual(self.wait_for(job.job_id, "done").output, "hi hi\n")
+        self.assertEqual(self.wait_for(inner.job_id, "done").output, "inner\n")
+
+    def test_text_goes_with_code_alone(self):
+        self.start()
+        handler = self.icron.tool().handler
+        for arguments, message in (
+                ({"call": "jobs()", "text": "x"},
+                 "icron.jobs(): it takes no text; leave the text field out."),
+                ({"call": "schedule('Hi.', after=60)", "text": "x"},
+                 "icron.schedule(): text goes with code; a message job takes none."),
+                ({"call": "exec(text='x')", "code": "print(1)"},
+                 "icron.exec(): give the text in the text field only."),
+                ({"code": "print(1)", "text": 5}, "icron.exec(): text must be a string."),
+                ({"text": "x"},
+                 "icron: give call, one method call such as jobs(), or code to run now.")):
+            with self.subTest(arguments=arguments):
+                with self.assertRaises(IcronError) as caught:
+                    handler(arguments)
+                self.assertEqual(str(caught.exception), message)
+        narrow = Icron(limits=IcronLimits(max_text=3))
+        with self.assertRaisesRegex(IcronError, r"^icron\.schedule\(\): text must be at most 3 "):
+            narrow.schedule(code="pass", text="four", after=60)
+
+    def test_the_description_and_help_say_what_text_is(self):
+        description = self.icron.tool().spec.description
+        self.assertIn("text, with code, is a string that the code sees as text, as is.",
+                      description)
+        self.assertIn("\n  text: the text field of the call whose code runs, from the run's "
+                      "start", self.icron.help())
+        self.assertIn("\n  text: the text field: a string, up to 1048576 characters",
+                      self.icron.help("exec"))
+        self.assertIn('{"code": "open(\'notes.md\', \'w\').write(text)", "text": "# Notes\\n..."}',
+                      self.icron.help("exec"))
+        # Its signature, as calls write it, leaves it out, as it leaves out code.
+        self.assertEqual(self.icron.help("exec").splitlines()[0], "exec(wait=10)")
+
+
+class ProvideTests(_IcronCase):
+    """What the host gives code besides icron's own names (provide), as the CLI gives it
+    the wiki."""
+
+    def test_code_sees_it_and_the_description_and_help_say_so(self):
+        added = []
+
+        class Notes:
+            def add(self, item):
+                """Add an item."""
+                added.append(item)
+
+        notes = Notes()
+        sentence = "Code also sees notes; help('notes')."
+        self.icron.provide("notes", notes, sentence=sentence,
+                           reference=lambda: "notes: a list of yours.")
+        icron = self.start()
+        self.assertIn(f"Use asyncio.to_thread for blocking work. {sentence}\n",
+                      icron.tool().spec.description)
+        self.assertIn(f"  {sentence}", icron.help().splitlines())
+        for name in ("notes", " notes.add() ", "notes.add"):
+            self.assertEqual(icron.help(name), "notes: a list of yours.")
+        with self.assertRaisesRegex(IcronError, "did you mean 'notes'"):
+            icron.help("note")
+        handler = icron.tool().handler
+        self.assertEqual(handler({"call": "help('notes')"}).output, "notes: a list of yours.")
+        self.assertTrue(handler({"code": "notes.add(text)", "text": "one"}).success)
+        self.assertEqual(added, ["one"])
+        for code in ("help(notes)", "help(notes.add)", "help('notes.add')"):
+            with self.subTest(code=code):
+                self.assertIn("  notes: a list of yours.",
+                              handler({"code": code}).output.splitlines())
+        self.assertEqual(icron.exec("notes is not None", by="user").value, "True")  # every origin
+        self.assertIs(icron.provided("notes"), notes)
+        self.assertIsNone(icron.provided("other"))
+
+    def test_what_it_refuses(self):
+        for name in ("icron", "main", "text", "print", "schedule", "Job", "_private",
+                     "two words", "", 5):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    self.icron.provide(name, object())
+        with self.assertRaises(TypeError):
+            self.icron.provide("notes", object(), reference="not a function")
+        self.icron.tool()
+        with self.assertRaisesRegex(ValueError, "comes before tool"):
+            self.icron.provide("notes", object())
 
 
 class LogTests(unittest.TestCase):

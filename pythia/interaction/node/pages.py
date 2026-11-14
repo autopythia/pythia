@@ -294,7 +294,8 @@ def _code_payload(parsed: object, raw: str) -> Optional[str]:
 
 
 def _icron_call(arguments: dict) -> Tuple[str, Optional[str]]:
-    """An icron call, as the model wrote it, and its code."""
+    """An icron call, as the model wrote it, and its code; its text field is apart
+    (``Renderer._call_body``)."""
     code = arguments.get("code")
     code = code if isinstance(code, str) and code.strip() else None
     written = arguments.get("call")
@@ -304,11 +305,12 @@ def _icron_call(arguments: dict) -> Tuple[str, Optional[str]]:
     action = arguments.get("action")
     if isinstance(action, str):
         keywords = ", ".join(f"{name}={value!r}" for name, value in arguments.items()
-                             if name not in ("action", "code"))
+                             if name not in ("action", "code", "text"))
         return f"icron.{'yield_' if action == 'yield' else action}({keywords})", code
     if code is not None:
         return "icron.exec()", code
-    keywords = ", ".join(f"{name}={value!r}" for name, value in arguments.items())
+    keywords = ", ".join(f"{name}={value!r}" for name, value in arguments.items()
+                         if name != "text")
     return f"icron({keywords})", None
 
 
@@ -824,7 +826,10 @@ class Renderer:
             return (Block(_arguments(parsed, raw)),)
         if name == "icron" and isinstance(parsed, dict):
             call, code = _icron_call(parsed)
-            return (Block(call),) + (() if code is None else (Block(code),))
+            text = parsed.get("text")
+            shown = (() if not isinstance(text, str) else
+                     (Note("text:"), Block(text)) if text.strip() else (Note("text: (blank)"),))
+            return (Block(call),) + (() if code is None else (Block(code),)) + shown
         if name in ("media", "ui") and isinstance(parsed, dict):
             return (Block(_method_call(name, parsed)),)
         if name == "write_stdin" and payload:

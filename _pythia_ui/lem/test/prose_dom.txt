@@ -122,6 +122,71 @@ main.g-window
       " "
       a.g-prose-link href="https://example.com/p.png" target="_blank" rel="noopener noreferrer" "pic"
 
+=== with the host's map of links: Obsidian's links, a Markdown link and an image that it maps, a context's, and those that go nowhere, dim, with why
+["+", "Text", {"n": 1, "text": "[[Pythia]], [[Projects/Pythia#Goals|its *goals*]], [*notes*](Notes.md), [[context:feat-1 (12)#L657]], [[Missing]], [[context:gone]], [[Elsewhere]], [[odd]] and [web](https://example.com).\n\n![[shot.png]] ![a chart](chart.png) ![[Pythia]] ![[Missing]]\n\n| a | b |\n| - | - |\n| [[Table\\|in a cell]] | `[[code]]` |", "links": "{\"Pythia\": \"/t/lem/w/Projects/Pythia\", \"Projects/Pythia#Goals\": \"/t/lem/w/Projects/Pythia#Goals\", \"Notes.md\": \"/t/lem/w/Notes\", \"context:feat-1 (12)#L657\": \"/t/lem/c/12?line=657\", \"Missing\": \"\", \"context:gone\": \"no context is named gone\", \"Elsewhere\": \"https://example.com/elsewhere\", \"shot.png\": \"/t/w/shot.png\", \"chart.png\": \"/t/w/chart.png\", \"Table\": \"/t/lem/w/Table\", \"odd\": 5}"}]
+---
+page title: "prose"
+main.g-window
+  div.g-prose
+    p
+      a.g-prose-link href="/t/lem/w/Projects/Pythia" "Pythia"
+      ", "
+      a.g-prose-link href="/t/lem/w/Projects/Pythia#Goals" "its *goals*"
+      ", "
+      a.g-prose-link href="/t/lem/w/Notes"
+        em "notes"
+      ", "
+      a.g-prose-link href="/t/lem/c/12?line=657" "context:feat-1 (12)#L657"
+      ", "
+      span.g-prose-link.g-prose-missing "Missing"
+      ", "
+      span.g-prose-link.g-prose-missing title="no context is named gone" "context:gone"
+      ", "
+      span.g-prose-link.g-prose-missing title="https://example.com/elsewhere" "Elsewhere"
+      ", "
+      span.g-prose-link.g-prose-missing "odd"
+      " and "
+      a.g-prose-link href="https://example.com" target="_blank" rel="noopener noreferrer" "web"
+      "."
+    p
+      img.g-prose-image src="/t/w/shot.png" alt="shot.png"
+      " "
+      img.g-prose-image src="/t/w/chart.png" alt="a chart"
+      " "
+      a.g-prose-link href="/t/lem/w/Projects/Pythia" "Pythia"
+      " "
+      span.g-prose-link.g-prose-missing "Missing"
+    table
+      thead
+        tr
+          th "a"
+          th "b"
+      tbody
+        tr
+          td
+            a.g-prose-link href="/t/lem/w/Table" "in a cell"
+          td
+            code.g-prose-code "[[code]]"
+
+=== without a map, as for an assistant's message, or with one that isn't JSON: [[links]] as written
+["+", "Text", {"n": 1, "text": "[[Pythia]] and [[x|y]]", "links": "not json"}]
+---
+page title: "prose"
+main.g-window
+  div.g-prose
+    p "[[Pythia]] and [[x|y]]"
+
+=== the same text, with a map now: it shows anew, by the map
+["+", "Text", {"n": 1, "text": "[[Pythia]] and [[x|y]]", "links": "{\"Pythia\": \"/t/lem/w/Pythia\"}"}]
+---
+page title: "prose"
+main.g-window
+  div.g-prose
+    p
+      a.g-prose-link href="/t/lem/w/Pythia" "Pythia"
+      " and "
+      span.g-prose-link.g-prose-missing "y"
+
 === HTML shows as written, and escapes and stray marks as text
 ["+", "Text", {"n": 1, "text": "<b>bold</b> & <script>x</script>\n\\*not em\\* 2 * 3 * 4"}]
 ---

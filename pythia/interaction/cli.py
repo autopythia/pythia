@@ -171,6 +171,10 @@ from .ui_tool import TOOL_NAME as UI_TOOL_NAME
 from .ui_tool import UiPlugin
 from .ui_tool import UiTool
 from .ui_tool import load_ui_plugin
+from .wiki import ICRON_SENTENCE as WIKI_SENTENCE
+from .wiki import Wiki
+from .wiki import wiki_help
+from .wiki import wiki_path
 
 
 FRAME_INTERVAL = 1 / 128
@@ -3976,39 +3980,46 @@ def _open_context(args) -> None:
 
 
 async def _register_root(context, state, args, save) -> None:
-    """Register the save's root context in the registry, and say so in one notice."""
+    """Register the save's root context in the registry, and say so in one notice;
+    and tell the wiki that icron's code sees, if any, how a link names it."""
     path = registry_path(getattr(args, "registry", None))
     if path is None:
         return
-    notice = await _on_context_thread(state, _registered, path, context, save)
+    notice, number = await _on_context_thread(state, _registered, path, context, save)
     state.notice(notice)
+    wiki = None if state.icron is None else state.icron.provided("wiki")
+    if number is not None and isinstance(wiki, Wiki) and save.private is not None:
+        wiki.me = f"{save_prefix_of(save.private).name} ({number})"
 
 
-def _registered(path: Path, context: InteractionContext, save: CliSave) -> str:
-    """Register ``save``'s root context in the registry at ``path``; the notice."""
+def _registered(path: Path, context: InteractionContext,
+                save: CliSave) -> Tuple[str, Optional[int]]:
+    """Register ``save``'s root context in the registry at ``path``: the notice, and
+    its number, if it's registered."""
     if save.private is None:
         return ("Root context: not registered: a save in its original format "
-                f"({NO_MIGRATION_OPTION}) isn't registered.")
+                f"({NO_MIGRATION_OPTION}) isn't registered."), None
     first = context[0] if len(context) else None
     if not isinstance(first, Init):
-        return "Root context: not registered: the save doesn't start with its Init."
+        return "Root context: not registered: the save doesn't start with its Init.", None
     registry = Registry(path)
     try:
         registration = registry.register(first.prefix_id, save.private)
         key = registry.abbreviation(registration.key)
     except (OSError, RegistryError) as exc:
-        return f"Root context: not registered: {exc}."
+        return f"Root context: not registered: {exc}.", None
     number = registration.number
     if registration.status == "copy":
         of = key if number is None else f"{number} ({key})"
         return (f"Root context: not registered: this save is a copy of {of}, which is at "
-                f"{save_prefix_of(registration.home)}.")
+                f"{save_prefix_of(registration.home)}."), None
     named = f"Root context {number} ({key})"
     if registration.status == "new":
-        return f"{named}, new in {path}/."
+        return f"{named}, new in {path}/.", number
     if registration.status == "moved":
-        return f"{named}, in {path}/; moved from {save_prefix_of(registration.previous)}."
-    return f"{named}, in {path}/."
+        return (f"{named}, in {path}/; moved from "
+                f"{save_prefix_of(registration.previous)}."), number
+    return f"{named}, in {path}/.", number
 
 
 def _relay_thinking(args) -> bool:
@@ -4399,6 +4410,16 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--wiki",
+        metavar="DIR",
+        default=None,
+        help=(
+            "the wiki: Markdown pages that this node's contexts and its user share, which "
+            "icron's code sees as wiki (help('wiki')). none turns it off. Launch-only "
+            "(default: $PYTHIA_WIKI, else ~/.pythia/wiki)"
+        ),
+    )
+    parser.add_argument(
         "--context",
         metavar="ROOT",
         default=None,
@@ -4563,6 +4584,16 @@ def _icron_enabled(args: argparse.Namespace) -> bool:
     return args.enable_default_tools if args.enable_icron is None else args.enable_icron
 
 
+def _add_wiki(icron: Icron, args: argparse.Namespace) -> None:
+    """Give icron's code the wiki, as wiki (wiki.py), unless --wiki, or else
+    $PYTHIA_WIKI, is none: before icron's tool, whose description says so. Once the
+    root context is registered, the wiki knows how a link names it (_register_root)."""
+    path = wiki_path(getattr(args, "wiki", None))
+    if path is not None:
+        wiki = Wiki(path)
+        icron.provide("wiki", wiki, sentence=WIKI_SENTENCE, reference=lambda: wiki_help(wiki))
+
+
 def _media_tool(args: argparse.Namespace, cwd: Path,
                 outbox: Optional[Outbox] = None) -> Optional[MediaTool]:
     """The experimental media tool, which comes with --enable-experimental-media
@@ -4668,6 +4699,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             lock.note(cwd=str(cwd))
         if _icron_enabled(args):
             icron = Icron()
+            _add_wiki(icron, args)
         # The media and ui tools queue in one outbox, under one image cap.
         outbox = Outbox(api=args.model_api)
         media = _media_tool(args, cwd, outbox)

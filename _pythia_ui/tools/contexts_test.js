@@ -1062,7 +1062,7 @@
         answer(it, "/f/page", null, LOG);
         return facts(it, "Formatting").concat(facts(it, "Prose"), facts(it, "Code").length + " code");
       },
-      ["Formatting(True)", 'Prose(SaidText(6), "Done.", Said(6), 1)', "1 code"]
+      ["Formatting(True)", 'Prose(SaidText(6), "Done.", "", Said(6), 1)', "1 code"]
     ],
     [
       "facts that can't come: the page says why",

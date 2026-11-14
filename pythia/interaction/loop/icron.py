@@ -114,6 +114,7 @@ class IcronLimits:
     max_wait: float = DEFAULT_TOOL_TIMEOUT_SECONDS  # exec's wait, within main's tool call
     max_output: int = 16000             # characters of a run's output that are kept
     stall_seconds: float = 5.0          # how long code may hold the watcher loop before status() says so
+    max_text: int = 1 << 20             # characters of a call's text field
 
 
 @dataclass(frozen=True)
@@ -209,12 +210,14 @@ class Run:
     the firings that merged into it: slots missed before it started, and
     firings while it ran. For a repeating message job, firings also merge
     into its message while that waits for delivery, and ``due`` moves to the
-    latest of them.
+    latest of them. ``text`` is the text field of the call that made its job,
+    which its code sees as ``text`` too, or None.
     """
 
     def __init__(self, icron: "Icron", job: "_Job", *, due: Optional[float], merged: int) -> None:
         self._icron, self._job = icron, job
         self.job_id, self.origin, self.due, self.merged = job.job_id, job.origin, due, merged
+        self.text: Optional[str] = job.text
         self._task = None
         self._started: Optional[float] = None
         self._done = False
@@ -314,9 +317,9 @@ class _Job:
 
     def __init__(self, job_id, origin, kind, created, *, message=None, code=None,
                  compiled=None, value_name=None, due=None, every=None, remaining=None,
-                 via=None):
+                 via=None, text=None):
         self.job_id, self.origin, self.kind, self.created = job_id, origin, kind, created
-        self.message, self.code = message, code
+        self.message, self.code, self.text = message, code, text
         self.compiled, self.value_name = compiled, value_name
         self.due, self.every, self.remaining = due, every, remaining
         self.via = via
@@ -364,11 +367,11 @@ class _CodeIcron:
         self._icron, self._origin = icron, origin
 
     def schedule(self, message: Optional[str] = None, *, code: Optional[str] = None,
-                 after: Optional[float] = None, at=None, every: Optional[float] = None,
-                 count: Optional[int] = None) -> Job:
+                 text: Optional[str] = None, after: Optional[float] = None, at=None,
+                 every: Optional[float] = None, count: Optional[int] = None) -> Job:
         """Schedule a job of yours, and return it (a Job): help('schedule')."""
-        return self._icron.schedule(message, code=code, after=after, at=at, every=every,
-                                    count=count, by=self._origin)
+        return self._icron.schedule(message, code=code, text=text, after=after, at=at,
+                                    every=every, count=count, by=self._origin)
 
     def cancel(self, job_id: JobId) -> Job:
         """End one of your jobs, and return it (a Job): help('cancel')."""
@@ -438,6 +441,11 @@ class Icron:
         self._heartbeat = time.monotonic()
         self._close_timeout = 5.0
         self._tool: Optional[Tool] = None
+        # What the host gives code besides (provide): each name's value, the sentence
+        # that the tool's description adds, and its reference, for help.
+        self._provided: Dict[str, Tuple[object, str, Optional[Callable[[], str]]]] = {}
+        # The text field that icron last gave each origin's code as text (_bind_text).
+        self._texts: Dict[str, str] = {}
 
     # Lifecycle (host).
 
@@ -450,6 +458,31 @@ class Icron:
     def limits(self) -> IcronLimits:
         """Its limits: the bounds that every call checks."""
         return self._limits
+
+    def provide(self, name: str, value: object, *, sentence: str = "",
+                reference: Optional[Callable[[], str]] = None) -> None:
+        """Give code a name of the host's, such as the wiki: every origin's code sees
+        ``value`` as ``name``; the tool's description says ``sentence``, after what
+        code sees; and help(name), or help of ``value`` or of its methods, shows what
+        ``reference()`` returns. Before tool(), since it changes the description."""
+        if not isinstance(name, str) or not name.isidentifier() or name.startswith("_") \
+                or name in _CODE_NAMES or name in _HELP_NAMES:
+            raise ValueError(f"icron: code can't be given the name {name!r}")
+        if not isinstance(sentence, str) or (reference is not None and not callable(reference)):
+            raise TypeError("sentence must be text, and reference a function or None")
+        with self._lock:
+            if self._tool is not None:
+                raise ValueError("icron: provide() comes before tool(), whose description it "
+                                 "changes")
+            self._provided[name] = (value, sentence.strip(), reference)
+            for namespace in self._namespaces.values():
+                namespace[name] = value
+
+    def provided(self, name: str) -> object:
+        """What provide() gave code as ``name``, or None."""
+        with self._lock:
+            found = self._provided.get(name)
+        return None if found is None else found[0]
 
     def clock(self) -> float:
         """The current time on icron's clock (epoch seconds)."""
@@ -530,9 +563,10 @@ class Icron:
     # by="user", and code with its own origin. by is for host code only.
 
     def schedule(self, message: Optional[str] = None, *, code: Optional[Code] = None,
-                 after: Optional[float] = None, at: Union[str, datetime, None] = None,
-                 every: Optional[float] = None, count: Optional[int] = None,
-                 by: str = "host", via: Optional[str] = None) -> Job:
+                 text: Optional[str] = None, after: Optional[float] = None,
+                 at: Union[str, datetime, None] = None, every: Optional[float] = None,
+                 count: Optional[int] = None, by: str = "host",
+                 via: Optional[str] = None) -> Job:
         """Schedule a job, and return it.
 
         The first firing is `after` seconds from this call, or at `at`: an
@@ -542,9 +576,10 @@ class Icron:
         the job fires again every `every` seconds: `count` firings in all
         (default: 1 without every, no limit with it). Give exactly one of
         code (run it at each firing) and message (the default code, which
-        sends main the message: _call). `via`, like `by` for host code only,
-        is the command it came from, such as /cron or /afk, which its
-        wake-ups and jobs() name.
+        sends main the message: _call); with code, `text` is the call's text
+        field, which each run's code sees as ``text``. `via`, like `by` for
+        host code only, is the command it came from, such as /cron or /afk,
+        which its wake-ups and jobs() name.
         """
         call = "icron.schedule()"
         _check_origin(call, by)
@@ -560,6 +595,10 @@ class Icron:
             _check_text(call, "message", message, limits.max_chars)
         else:
             _check_code(call, code, by)
+        if text is not None:
+            if code is None:
+                raise IcronError(f"{call}: text goes with code; a message job takes none.")
+            _check_field_text(call, text, limits.max_text)
         if after is not None and at is not None:
             raise IcronError(f"{call}: give after or at, not both.")
         if every is not None:
@@ -593,24 +632,28 @@ class Icron:
                                      f"{_syntax_summary(exc)}.") from None
             job = _Job(job_id, by, "message" if message is not None else "code", now,
                        message=message, code=code, compiled=compiled, value_name=value_name,
-                       due=due, every=every, remaining=remaining, via=via)
+                       due=due, every=every, remaining=remaining, via=via, text=text)
             self._jobs[job_id] = job
             snapshot = job.snapshot()
         self._poke()
         return snapshot
 
-    def exec(self, code: Code, *, wait: float = 10.0, by: str = "host") -> ExecResult:
+    def exec(self, code: Code, *, wait: float = 10.0, text: Optional[str] = None,
+             by: str = "host") -> ExecResult:
         """Run code now, and wait for it, at most `wait` seconds.
 
         Returns when the run ends, when it has sent main a wake-up or awaits
         main's handoff (main gets neither until its call returns), after
         `wait`, on the running tool call's cancel, or by its results-due time.
         A run still going goes on as a job. Fails on the watcher thread, where
-        waiting would block the run.
+        waiting would block the run. `text`, the call's text field, is what its
+        code sees as ``text``.
         """
         call = "icron.exec()"
         _check_origin(call, by)
         _check_code(call, code, by)
+        if text is not None:
+            _check_field_text(call, text, self._limits.max_text)
         if isinstance(wait, bool) or not isinstance(wait, (int, float)) \
                 or not math.isfinite(wait) or wait < 0:
             raise IcronError(f"{call}: wait must be a nonnegative number of seconds.")
@@ -632,7 +675,7 @@ class Icron:
                     return ExecResult("failed", error=_format_syntax_error(exc),
                                       reason=_REASON_UNCOMPILED)
             job = _Job(job_id, by, "exec", self._clock(), code=code, compiled=compiled,
-                       value_name=value_name)
+                       value_name=value_name, text=text)
             run = Run(self, job, due=None, merged=0)
             run._caller_waits = True
             job.run = run
@@ -740,18 +783,45 @@ class Icron:
     def help(self, name: Optional[str] = None) -> str:
         """The reference that main's tool and code get, as text generated from
         this API and these limits: an overview, or one name in full (a method,
-        icron, main, main.resume, Job, or Run)."""
+        icron, main, main.resume, Job, or Run; or a name that the host gave code)."""
         if name is None:
-            return _help_overview(self._limits)
+            return _help_overview(self._limits, self._sentences())
         if not isinstance(name, str):
             raise IcronError("icron.help(): name must be text, such as 'schedule'.")
+        provided = self._provided_name(name)
+        if provided is not None:
+            return self._reference(provided)
         key = _help_key(name)
         if key is None:
-            close = difflib.get_close_matches(name.strip(), _HELP_NAMES, n=1)
+            with self._lock:
+                names = (*_HELP_NAMES, *self._provided)
+            close = difflib.get_close_matches(name.strip(), names, n=1)
             raise IcronError(f"icron.help(): there is no name {name.strip()!r}"
                              + (f"; did you mean {close[0]!r}?" if close else ".")
                              + " help() lists them.")
         return _help_detail(key, self._limits)
+
+    def _sentences(self) -> Tuple[str, ...]:
+        """What the description and help() say of the names that the host gave code."""
+        with self._lock:
+            return tuple(sentence for _value, sentence, _reference in self._provided.values()
+                         if sentence)
+
+    def _provided_name(self, text: str) -> Optional[str]:
+        """The name that the host gave code that help's ``text`` names: the name, or
+        one of its attributes, with or without ()."""
+        key = text.strip()
+        key = key[:-2] if key.endswith("()") else key
+        with self._lock:
+            names = tuple(self._provided)
+        return next((name for name in names if key == name or key.startswith(name + ".")),
+                    None)
+
+    def _reference(self, name: str) -> str:
+        """help(name) for a name that the host gave code: its reference, or its sentence."""
+        with self._lock:
+            _value, sentence, reference = self._provided[name]
+        return reference() if reference is not None else sentence
 
     # Supervision (host): main as icron's coroutine.
 
@@ -838,7 +908,8 @@ class Icron:
     def tool(self) -> Tool:
         """Main's icron tool: each call is one call of this API."""
         if self._tool is None:
-            spec = ToolSpec(TOOL_NAME, _description(self._limits), _PARAMETERS)
+            spec = ToolSpec(TOOL_NAME, _description(self._limits, self._sentences()),
+                            _PARAMETERS)
             self._tool = Tool(spec, self._handle, timeout_seconds=DEFAULT_TOOL_TIMEOUT_SECONDS)
         return self._tool
 
@@ -1043,6 +1114,8 @@ class Icron:
                     "icron": code_icron, "main": self._main,
                     "asyncio": asyncio, "print": printer,
                     "help": self._helper(code_icron, printer),
+                    **{name: value for name, (value, _sentence, _reference)
+                       in self._provided.items()},
                 }
             return namespace
 
@@ -1066,6 +1139,10 @@ class Icron:
             """Print icron's reference, as the tool's help() gives it: help() for
             the overview, help('schedule') or help(main.resume) for one name.
             For any other object, Python's help, as text."""
+            provided = self._provided_of(thing)
+            if provided is not None:
+                printer(self._reference(provided))
+                return
             name = _help_name_of(thing, code_icron, self._main)
             if thing is None or name is not None:
                 printer(self.help(name))
@@ -1077,6 +1154,19 @@ class Icron:
                 printer(f"No Python documentation found for {thing!r}; help() shows icron's "
                         "reference.")
         return help
+
+    def _provided_of(self, thing) -> Optional[str]:
+        """The name that the host gave code that code's help(thing) is about: by the
+        name, as text; or by its value, or a method of it."""
+        if isinstance(thing, str):
+            return self._provided_name(thing)
+        with self._lock:
+            values = tuple((name, value) for name, (value, _sentence, _reference)
+                           in self._provided.items())
+        for name, value in values:
+            if thing is value or getattr(thing, "__self__", None) is value:
+                return name
+        return None
 
     # The watcher thread.
 
@@ -1240,6 +1330,7 @@ class Icron:
                 result = await result
             return None if result is None else _clip_head(repr(result), _VALUE_CHARS)
         namespace = self._namespace(job.origin)
+        self._bind_text(namespace, job.origin, job.text)
         result = eval(job.compiled, namespace)
         if inspect.iscoroutine(result):
             await result
@@ -1247,6 +1338,18 @@ class Icron:
             return None
         value = namespace.pop(job.value_name, None)
         return None if value is None else _clip_head(repr(value), _VALUE_CHARS)
+
+    def _bind_text(self, namespace: dict, origin: str, text: Optional[str]) -> None:
+        """A run's text field, as ``text`` in its origin's namespace, from the run's
+        start. A run without one takes away the text that icron gave last, unless
+        code bound the name to something of its own since, so that code never
+        sees another call's text as its own."""
+        with self._lock:
+            given = self._texts.pop(origin, None)
+            if text is not None:
+                namespace["text"] = self._texts[origin] = text
+            elif given is not None and namespace.get("text") is given:
+                del namespace["text"]
 
     def _finish(self, run: Run, outcome: str, *, value: Optional[str] = None,
                 error: Optional[str] = None) -> None:
@@ -1439,6 +1542,18 @@ def _check_text(call: str, name: str, value, limit: int) -> None:
         raise IcronError(f"{call}: {name} must be valid UTF-8 text.") from None
 
 
+def _check_field_text(call: str, text, limit: int) -> None:
+    """The text field: a string, which may be empty, of ``limit`` characters at most."""
+    if not isinstance(text, str):
+        raise IcronError(f"{call}: text must be a string.")
+    if len(text) > limit:
+        raise IcronError(f"{call}: text must be at most {limit} characters.")
+    try:
+        text.encode("utf-8")
+    except UnicodeError:
+        raise IcronError(f"{call}: text must be valid UTF-8 text.") from None
+
+
 def _check_code(call: str, code, by: str) -> None:
     if callable(code) and not isinstance(code, str):
         if by != "host":
@@ -1589,6 +1704,8 @@ def call_text(arguments) -> Optional[Tuple[str, Optional[str]]]:
 
 _METHODS = ("exec", "schedule", "yield_", "cancel", "jobs", "help")  # what main's tool calls
 _TAKES_CODE = ("exec", "schedule")
+# The names that code sees from icron itself; the host can't give code these (provide).
+_CODE_NAMES = ("icron", "main", "asyncio", "print", "help", "text")
 # The API's keywords that main's tool and code never give.
 _HOST_KEYWORDS = ("by", "via", "finish")
 _NO_CALL = "icron: give call, one method call such as jobs(), or code to run now."
@@ -1608,9 +1725,10 @@ class _Call:
         return "yield" if self.name == "yield_" else self.name
 
     def text(self) -> str:
-        """The call without its code: icron.schedule(message='Hi.', after=600)."""
+        """The call without its code and its text field:
+        icron.schedule(message='Hi.', after=600)."""
         keywords = ", ".join(f"{key}={value!r}" for key, value in self.arguments.items()
-                             if key != "code")
+                             if key not in ("code", "text"))
         return f"icron.{self.name}({keywords})"
 
 
@@ -1624,17 +1742,18 @@ def _read_call(arguments) -> _Call:
         if "call" in fields:
             raise IcronError("icron: give call or action, not both.")
         return _read_action(fields)
-    code, text = fields.pop("code", None), fields.pop("call", None)
+    code, written = fields.pop("code", None), fields.pop("call", None)
+    given = fields.pop("text", None)  # the text field, which code sees as text
     if fields:
         raise IcronError(f"icron: unexpected field {sorted(fields)[0]!r}; give call, and code "
                          "for exec() or schedule().")
-    if text is None:
+    if written is None:
         if code is None:
             raise IcronError(_NO_CALL)
-        text = "exec()"  # code alone runs now: schedule needs a time
-    if not isinstance(text, str):
+        written = "exec()"  # code alone runs now: schedule needs a time
+    if not isinstance(written, str):
         raise IcronError("icron: call must be text, one method call such as jobs().")
-    source = re.sub(r"^icron\s*\.\s*", "", text.strip())  # as transcripts show calls
+    source = re.sub(r"^icron\s*\.\s*", "", written.strip())  # as transcripts show calls
     source = re.sub(r"^yield\s*\(", "yield_(", source)  # yield is a Python keyword
     try:
         node = ast.parse(source, mode="eval").body
@@ -1665,6 +1784,12 @@ def _read_call(arguments) -> _Call:
         if keyword.arg is None:
             raise IcronError(f"{call}: give each argument by itself, not **mapping.")
         keywords[keyword.arg] = _literal(keyword.value, call, keyword.arg)
+    if "text" in keywords:
+        raise IcronError(f"{call}: give the text in the text field only.")
+    if given is not None:
+        if name not in _TAKES_CODE:
+            raise IcronError(f"{call}: it takes no text; leave the text field out.")
+        keywords["text"] = given
     if code is not None:
         if name not in _TAKES_CODE:
             raise IcronError(f"{call}: it takes no code; leave the code field out.")
@@ -1699,6 +1824,8 @@ def _bind(name: str, args: List[object], keywords: Dict[str, object]) -> _Call:
     del arguments["self"]
     if "code" in arguments and not isinstance(arguments["code"], str):
         raise IcronError(f"{call}: code must be a string.")
+    if "text" in arguments and not isinstance(arguments["text"], str):
+        raise IcronError(f"{call}: text must be a string.")
     return _Call(name, arguments)
 
 
@@ -1967,18 +2094,24 @@ _DESCRIPTION_HEAD = (
     "Run Python, schedule work, and pause your turn, through icron: this session's "
     "in-process scheduler. call is one call of a method below, in Python with literal "
     "arguments; code holds the Python source for exec or for a code job, and code alone runs "
-    "it now, as exec(). For example:\n"
+    "it now, as exec(). text, with code, is a string that the code sees as text, as is. "
+    "For example:\n"
     '  {"call": "schedule(\'Check CI run 123.\', after=600)"}\n'
     '  {"code": "import os\\nprint(os.getloadavg())"}\n'
     '  {"call": "schedule(every=600)", '
     '"code": "if await credit_low(): await main.resume(\'Credit is low.\')"}'
 )
 
-_DESCRIPTION_TAIL = (
+# What code sees, which the names that the host gives code follow (provide); then how
+# messages arrive.
+_DESCRIPTION_CODE = (
     "Code sees icron (schedule, cancel, jobs, now, current), main (main.resume(text) sends "
     "you text as a message, and awaiting it waits for the end of the turn that receives it), "
     "asyncio, print and help. Variables persist between calls, so a code job can use a "
-    "function that exec defined. Use asyncio.to_thread for blocking work.\n"
+    "function that exec defined. Use asyncio.to_thread for blocking work."
+)
+
+_DESCRIPTION_MESSAGES = (
     "Messages from icron reach you as text typed by the user would: during a turn, right "
     "before your next sample, once the current tool batch is done; between turns, they start "
     "one. Jobs and Python state exist only while this process runs. When the task is done, "
@@ -1990,11 +2123,13 @@ _HELP_INTRO = (
     "icron: this session's in-process scheduler. A tool call is one call of a method below, "
     "in call: Python with literal arguments, where numbers may be combined with + - * /. "
     "code holds the Python source for exec or for a code job, and code alone runs it now, as "
-    "exec(). help('schedule') shows one name in full: a method, or icron, main, main.resume, "
-    "Job, or Run."
+    "exec(). text, with code, is a string that the code sees as text, as is. help('schedule') "
+    "shows one name in full: a method, or icron, main, main.resume, Job, or Run."
 )
 
-_HELP_REST = (
+# help()'s overview: what code sees, which the names that the host gives code follow
+# (provide); then the rest.
+_HELP_CODE = (
     "In code:\n"
     "  icron: schedule, cancel, and jobs, which return Job snapshots; now(), the time; "
     "current, the Run of the code that asks.\n"
@@ -2002,10 +2137,15 @@ _HELP_REST = (
     "for the end of your next turn.\n"
     "  asyncio; print, which writes to the run's output; and help, which prints this "
     "reference.\n"
+    "  text: the text field of the call whose code runs, from the run's start, if it gave "
+    "one; icron.current.text keeps it for the run.\n"
     "  Top-level await works, and a final expression is exec's value. Variables persist "
     "between calls in your namespace, so a code job can use a function that exec defined. "
     "All code runs on icron's one event loop, so use asyncio.to_thread for blocking work: "
-    "while code blocks the loop, no job fires.\n"
+    "while code blocks the loop, no job fires."
+)
+
+_HELP_REST = (
     "Messages:\n"
     "  Messages from icron reach you as text typed by the user would: during a turn, right "
     "before your next sample, once the current tool batch is done; between turns, they start "
@@ -2045,6 +2185,9 @@ _DETAILS = {
         "  code: the code field: Python source. Its final expression, if any, is the run's "
         "value.\n"
         "  wait: seconds the call waits for the code, from 0 to {max_wait} (default 10).\n"
+        "  text: the text field: a string, up to {max_text} characters, that the code sees as "
+        "text, as is, such as a file's or a page's content, which a literal in the code would "
+        "have to escape. icron.current.text keeps it for the run.\n"
         "The call returns when the code ends, sends you a message (you get it after this tool "
         "batch), or awaits the end of your turn; when wait runs out; when the user interrupts "
         "the wait; or at the call's deadline. Code still running then goes on as a job, which "
@@ -2059,7 +2202,8 @@ _DETAILS = {
         "at once (it didn't run).",
         ('{"code": "print(sum(range(10)))"}',
          '{"call": "exec(wait=30)", "code": "for step in (1, 2):\\n    print(\'step\', step)\\n'
-         '    await asyncio.sleep(20)"}')),
+         '    await asyncio.sleep(20)"}',
+         '{"code": "open(\'notes.md\', \'w\').write(text)", "text": "# Notes\\n..."}')),
     "schedule": (
         "Arguments:\n"
         "  message: the text it sends you, nonblank, up to {max_chars} characters. Each "
@@ -2069,6 +2213,8 @@ _DETAILS = {
         "runs it. It compiles now, so a syntax error refuses the call. It sends you nothing "
         "unless it calls main.resume(text): what it prints is its run's output, which jobs() "
         "shows.\n"
+        "  text: with code, the text field, which each run's code sees as text, as exec's "
+        "does.\n"
         "  after: seconds from now to the first firing, from {min_delay} to {max_delay} "
         "({max_days}).\n"
         "  at: the first firing's time, in ISO 8601 with a date, a time, and an offset or Z "
@@ -2119,8 +2265,8 @@ _DETAILS = {
         "object prints Python's help for it.",
         ('{"call": "help(\'schedule\')"}', '{"code": "help(main.resume)"}')),
     "icron": (
-        "  {code_schedule}: as the tool's schedule, with code as Python source; it returns a "
-        "Job.\n"
+        "  {code_schedule}: as the tool's schedule, with code as Python source, and text as "
+        "its text field; it returns a Job.\n"
         "  {code_cancel}: it returns the Job. Code that cancels its own job goes on running.\n"
         "  icron.jobs(): your jobs and the user's, as a tuple of Jobs.\n"
         "  icron.now(): the current time, as an aware local datetime.\n"
@@ -2162,6 +2308,8 @@ _DETAILS = {
         "  job_id and origin, as its Job's.\n"
         "  due: the firing that started it (None for exec); merged: firings that merged into "
         "it, missed before it started or due while it ran.\n"
+        "  text: the text field of the call that made its job, or None: what its code saw as "
+        "text when it started.\n"
         "  output(): what it has printed so far, its last {max_output} characters.",
         ()),
 }
@@ -2176,21 +2324,24 @@ _HELP_ALIASES = {"yield": "yield_", "now": "icron", "current": "icron",
 _SAMPLE_NOW = datetime(2026, 10, 25, 7, 43, tzinfo=timezone.utc).timestamp()
 
 
-def _description(limits: IcronLimits) -> str:
+def _description(limits: IcronLimits, sentences: Sequence[str] = ()) -> str:
     """The tool's description: the call format, a line per method, what code
-    sees, and how messages arrive."""
+    sees, with what the host gives it (``sentences``), and how messages arrive."""
     bounds = _bounds(limits)
     methods = "\n".join(f"- {_signature_text(Icron, name)}: {_SUMMARIES[name].format(**bounds)}"
                         for name in _METHODS)
-    return f"{_DESCRIPTION_HEAD}\n{methods}\n{_DESCRIPTION_TAIL}"
+    code = " ".join((_DESCRIPTION_CODE, *sentences))
+    return f"{_DESCRIPTION_HEAD}\n{methods}\n{code}\n{_DESCRIPTION_MESSAGES}"
 
 
-def _help_overview(limits: IcronLimits) -> str:
+def _help_overview(limits: IcronLimits, sentences: Sequence[str] = ()) -> str:
     bounds = _bounds(limits)
     lines = [_HELP_INTRO, "Methods:"]
     for name in _METHODS:
         lines += [f"  {_signature_text(Icron, name)}",
                   f"    {_sentence(_SUMMARIES[name].format(**bounds))}"]
+    lines.append(_HELP_CODE.format(**bounds))
+    lines += [f"  {sentence}" for sentence in sentences]
     lines.append(_HELP_REST.format(**bounds))
     return "\n".join(lines)
 
@@ -2258,6 +2409,7 @@ def _bounds(limits: IcronLimits) -> Dict[str, str]:
         "max_days": f"{days:g} day{'' if days == 1 else 's'}",
         "min_every": f"{limits.min_every:g}", "max_chars": str(limits.max_chars),
         "max_wait": f"{limits.max_wait:g}", "max_output": str(limits.max_output),
+        "max_text": str(limits.max_text),
         "ended_kept": str(_ENDED_KEPT), "listed_code": str(_LISTED_CODE_CHARS),
         "listed_output": str(_LISTED_OUTPUT_CHARS),
         "code_schedule": _signature_text(_CodeIcron, "schedule", "icron."),
@@ -2267,9 +2419,9 @@ def _bounds(limits: IcronLimits) -> Dict[str, str]:
 
 def _signature_text(owner, name: str, prefix: str = "") -> str:
     """A method's signature as calls write it: without self, the host's own
-    by and via, and, for the tool's methods, code, which goes in its own
-    field."""
-    skip = ("self", *_HOST_KEYWORDS, "code") if owner is Icron else ("self",)
+    by and via, and, for the tool's methods, code and text, which go in their
+    own fields."""
+    skip = ("self", *_HOST_KEYWORDS, "code", "text") if owner is Icron else ("self",)
     parts, keywords = [], False
     for parameter in inspect.signature(getattr(owner, name)).parameters.values():
         if parameter.name in skip:
@@ -2324,6 +2476,9 @@ _PARAMETERS = {
         "code": {"type": "string",
                  "description": "Python source for exec() or schedule(); alone, it runs now, as "
                                 "exec(). Leave it out for other calls."},
+        "text": {"type": "string",
+                 "description": "With code: a string that the code sees as text, as is, such "
+                                "as a page's or a file's content. Leave it out otherwise."},
     },
     # Nothing is required, since code alone is a call, and other fields aren't
     # refused here: the first version's {"action": …} calls, which saves and a

@@ -348,9 +348,12 @@ class InteractionItemRenderer:
 
         if item.name == "icron" and not user and isinstance(parsed, Mapping):
             # The call it stands for, then its code, whole, as apply_patch
-            # shows its patch.
+            # shows its patch, and its text field, whole too, under a line
+            # that says what it is.
             call, code = _format_icron_call(parsed)
-            return (f"{label}\n{call}",) if code is None else (f"{label}\n{call}", code)
+            blocks = (f"{label}\n{call}",) + (() if code is None else (code,))
+            text = parsed.get("text")
+            return blocks + ((_icron_text_block(text),) if isinstance(text, str) else ())
 
         if item.name in ("media", "ui") and not user and isinstance(parsed, Mapping):
             # The call it stands for, as icron's show.
@@ -869,8 +872,15 @@ def _format_icron_call(arguments: Mapping[str, object]) -> Tuple[str, Optional[s
     action = arguments.get("action")
     method = ("yield_" if action == "yield" else action) if isinstance(action, str) else "?"
     keywords = ", ".join(f"{key}={value!r}" for key, value in arguments.items()
-                         if key not in ("action", "code"))
+                         if key not in ("action", "code", "text"))
     return f"icron.{method}({keywords})", code
+
+
+def _icron_text_block(text: str) -> str:
+    """An icron call's text field, which its code sees as text: whole, as its code
+    shows, under a line that says what it is."""
+    body = text.rstrip("\r\n")
+    return f"text:\n{body}" if body.strip() else "text: (blank)"
 
 
 def _format_method_call(tool: str, arguments: Mapping[str, object]) -> str:

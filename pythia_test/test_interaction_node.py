@@ -1374,6 +1374,26 @@ class StyleFileTests(unittest.TestCase):
             self.assertNotRegex(plain, r"[;{]\s*;|:\s*[;}]", name)
 
 
+class IcronTextTests(unittest.TestCase):
+    """An icron call's text field, which its code sees as text, on the plain pages and in
+    the view's bodies: under a line that names it, after the call and its code."""
+
+    def test_an_icron_calls_text_field_shows_under_its_name(self):
+        renderer = pages.Renderer(mock.Mock(), {}, {}, cut=None)
+        record = call("icron", "w", {"code": "wiki.write('Index', text)", "text": "# Home\n"})
+        shown = renderer.shown(record)
+        self.assertEqual(view.texts(renderer, shown.parts), [
+            ("icron.exec()", False), ("wiki.write('Index', text)", False), ("text:", False),
+            ("# Home\n", False)])
+        self.assertEqual(pages.gist(record), "icron.exec()")
+        blank = renderer.shown(call("icron", "b", {"code": "print(1)", "text": " "}))
+        self.assertEqual(view.texts(renderer, blank.parts)[-1], ("text: (blank)", False))
+        # A refused call shows its fields, but its text, as written.
+        odd = renderer.shown(call("icron", "o", {"action": "jobs", "text": "x"}))
+        self.assertEqual(view.texts(renderer, odd.parts),
+                         [("icron.jobs()", False), ("text:", False), ("x", False)])
+
+
 class ViewTests(WorkspaceTest):
     """The glui view: its pages, facts, bodies and files (view.py)."""
 

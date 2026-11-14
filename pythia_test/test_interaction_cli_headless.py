@@ -22,6 +22,7 @@ from pythia.interaction import (
 )
 from pythia.interaction._save_lock import holder, last, take
 from pythia.interaction.loop import kernel
+from pythia.interaction.wiki import ICRON_SENTENCE as WIKI_SENTENCE
 from pythia_test.test_interaction_cli_retry import _rejected
 from pythia.interaction.codex_auth import CodexAuthUnavailable
 from pythia_test.test_interaction_cli import _Model, _Terminal, _answer
@@ -167,6 +168,35 @@ class HeadlessCLITests(unittest.TestCase):
         self.assertEqual(code, 0, stderr)
         self.assertEqual(seen, [("sampling", False), ("sampling", True)])
         self.assertIsNone(holder(private))
+
+    def test_icron_s_code_writes_the_wiki_s_pages_and_knows_its_context_s_link(self):
+        wiki = self.root / "wiki"
+        page = '# Home\nA \\path, """quotes""", and \\n as written.\n'
+        written = ToolCall("icron", "w1", json.dumps({"code": "wiki.write('Index', text)",
+                                                      "text": page}))
+        helped = ToolCall("icron", "h1", json.dumps({"call": "help('wiki')"}))
+        code, model, _, stderr = self.run_main(
+            ["--wiki", str(wiki), "--registry", str(self.root / "registry"), "--prompt", "hi"],
+            ModelSample((written, helped)), _answer("Done."))
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual((wiki / "Index.md").read_text(encoding="utf-8"), page)
+        icron = next(spec for spec in model.calls[0][1] if spec.name == "icron")
+        self.assertIn(WIKI_SENTENCE, icron.description)
+        results = {item.call_id: item for item in model.calls[1][0].items
+                   if isinstance(item, ToolResult)}
+        self.assertTrue(results["w1"].success, results["w1"].output)
+        self.assertIn(f"in {wiki}/,", results["h1"].output)
+        self.assertIn("Your context, in a link: [[context:session (1)]].", results["h1"].output)
+
+    def test_without_a_wiki_code_has_none(self):
+        missed = ToolCall("icron", "w1", json.dumps({"code": "wiki"}))
+        code, model, _, stderr = self.run_main(["--wiki", "none", "--prompt", "hi"],
+                                               ModelSample((missed,)), _answer("Done."))
+        self.assertEqual(code, 0, stderr)
+        icron = next(spec for spec in model.calls[0][1] if spec.name == "icron")
+        self.assertNotIn(WIKI_SENTENCE, icron.description)
+        result = next(item for item in model.calls[1][0].items if isinstance(item, ToolResult))
+        self.assertIn("NameError: name 'wiki' is not defined", result.output)
 
     def test_a_save_that_another_cli_holds_warns_and_goes_on(self):
         code, _, _, stderr = self.run_main(["--prompt", "first"], _answer())

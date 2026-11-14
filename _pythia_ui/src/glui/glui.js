@@ -182,20 +182,29 @@ var glui = (function () {
   // URLs, and backslash's escapes; a line that ends in two spaces or a
   // backslash breaks. A link goes to one of the host's own paths, or to
   // http, https or mailto, in a new tab, without a referrer; any other
-  // shows as text.
+  // shows as text. With `links`, the host's map of links (mdMap), Obsidian's
+  // links show too, and the links and images whose targets it has, as it
+  // says (mdMapped).
   function prose(w, view) {
     var e = element(view, "div");
     var shown = null;
+    var mapped = null;
     return made(w, e, null, null, function () {
-      if (shown !== w.fields.text) {
+      if (shown !== w.fields.text || mapped !== w.fields.links) {
         e.textContent = "";
         var lines = w.fields.text.replace(/\r\n?/g, "\n").split("\n").map(function (line) {
           return line.replace(/^\t+/, function (tabs) {
             return "    ".repeat(tabs.length);
           });
         });
-        mdBlocks(view, e, mdParse(lines), false);
+        mdLinks = mdMap(w.fields.links);
+        try {
+          mdBlocks(view, e, mdParse(lines), false);
+        } finally {
+          mdLinks = null;
+        }
         shown = w.fields.text;
+        mapped = w.fields.links;
       }
       return ["g-prose"];
     });
@@ -211,12 +220,20 @@ var glui = (function () {
   // How deep emphasis and links nest at most, past which their text is
   // plain.
   var MD_DEPTH = 32;
+  // The map of links of the Prose that renders, while it does (prose), or
+  // null: what its links' targets go to.
+  var mdLinks = null;
   // What matches at a place in a text, from its lastIndex: never in a copy
   // of the text's rest, which an engine may flatten whole for each match,
   // as QuickJS does, so that a text of many takes no longer than another.
   var TICKS = /`+/y;
   var AUTOLINK = /<((?:https?:\/\/|mailto:)[^\s<>]*)>/iy;
   var BARE = /https?:\/\/[^\s<>`]+/iy;
+  // An Obsidian link, [[target]] or [[target|label]], from its lastIndex;
+  // and the targets that an embed, ![[target]] or ![alt](target), shows
+  // as an image.
+  var WIKI_LINK = /\[\[([^\[\]\n]+?)\]\]/y;
+  var IMAGE_TARGET = /\.(?:png|jpe?g|gif|webp|svg)(?:#[^#]*)?$/i;
   var LINK_TAIL = /[ \t]*(?:<([^<>\n]*)>|((?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*))(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*\)/y;
   // How long an SVG's text is at most, for a figure (mdFigure): so that its
   // data: URL, nine characters at most for each of its own, stays within
@@ -642,10 +659,25 @@ var glui = (function () {
         continue;
       }
       if (c === "[" || (c === "!" && source[i + 1] === "[")) {
-        found = mdLinkAt(source, c === "!" ? i + 1 : i, memo);
+        var at = c === "!" ? i + 1 : i;
+        if (mdLinks !== null && source[at + 1] === "[") {
+          WIKI_LINK.lastIndex = at;
+          found = WIKI_LINK.exec(source);
+          if (found !== null) {
+            flush();
+            mdWiki(view, parent, found[1], c === "!");
+            i = at + found[0].length;
+            continue;
+          }
+        }
+        found = mdLinkAt(source, at, memo);
         if (found !== null) {
           flush();
-          mdLink(view, parent, found.url, found.text, false, depth);
+          if (mdLinks !== null && mdHas(found.url)) {
+            mdMapped(view, parent, found.url, found.text, c === "!", depth);
+          } else {
+            mdLink(view, parent, found.url, found.text, false, depth);
+          }
           i = found.end;
           continue;
         }
@@ -838,6 +870,79 @@ var glui = (function () {
       mdInline(view, a, label, depth + 1);
     }
     parent.appendChild(a);
+  }
+
+  // The host's map of links that a Prose's `links` gives: a JSON object, of
+  // which only its texts count, kept without an object's own names; null
+  // for "", or for what isn't one, as without a map.
+  function mdMap(text) {
+    if (typeof text !== "string" || text === "") {
+      return null;
+    }
+    var value;
+    try {
+      value = JSON.parse(text);
+    } catch (e) {
+      return null;
+    }
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return null;
+    }
+    var map = Object.create(null);
+    Object.keys(value).forEach(function (key) {
+      if (typeof value[key] === "string") {
+        map[key] = value[key];
+      }
+    });
+    return map;
+  }
+
+  // Whether the map of links of the Prose that renders has `key`.
+  function mdHas(key) {
+    return Object.prototype.hasOwnProperty.call(mdLinks, key);
+  }
+
+  // An Obsidian link, [[target]] or [[target|label]], or with `embed`,
+  // ![[target]], as the map of links says (mdMapped), its label the target
+  // as written, but for one that it gives. In a table's cell, \| sets the
+  // label apart.
+  function mdWiki(view, parent, inner, embed) {
+    var bar = inner.indexOf("|");
+    var target = (bar < 0 ? inner : inner.slice(0, bar)).trim().replace(/\\$/, "");
+    var label = bar < 0 ? "" : inner.slice(bar + 1).trim();
+    mdMapped(view, parent, target, label || target, embed, -1);
+  }
+
+  // A link whose target, `key`, the map of links has: to the path that it
+  // maps it to, if that's one of the host's own, as an image if it embeds
+  // one, else as a link; or dim, with what the map says, why it goes
+  // nowhere, in its tooltip. `depth` is its label's, as inlines, or -1 for
+  // text.
+  function mdMapped(view, parent, key, label, embed, depth) {
+    var to = mdHas(key) ? mdLinks[key] : "";
+    var e;
+    if (own(to) && embed && IMAGE_TARGET.test(key)) {
+      e = element(view, "img", "g-prose-image");
+      e.setAttribute("src", to);
+      e.setAttribute("alt", label);
+      parent.appendChild(e);
+      return;
+    }
+    if (own(to)) {
+      e = element(view, "a", "g-prose-link");
+      e.setAttribute("href", to);
+    } else {
+      e = element(view, "span", "g-prose-link g-prose-missing");
+      if (to !== "") {
+        e.setAttribute("title", to);
+      }
+    }
+    if (depth < 0) {
+      e.textContent = label;
+    } else {
+      mdInline(view, e, label, depth + 1);
+    }
+    parent.appendChild(e);
   }
 
   // A strip of tabs: a tab list, to a screen reader.

@@ -655,6 +655,20 @@ class InteractionItemRendererTests(unittest.TestCase):
         self.assertEqual(render_interaction_items((ToolCall("icron", "c4", "[1]"),))[0].text,
                          "[tool-call] icron (c4)")
 
+    def test_an_icron_calls_text_field_shows_whole_under_its_name(self):
+        written = ToolCall("icron", "w", json.dumps({"code": "wiki.write('Index', text)",
+                                                    "text": "# Home\nSee [[Pythia]].\n"}))
+        blank = ToolCall("icron", "b", json.dumps({"code": "print(len(text))", "text": "\n"}))
+        rendered = render_interaction_items((written, blank), color=False)
+        # The text field, which code sees as text, whole, under a line that names it.
+        self.assertEqual([(item.label, item.text) for item in rendered], [
+            ("tool-call", "[tool-call] icron (w)\nicron.exec()"),
+            (None, "wiki.write('Index', text)"),
+            (None, "text:\n# Home\nSee [[Pythia]]."),
+            ("tool-call", "[tool-call] icron (b)\nicron.exec()"),
+            (None, "print(len(text))"),
+            (None, "text: (blank)")])
+
     def test_each_form_of_an_icron_call_shows_as_the_call_icron_reads(self):
         def shown(arguments):
             rendered = render_interaction_items((ToolCall("icron", "c", json.dumps(arguments)),),
