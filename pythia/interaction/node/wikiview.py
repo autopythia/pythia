@@ -5,8 +5,9 @@ form, for a browser without script; and its attachments.
 
 Its routes, past the token (``view.py``, ``server.py``):
 
-- ``lem/w/PATH``: a page of the view, of wiki page PATH, or of the start page, Index,
-  for none; its facts, as JSON steps, at ``lem/facts/w/PATH``; a search's, at
+- ``lem/w/PATH``: a page of the view that opens wiki page PATH, or the start page,
+  Index, for none, in a tab of the wiki's (``view.py``, W1d); its facts, as JSON steps,
+  at ``lem/facts/w/PATH``; a search's, at
   ``lem/wfound/=TEXT``, after a ``=`` so that no text is a path's ``.`` or ``..``; and
   the diff of a change, at ``lem/wdiff/BEFORE-AFTER``, its revisions, ``none`` for no
   page.
@@ -16,11 +17,12 @@ Its routes, past the token (``view.py``, ``server.py``):
 
 A page's links resolve here, where both the wiki's tree and the node's roots are known
 (Prose's ``links``): to a page of the view, an attachment, or a root's log; to a line
-of it, or a turn, as the plain pages show them, until the view opens a log there
-(W1d). A root is named by its label, ``feat-1 (12)``, its number, the start of its
-key, or its name, if no other root has it; one that names none, or several, goes
-nowhere, and says why. A change in a page's history names who made it, and, while its
-context is one of this node's roots, links to the line of the call that made it.
+of it, or a turn, as ``#L12`` or ``#turn-3`` after the address of the view's page of
+the log, which the log's tab goes to, as a jump does. A root is named by its label,
+``feat-1 (12)``, its number, the start of its key, or its name, if no other root has
+it; one that names none, or several, goes nowhere, and says why. A change in a page's
+history names who made it, and, while its context is one of this node's roots, links to
+the line of the call that made it.
 """
 
 from __future__ import annotations
@@ -99,9 +101,15 @@ class WikiView:
         self.wiki = wiki
 
     @staticmethod
-    def view_url(pages: Pages, name: str = "") -> str:
-        """The view's page of page ``name``, or of the start page, for ""."""
+    def view_url(pages: Pages, name: str = START_PAGE) -> str:
+        """The view's page of page ``name``, the start page unless it's given."""
         return f"{pages.base}/lem/w/{_quoted(name)}"
+
+    @staticmethod
+    def log_url(pages: Pages, context: Context, mark: str = "") -> str:
+        """The view's page of root ``context``'s log; at ``mark``, if it's given, ``L12``
+        for a line or ``turn-3`` for a turn, which the log's tab goes to, as a jump does."""
+        return f"{pages.base}/lem/c/{_quoted(context.id)}" + (f"#{mark}" if mark else "")
 
     @staticmethod
     def plain_url(pages: Pages, path: str = "") -> str:
@@ -177,13 +185,13 @@ class WikiView:
             if context is None:
                 return why
             if link.line is not None:
-                return pages.url(context.id, f"line={link.line}")
+                return self.log_url(pages, context, f"L{link.line}")
             if link.turn is not None:
-                return pages.url(context.id, f"turn={link.turn}")
+                return self.log_url(pages, context, f"turn-{link.turn}")
             if link.heading:
                 return (f"#{link.heading} isn't a place in {context.label}'s log: a link names "
                         "a line as #L12, or a turn as #turn-3")
-            return f"{pages.base}/lem/c/{_quoted(context.id)}"
+            return self.log_url(pages, context)
         if resolved.page is not None:
             return self.view_url(pages, resolved.page)
         if resolved.file is not None:
@@ -410,7 +418,8 @@ class _Roots:
             return "", ""
         if line is None:
             return "", ""
-        return f"its call, line {line} of {context.label}", pages.url(context.id, f"line={line}")
+        return f"its call, line {line} of {context.label}", WikiView.log_url(pages, context,
+                                                                             f"L{line}")
 
 
 __all__ = ["FILE_CSP", "MAX_FILE_BYTES", "SVG_CSP", "WikiView", "split_front"]

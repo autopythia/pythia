@@ -10,9 +10,10 @@
 // the panel's pins, once a star is kept. A page of the wiki's runs the
 // wiki's program, lem/wiki.lem, also in CONTEXTS_TESTS, which asks for
 // what a search found, when it sends Search, and a change's diff, when it
-// sends LoadDiff. `make js-test` runs lem.js, glem.js, glui.js,
-// contexts.js, the program, tools/tap.js, tools/stand_in_dom.js and this
-// as one script.
+// sends LoadDiff; in a page of tabs, in a tab of its own, which goes from
+// page to page as its links say. `make js-test` runs lem.js, glem.js,
+// glui.js, contexts.js, the program, tools/tap.js, tools/stand_in_dom.js
+// and this as one script.
 
 (function () {
   "use strict";
@@ -144,6 +145,21 @@
     ["+", "Rev", { n: 0, id: "none-aaaa", label: "21:40 write", text: "by feat-1 (12)" }]
   ];
 
+  // The same page, in its tab: with a link to the line of the call that
+  // changed it, in context 7's log, and one to another page, which links to
+  // it.
+  var WIKI_TAB = [
+    ["+", "Page", { title: "Index \u00b7 wiki", name: "Index", text: "# Home", links: "" }],
+    ["+", "Changed", { text: "changed 21:40 by ctx (7)", call: "its call, line 5 of ctx (7)", to: "/f/c/7#L5" }],
+    ["+", "Back", { n: 0, name: "Notes/Plan", to: "/f/w/Notes/Plan" }]
+  ];
+  var PLAN = [["+", "Page", { title: "Notes/Plan \u00b7 wiki", name: "Notes/Plan", text: "# Plan", links: "" }]];
+
+  // A tab's page and its history, as it says them.
+  function where(tab) {
+    return tab.n + " at " + tab.page + ", back " + tab.back.join(",") + ", forward " + tab.forward.join(",");
+  }
+
   var RUN = [
     ["+", "RunLoaded", { run: 4 }],
     ["+", "Item", { line: 4, run: 4, tone: "Tool", label: "[tool-call] exec_command", gist: "ls", body: true }],
@@ -165,11 +181,14 @@
 
   // A page of tabs, as contexts.tabs shows one in a browser, and what it
   // asks for, says and keeps: the index's tab first, and those that `more`
-  // says, as {kept: {tabs, tab, places}} or {open: n}. Where the tab shown
-  // is, as a browser would say, is it.at.
+  // says, as {kept: {tabs, tab, places, wiki}}, {open: n} or {wopen: page};
+  // with the wiki's program, so that a page of the wiki's shows in a tab of
+  // its own. Where the tab shown is, as a browser would say, is it.at; the
+  // state that each address keeps, it.states; the moves that the browser's
+  // history keeps, it.pushed; and what the wiki's tabs keep, it.wikis.
   function tabbed(more) {
     var doc = new standInDom.Document();
-    var it = { doc: doc, asked: [], waiting: new Map(), said: [], kept: [], titles: [], addresses: [], top: 0, ends: 0, at: null, places: [] };
+    var it = { doc: doc, asked: [], waiting: new Map(), said: [], kept: [], titles: [], addresses: [], states: [], pushed: [], wikis: [], top: 0, ends: 0, at: null, places: [] };
     var o = {
       holder: doc.createElement("div"),
       strip: doc.createElement("div"),
@@ -179,6 +198,11 @@
       tab: "/f/tab/{id}",
       log: "/f/c/{id}",
       home: "/f/",
+      wiki_program: CONTEXTS_TESTS.wiki,
+      wiki: "/f/w/{path}",
+      wfacts: "/f/wfacts/{path}",
+      wfound: "/f/wfound/{text}",
+      wdiff: "/f/wdiff/{id}",
       get: function (url, done) {
         it.asked.push(url);
         it.waiting.set(url, done);
@@ -194,8 +218,11 @@
       },
       kept: { tabs: [], tab: 0 },
       open: null,
-      keep_tabs: function (numbers, shown) {
-        it.kept.push(numbers.join("-") + " shows " + shown);
+      keep_tabs: function (words, shown) {
+        it.kept.push(words.join("-") + " shows " + shown);
+      },
+      keep_wiki: function (kept) {
+        it.wikis.push(JSON.stringify(kept));
       },
       at: function () {
         return it.at;
@@ -206,8 +233,12 @@
       title: function (text) {
         it.titles.push(text);
       },
-      address: function (url) {
+      address: function (url, state) {
         it.addresses.push(url);
+        it.states.push(JSON.stringify(state));
+      },
+      push: function (url, state) {
+        it.pushed.push(url + " " + JSON.stringify(state));
       },
       showing: function () {},
       top: function () {
@@ -852,7 +883,7 @@
         "/f/tab/3",
         "/f/page/7",
         "/f/page/3",
-        'Open(0, "Root contexts", 0)',
+        'Open(0, "Index", 0)',
         'Open(3, "ctx (3)", 2)',
         'Open(7, "ctx (7)", 1)',
         "Shown(3)",
@@ -911,7 +942,7 @@
       [
         "Shown(5)",
         "Shown(7)",
-        'Open(0, "Root contexts", 0)',
+        'Open(0, "Index", 0)',
         'Open(7, "ctx (7)", 1)',
         "wrong: couldn't open context 5: 404 Not Found",
         "7 shows 7"
@@ -929,12 +960,12 @@
         return left.concat(strip(it, "Open"), it.kept.slice(-1));
       },
       [
-        'Open(0, "Root contexts", 0)',
+        'Open(0, "Index", 0)',
         'Open(3, "3", 3)',
         'Open(5, "5", 1)',
         'Open(7, "7", 2)',
         "5-7-3 shows 7",
-        'Open(0, "Root contexts", 0)',
+        'Open(0, "Index", 0)',
         'Open(3, "3", 2)',
         'Open(5, "5", 3)',
         'Open(7, "7", 1)',
@@ -1045,6 +1076,318 @@
         return [rows.length + " rows", from(0), from(2), from(3), from(4)];
       },
       ["4 rows", "3", "4", "6", "null"]
+    ],
+    [
+      "a link in the index to a page of the wiki's opens a tab of the wiki's there, and shows it; again, it shows that tab",
+      function () {
+        var it = tabbed();
+        answer(it, "/f/index", null, INDEX.concat([["+", "Nav", { n: 2, text: "Wiki", to: "/f/w/Index" }]]));
+        var click = it.doc.fire(linkTo(it.holder, "/f/w/Index"), "click");
+        answer(it, "/f/wfacts/Index", null, WIKI_TAB);
+        it.tabs.show(0);
+        var again = it.doc.fire(linkTo(it.holder, "/f/w/Index"), "click");
+        return [click.defaultPrevented + " " + again.defaultPrevented, showing(it)].concat(strip(it, "Open"), strip(it, "Shown"), it.asked, it.addresses, it.states, it.kept, it.wikis, it.titles.slice(-1));
+      },
+      [
+        "true true",
+        1,
+        'Open(-1, "Index \u00b7 wiki", 1)',
+        'Open(0, "Index", 0)',
+        "Shown(-1)",
+        "/f/index",
+        "/f/wfacts/Index",
+        "/f/index",
+        "/f/wfacts/Index",
+        "/f/",
+        "/f/w/Index",
+        "/f/",
+        "/f/w/Index",
+        '{"tab":0}',
+        '{"tab":-1,"page":"Index","at":0}',
+        '{"tab":0}',
+        '{"tab":-1,"page":"Index","at":0}',
+        " shows 0",
+        "w1 shows w1",
+        "w1 shows 0",
+        "w1 shows w1",
+        '{"w1":{"page":"Index","back":[],"forward":[]}}',
+        "Index \u00b7 wiki"
+      ]
+    ],
+    [
+      "in a tab of the wiki's, a link to another page takes the tab there, which the browser's history keeps; Back comes back, Forward goes again",
+      function () {
+        var it = tabbed({ wopen: "Index" });
+        answer(it, "/f/index", null, INDEX);
+        answer(it, "/f/wfacts/Index", null, WIKI_TAB);
+        it.top = 120;
+        var click = it.doc.fire(linkTo(it.holder, "/f/w/Notes/Plan"), "click");
+        answer(it, "/f/wfacts/Notes/Plan", null, PLAN);
+        var tab = it.tabs.shown();
+        var there = where(tab);
+        var top = it.top;
+        it.tabs.popped({ tab: -1, page: "Index", at: 0 });
+        var back = where(tab);
+        it.tabs.popped({ tab: -1, page: "Notes/Plan", at: 1 });
+        return [click.defaultPrevented, there, top, back, where(tab)].concat(strip(it, "Open"), it.pushed, it.asked, it.wikis, it.titles.slice(-1));
+      },
+      [
+        true,
+        "-1 at Notes/Plan, back Index, forward ",
+        0,
+        "-1 at Index, back , forward Notes/Plan",
+        "-1 at Notes/Plan, back Index, forward ",
+        'Open(-1, "Notes/Plan \u00b7 wiki", 1)',
+        'Open(0, "Index", 0)',
+        '/f/w/Notes/Plan {"tab":-1,"page":"Notes/Plan","at":1}',
+        "/f/index",
+        "/f/wfacts/Index",
+        "/f/wfacts/Notes/Plan",
+        "/f/wfacts/Index",
+        "/f/wfacts/Notes/Plan",
+        '{"w1":{"page":"Index","back":[],"forward":[]}}',
+        '{"w1":{"page":"Notes/Plan","back":["Index"],"forward":[]}}',
+        '{"w1":{"page":"Index","back":[],"forward":["Notes/Plan"]}}',
+        '{"w1":{"page":"Notes/Plan","back":["Index"],"forward":[]}}',
+        "Notes/Plan \u00b7 wiki"
+      ]
+    ],
+    [
+      "with Cmd or Ctrl, or the middle button, a link in a tab of the wiki's opens a new one there, behind; with Shift too, it shows; another button, the browser's",
+      function () {
+        var it = tabbed({ wopen: "Index" });
+        answer(it, "/f/index", null, INDEX);
+        answer(it, "/f/wfacts/Index", null, WIKI_TAB);
+        var link = linkTo(it.holder, "/f/w/Notes/Plan");
+        var clicks = [
+          it.doc.fire(link, "click", { ctrlKey: true }),
+          it.doc.fire(link, "auxclick", { button: 1 }),
+          it.doc.fire(link, "click", { metaKey: true, shiftKey: true }),
+          it.doc.fire(link, "auxclick", { button: 2 }),
+          it.doc.fire(link, "click", { shiftKey: true })
+        ];
+        return [clicks.map(function (event) {
+          return event.defaultPrevented;
+        }).join(" ")].concat(strip(it, "Open"), strip(it, "Shown"), it.kept, it.pushed.length + " pushed", it.asked);
+      },
+      [
+        "true true true false false",
+        'Open(-4, "Notes/Plan \u00b7 wiki", 4)',
+        'Open(-3, "Notes/Plan \u00b7 wiki", 3)',
+        'Open(-2, "Notes/Plan \u00b7 wiki", 2)',
+        'Open(-1, "Index \u00b7 wiki", 1)',
+        'Open(0, "Index", 0)',
+        "Shown(-4)",
+        "w1 shows w1",
+        "w1-w2 shows w1",
+        "w1-w2-w3 shows w1",
+        "w1-w2-w3-w4 shows w4",
+        "0 pushed",
+        "/f/index",
+        "/f/wfacts/Index",
+        "/f/wfacts/Notes/Plan",
+        "/f/wfacts/Notes/Plan",
+        "/f/wfacts/Notes/Plan"
+      ]
+    ],
+    [
+      "a link in a tab of the wiki's to a line of a context's log opens its tab, which goes to the line, as a jump does; with Cmd or Ctrl, to a turn, behind, until it shows",
+      function () {
+        var it = tabbed({ wopen: "Index" });
+        answer(it, "/f/index", null, INDEX);
+        answer(it, "/f/wfacts/Index", null, WIKI_TAB);
+        var click = it.doc.fire(linkTo(it.holder, "/f/c/7#L5"), "click");
+        answer(it, "/f/tab/7", null, tabOf(7));
+        answer(it, "/f/page/7", null, LOG);
+        var shown = strip(it, "Shown").concat(it.asked.slice(2));
+        var other = tabbed({ wopen: "Index" });
+        answer(other, "/f/index", null, INDEX);
+        answer(other, "/f/wfacts/Index", null, WIKI_TAB.concat([["+", "Back", { n: 1, name: "ctx (7)", to: "/f/c/7#turn-1" }]]));
+        var behind = other.doc.fire(linkTo(other.holder, "/f/c/7#turn-1"), "click", { ctrlKey: true });
+        answer(other, "/f/tab/7", null, tabOf(7));
+        answer(other, "/f/page/7", null, LOG);
+        var before = other.asked.slice(2).join(" ");
+        other.tabs.show(7);
+        return [click.defaultPrevented, behind.defaultPrevented].concat(shown, it.addresses.slice(-1), before, other.asked.slice(4), strip(other, "Shown"));
+      },
+      [
+        true,
+        true,
+        "Shown(7)",
+        "/f/tab/7",
+        "/f/page/7",
+        "/f/around/5",
+        "/f/c/7",
+        "/f/tab/7 /f/page/7",
+        "/f/around/3",
+        "/f/grow/7/6",
+        "Shown(7)"
+      ]
+    ],
+    [
+      "a log's page whose address names a line, or a turn, opens its tab there, as a jump does",
+      function () {
+        var it = tabbed({ open: 7, jump: { turn: 1 } });
+        answer(it, "/f/index", null, INDEX);
+        answer(it, "/f/tab/7", null, tabOf(7));
+        answer(it, "/f/page/7", null, LOG);
+        return it.asked.concat(strip(it, "Shown"), it.addresses);
+      },
+      [
+        "/f/index",
+        "/f/tab/7",
+        "/f/page/7",
+        "/f/around/3",
+        "Shown(7)",
+        "/f/c/7"
+      ]
+    ],
+    [
+      "the wiki's tabs that the session kept come back, each at its page, with its history, in its place among the tabs; a word that names none, or isn't one, is left out",
+      function () {
+        var it = tabbed({ kept: { tabs: ["7", "w2", "w9", "x", "w0"], tab: "w2", wiki: { w2: { page: "Notes/Plan", back: ["Index", 5, ""], forward: [] } } } });
+        answer(it, "/f/index", null, INDEX);
+        var tab = it.tabs.shown();
+        var kept = where(tab);
+        it.tabs.popped({ tab: -2, page: "Index", at: 0 });
+        var fresh = it.tabs.wiki("Other", false);
+        return [kept, where(tab), fresh.n].concat(strip(it, "Open"), strip(it, "Shown"), it.asked, it.addresses, it.kept, it.wikis);
+      },
+      [
+        "-2 at Notes/Plan, back Index, forward ",
+        "-2 at Index, back , forward Notes/Plan",
+        -3,
+        'Open(-3, "Other \u00b7 wiki", 3)',
+        'Open(-2, "Index \u00b7 wiki", 2)',
+        'Open(0, "Index", 0)',
+        'Open(7, "7", 1)',
+        "Shown(-2)",
+        "/f/index",
+        "/f/tab/7",
+        "/f/wfacts/Notes/Plan",
+        "/f/wfacts/Index",
+        "/f/wfacts/Other",
+        "/f/w/Notes/Plan",
+        "7-w2 shows w2",
+        "7-w2-w3 shows w2",
+        '{"w2":{"page":"Index","back":[],"forward":["Notes/Plan"]}}',
+        '{"w2":{"page":"Index","back":[],"forward":["Notes/Plan"]},"w3":{"page":"Other","back":[],"forward":[]}}'
+      ]
+    ],
+    [
+      "a page of the wiki's that the page's address names shows in the tab that has it, else in a new one",
+      function () {
+        var kept = { tabs: ["w1"], tab: "0", wiki: { w1: { page: "Notes/Plan", back: [], forward: [] } } };
+        var has = tabbed({ wopen: "Notes/Plan", kept: kept });
+        var fresh = tabbed({ wopen: "/Other/A page/", kept: kept });
+        return [].concat(strip(has, "Open"), strip(has, "Shown"), has.wikis.length + " kept", strip(fresh, "Open"), strip(fresh, "Shown"), fresh.wikis, fresh.addresses, fresh.asked);
+      },
+      [
+        'Open(-1, "Notes/Plan \u00b7 wiki", 1)',
+        'Open(0, "Index", 0)',
+        "Shown(-1)",
+        "0 kept",
+        'Open(-2, "Other/A page \u00b7 wiki", 2)',
+        'Open(-1, "Notes/Plan \u00b7 wiki", 1)',
+        'Open(0, "Index", 0)',
+        "Shown(-2)",
+        '{"w1":{"page":"Notes/Plan","back":[],"forward":[]},"w2":{"page":"Other/A page","back":[],"forward":[]}}',
+        "/f/w/Other/A%20page",
+        "/f/index",
+        "/f/wfacts/Notes/Plan",
+        "/f/wfacts/Other/A%20page"
+      ]
+    ],
+    [
+      "a link's page, whose name holds a space, goes in the tab's addresses encoded, a part at a time; an answer for the page that the tab left goes nowhere",
+      function () {
+        var it = tabbed({ wopen: "Index" });
+        answer(it, "/f/index", null, INDEX);
+        answer(it, "/f/wfacts/Index", null, WIKI_TAB.concat([["+", "Back", { n: 1, name: "Notes/A plan", to: "/f/w/Notes/A%20plan" }]]));
+        var click = it.doc.fire(linkTo(it.holder, "/f/w/Notes/A%20plan"), "click");
+        it.tabs.popped({ tab: -1, page: "Index", at: 0 });
+        answer(it, "/f/wfacts/Index", null, WIKI_TAB);
+        answer(it, "/f/wfacts/Notes/A%20plan", null, [["+", "Page", { title: "Notes/A plan \u00b7 wiki", name: "Notes/A plan", text: "# A plan", links: "" }]]);
+        return [click.defaultPrevented, where(it.tabs.shown())].concat(it.pushed, it.asked, it.titles.slice(-1));
+      },
+      [
+        true,
+        "-1 at Index, back , forward Notes/A plan",
+        '/f/w/Notes/A%20plan {"tab":-1,"page":"Notes/A plan","at":1}',
+        "/f/index",
+        "/f/wfacts/Index",
+        "/f/wfacts/Notes/A%20plan",
+        "/f/wfacts/Index",
+        "Index \u00b7 wiki"
+      ]
+    ],
+    [
+      "Back or Forward to a tab that closed since opens it again, at its page; a state that isn't one of the tabs' changes nothing",
+      function () {
+        var it = tabbed({ wopen: "Index" });
+        answer(it, "/f/index", null, INDEX);
+        it.tabs.close(-1);
+        var closed = strip(it, "Open").join(" ");
+        [null, 5, { tab: "w1" }, { tab: -1.5, page: "Index" }, { tab: -1, page: "" }, { tab: -1 }].forEach(function (state) {
+          it.tabs.popped(state);
+        });
+        var still = strip(it, "Open").join(" ");
+        it.tabs.popped({ tab: -1, page: "Notes/Plan", at: 3 });
+        var tab = it.tabs.shown();
+        it.tabs.popped({ tab: -1, page: "Index", at: -1 });
+        return [closed, still, where(tab)].concat(strip(it, "Shown"), it.asked, it.wikis);
+      },
+      [
+        'Open(0, "Index", 0)',
+        'Open(0, "Index", 0)',
+        "-1 at Index, back , forward ",
+        "Shown(-1)",
+        "/f/index",
+        "/f/wfacts/Index",
+        "/f/index",
+        "/f/wfacts/Notes/Plan",
+        "/f/wfacts/Index",
+        '{"w1":{"page":"Index","back":[],"forward":[]}}',
+        "{}",
+        '{"w1":{"page":"Notes/Plan","back":[],"forward":[]}}',
+        '{"w1":{"page":"Index","back":[],"forward":[]}}'
+      ]
+    ],
+    [
+      "a tab of the wiki's goes back 50 pages at most; the session keeps 16 of the wiki's tabs at most, in 15 KB at most, the farthest pages of the history that takes the most giving up theirs first",
+      function () {
+        var it = tabbed({ wopen: "P0" });
+        for (var i = 1; i <= 60; i++) {
+          it.tabs.go(-1, "P" + i);
+        }
+        var tab = it.tabs.shown();
+        var long = [];
+        var wide = it.tabs.wiki("L0", true);
+        for (var j = 1; j <= 20; j++) {
+          long.push("L" + j + new Array(1001).join("x"));
+          it.tabs.go(wide.n, long[j - 1]);
+        }
+        var kept = JSON.parse(it.wikis[it.wikis.length - 1]);
+        var size = it.wikis[it.wikis.length - 1].length;
+        for (var k = 0; k < 16; k++) {
+          it.tabs.wiki("T" + k, false);
+        }
+        var many = JSON.parse(it.wikis[it.wikis.length - 1]);
+        return [
+          tab.back.length + " back, from " + tab.back[0],
+          kept.w1.back.length + " back in w1, from " + kept.w1.back[0],
+          kept.w2.back.length + " back in w2, from " + kept.w2.back[0].slice(0, 4),
+          size <= 15 * 1024,
+          Object.keys(many).join(" ")
+        ];
+      },
+      [
+        "50 back, from P10",
+        "50 back in w1, from P10",
+        "13 back in w2, from L7xx",
+        true,
+        "w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16 w17 w18"
+      ]
     ],
     [
       "a context's label and tags kept: posted, its tags as words, in lowercase, once each; then the index's facts asked for anew, once more if a request was out; one that can't be kept, the page says why",

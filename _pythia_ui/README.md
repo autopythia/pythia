@@ -385,16 +385,19 @@ sends `Load(line)`, and the host answers with `Body` facts, or `Failed(line,
 why)`. `lem/test/contexts_ticks.txt` and `contexts_dom.txt` test it.
 
 In a browser, `web/contexts.js` is the host's part. The node server's pages
-show tabs: the index's, and one for each context that's open, each a runtime
+show tabs: the index's, one for each context that's open, and, with the
+node's wiki, one for each of its pages that's open (below), each a runtime
 and a view of its own, of which only the tab shown shows, and asks what
 changed; a click on a link to a context, without a modifier key, opens its
-tab, a tab dragged onto another moves there, and the address follows the tab
+tab, at the line or the turn that its `#L12` or `#turn-3` names, as a jump
+does, a tab dragged onto another moves there, and the address follows the tab
 shown, which the server's store keeps, with the tabs open and where each was
 left: the line of its first row on the screen, or its end, to which it goes
 back after a reload. `lem/tabs.lem` is their strip, in a HUD at the top: the
-host says which are open (`Open(n, title, rank)`, the index as 0) and which
-shows (`Shown(n)`), and hears a pick (`Show(n)`), a close (`Close(n)`) and a
-move (`Move(n, to)`); the index can't be closed. A page names its facts on its
+host says which are open (`Open(n, title, rank)`, the index as 0, the wiki's
+below 0) and which shows (`Shown(n)`), and hears a pick (`Show(n)`), a close
+(`Close(n)`) and a move (`Move(n, to)`); the index can't be closed. A page
+names its facts on its
 `html` element, `data-facts`, and, for a log, where the rows before a line and
 after one are, `data-before`, `data-after` and `data-around`, where a run's
 items are, `data-run`, where an item's body is, `data-body`, each with
@@ -431,7 +434,7 @@ make js-bench      # the same log in JavaScriptCore, here as JS=qjs
 ```
 
 `lem/wiki.lem` shows a page of pythia's wiki, as the node server sends it
-(`pythia/interaction/node/wikiview.py`), on a page of its own, without tabs:
+(`pythia/interaction/node/wikiview.py`), in a tab of its own (above):
 the page as glui's Prose shows Markdown, with the host's map of its links
 (`Page`'s `links`), so that `[[Page]]`, `![[image.png]]` and `context:` links
 go where the server resolved them, or show dim, with why; its front matter
@@ -444,10 +447,19 @@ whose field's Return sends `Search(text)`, which the host answers with `Found`
 and `FoundAll`, or `SearchFailed`, what an older search found being dropped;
 the wiki's pages and files, a row each (`Tree`), indented by folders, each of
 which folds by its arrow, the page shown (`Here`) not a link; and its recent
-changes (`Recent`). In a browser, `web/contexts.js` is its host too, on a page
-that names `data-program` wiki, with `data-wfound` and `data-wdiff`; its panel
-always shows, and it asks for its facts anew every few seconds, as the index
-does. `lem/test/wiki_ticks.txt` and `wiki_dom.txt` test it.
+changes (`Recent`). In a browser, `web/contexts.js` is its host too, in a tab
+of the wiki's, on a page that names `data-wiki`, the address of a page of the
+wiki's, and `data-wfacts`, the URL of its facts, each with `{path}`;
+`data-wfound` and `data-wdiff`; `data-wtabs`, where the server's store keeps
+the wiki's tabs, each with its page and its history; and, for a page of the
+wiki's, `data-wopen`, its name, which shows in the tab that has it, or in a
+new one. Its panel always shows, and it asks for its facts anew every few
+seconds, as the index does. A click on a link to another page takes the tab
+there, which the browser's history keeps, so that Back and Forward go through
+the tab's pages; with Cmd or Ctrl, or the middle button, a new tab of the
+wiki's opens there, behind, or shown, with Shift too. A click on a link to a
+context's log opens the log's tab; with Cmd or Ctrl, behind.
+`lem/test/wiki_ticks.txt` and `wiki_dom.txt` test it.
 
 ## Layout
 

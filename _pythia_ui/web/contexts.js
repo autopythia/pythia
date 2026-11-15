@@ -31,10 +31,16 @@
 // body, or with Failed(line, why). Every few seconds, while the page shows,
 // it asks what a log gained, or an index's facts anew, and tells the program
 // what changed; for a log whose page has its end, with its new rows, at once.
-// A page of the wiki's, which names `data-program` wiki, runs the wiki's
-// program (lem/wiki.lem) instead, with its panel always beside it, as wide as
-// a log's; its search and a change's diff come from `data-wfound` and
-// `data-wdiff`, and its facts anew, every few seconds, as an index's do.
+// With the node's wiki, a page also gives `data-wiki`, the address of a page
+// of the wiki's, with `{path}`, and `data-wfacts`, the URL of its facts;
+// `data-wfound` and `data-wdiff`, of a search's and of a change's diff;
+// `data-wtabs`, of the wiki's tabs that the server keeps; and, for a page of
+// the wiki's, `data-wopen`, its name. A tab of the wiki's runs the wiki's
+// program (lem/wiki.lem), with its panel always beside it, as wide as a
+// log's, and asks for its facts anew every few seconds, as the index does; it
+// goes from page to page, which the browser's history keeps, and its Back and
+// Forward go through (tabs()). A log's page goes to the line or the turn that
+// its address's #L12 or #turn-3 names, as a jump does.
 // Like lem.js, it's a plain script that defines one global, `contexts`, and
 // it starts itself on a page that gives `data-facts`.
 var contexts = (function () {
@@ -76,10 +82,12 @@ var contexts = (function () {
     ["plain", "plain"]
   ];
   // The tabs that the session keeps, as words of the store's (store.py):
-  // the open contexts' numbers, oldest first, and the number of the one
-  // shown, 0 for the index.
-  var TABS = /^([1-9][0-9]{0,8}(-[1-9][0-9]{0,8})*)?$/;
-  var TAB = /^(0|[1-9][0-9]{0,8})$/;
+  // the open tabs' words, oldest first, a context's its number and a wiki
+  // tab's w and its number's size, as w1; and the word of the one shown, 0
+  // for the index. A log's page opens its context's tab, by its number.
+  var TABS = /^(w?[1-9][0-9]{0,8}(-w?[1-9][0-9]{0,8})*)?$/;
+  var TAB = /^(0|w?[1-9][0-9]{0,8})$/;
+  var OPENS = /^[1-9][0-9]{0,8}$/;
   // The panel's width, in pixels, as its edge was dragged, or "" for as
   // contexts.css says; and the least it may be.
   var WIDTH = /^([1-9][0-9]{1,3})?$/;
@@ -91,6 +99,13 @@ var contexts = (function () {
   var PLACE = /^(end|[1-9][0-9]{0,8})$/;
   var PLACES = 16;
   var SETTLE_MS = 500;
+  // The wiki's tabs that the session keeps (wiki-tabs, store.py), at most;
+  // the pages back, and forward, in each's history, at most; and the bytes
+  // that they take, at most, which the farthest pages of the longest
+  // history give up first.
+  var WIKI_TABS = 16;
+  var WIKI_HISTORY = 50;
+  var WIKI_BYTES = 15 * 1024;
 
   // Shows a page of a compiled program, contexts.lem's, in a view in
   // `o.root`, and is its host:
@@ -559,40 +574,67 @@ var contexts = (function () {
     return view;
   }
 
-  // A page of tabs (V3): the index's tab, and a tab for each root context
-  // that's open, each a view of the program (start) in an element of its
-  // own, in o.holder, which only the tab shown shows; and their strip, a
-  // view of the strip's program (lem/tabs.lem) in o.strip. It takes:
+  // A page of tabs (V3): the index's tab, a tab for each root context
+  // that's open, and, with a wiki, a tab for each of its pages that's open
+  // (W1d), each a view of its program (start) in an element of its own, in
+  // o.holder, which only the tab shown shows; and their strip, a view of the
+  // strip's program (lem/tabs.lem) in o.strip. A wiki tab goes from page to
+  // page, with a history of its own: the strip knows it by a number below
+  // 0, and the session by its word, w and the number without its minus, as
+  // w1 for -1.
+  // It takes:
   //
-  // - o.program and o.strip_program, the compiled programs;
+  // - o.program and o.strip_program, the compiled programs; and, with a
+  //   wiki, o.wiki_program, the wiki's;
   // - o.index, the URL of the index's facts; o.tab, the URL of a context's
   //   tab, with {id}, which gives its title and its log's URLs as JSON
   //   (pythia/interaction/node/view.py); o.log, the address of a
   //   context's page, with {id}, and o.home, the index's, which a click on
   //   a link to either, without a modifier key, shows in its tab instead;
+  // - with a wiki, o.wiki, the address of a page of the wiki's, with
+  //   {path}, and o.wfacts, the URL of a page's facts, with {path}; and
+  //   o.wfound and o.wdiff, which start() takes as o.found and o.diff;
   // - o.get, o.post and o.status, as start() takes them;
   // - o.settings(), what a log's tab starts with: {opening, aside,
   //   formatting, sections}; and o.keep_sections, as start() takes it;
-  // - o.kept, the tabs that the session kept, {tabs: numbers, tab:
-  //   number, places: {number: line or "end"}}, and o.open, the number of
-  //   the tab to show at first, if a page names one; o.keep_tabs(numbers,
-  //   shown) keeps them anew as they change;
+  // - o.kept, the tabs that the session kept, {tabs: words, tab: word,
+  //   places: {number: line or "end"}, wiki: {word: {page, back,
+  //   forward}}}, a context's word its number, and a wiki tab's history
+  //   its pages back, the nearest last, and forward, the nearest first;
+  //   o.open, the number of the tab to show at first, if a page names one,
+  //   with o.jump, {line} or {turn}, if its address says where; or o.wopen,
+  //   the page of the wiki's to show at first: in the tab that has it, if
+  //   one does, else in a new one. o.keep_tabs(words, shown) keeps the tabs
+  //   anew as they change, and o.keep_wiki(tabs) the wiki's, as o.kept.wiki
+  //   has them;
   // - o.at(tab), where the tab shown is: the line of its first row on the
   //   screen (placeOf), "end", or null if it can't say; and
   //   o.keep_place(n, at), which keeps that for tab n, or forgets it, with
   //   null. A tab that the session kept a line for goes back to it, as the
   //   program's Restore does, once its facts are shown, when it first shows;
   //   the rest start at their end;
-  // - o.title(text), o.address(url) and o.showing(tab) follow the tab
-  //   shown, its window's title, its page's address, and the tab itself;
-  //   o.top() and o.go(top), its scroll, which each tab keeps, and o.end(),
-  //   a log's end, where it starts; o.keep(root, update), as start()'s
-  //   keep, for the tab shown.
+  // - o.title(text), o.address(url, state) and o.showing(tab) follow the tab
+  //   shown, its window's title, its page's address, with what the
+  //   browser's history keeps of it, and the tab itself; o.push(url, state)
+  //   keeps a wiki tab's move to another page in the browser's history, as a
+  //   page of its own; o.top() and o.go(top), its scroll, which each tab
+  //   keeps, and o.end(), a log's end, where it starts; o.keep(root,
+  //   update), as start()'s keep, for the tab shown.
   //
-  // Gives {open(n, show), show(n), close(n), move(n, m), shown(), each(f),
-  // tick(), settle()}: tick() asks the tab shown what changed, as only it
-  // asks; settle(), which the host calls as a scroll settles, keeps where
-  // the tab shown is, if that changed.
+  // In a wiki tab, a click on a link to another page of the wiki's takes the
+  // tab there; with Cmd or Ctrl, or the middle button, a new tab opens there,
+  // behind, or shown, with Shift too. A click on a link to a context's log
+  // opens its tab, or shows it, at the line or the turn that the link names,
+  // #L12 or #turn-3, as a jump does; with Cmd or Ctrl, behind, or shown, with
+  // Shift too. In another tab, a click on a link to a page of the wiki's,
+  // without a modifier key, shows the tab that has it, or opens one.
+  //
+  // Gives {open(n, show, place), wiki(page, show), show(n), close(n),
+  // move(n, m), go(n, page), popped(state), shown(), each(f), tick(),
+  // settle()}: tick() asks the tab shown what changed, as only it asks;
+  // settle(), which the host calls as a scroll settles, keeps where the tab
+  // shown is, if that changed; and popped(state), as the browser goes back
+  // or forward, shows the tab that its history says, a wiki tab at its page.
   function tabs(o) {
     var doc = o.holder.ownerDocument;
     var places = o.kept.places || {};
@@ -601,6 +643,8 @@ var contexts = (function () {
     var rank = 0;
     var current = null;
     var ready = false;
+    // The number of the next wiki tab, below every other's.
+    var next = -1;
     var strip = glui.view(new glem.Runtime(new glem.Program(o.strip_program)), o.strip, {
       effects: function (effects) {
         effects.forEach(function (effect) {
@@ -620,6 +664,41 @@ var contexts = (function () {
 
     function fact(tab) {
       return { n: tab.n, title: tab.title, rank: tab.rank };
+    }
+
+    // A tab's word, as the session keeps it; and the number of a word, or
+    // null.
+    function word(n) {
+      return n < 0 ? "w" + -n : String(n);
+    }
+    function numbered(text) {
+      var found = /^(w?)(0|[1-9][0-9]{0,8})$/.exec(String(text));
+      if (found === null || (found[1] === "w" && found[2] === "0")) {
+        return null;
+      }
+      return found[1] === "w" ? -Number(found[2]) : Number(found[2]);
+    }
+
+    // A page of the wiki's: its title in the strip; and its path in a URL,
+    // each of its parts encoded.
+    function titled(page) {
+      return page + " \u00b7 wiki";
+    }
+    function pathOf(page) {
+      return page.split("/").map(encodeURIComponent).join("/");
+    }
+
+    // A tab's address, and what the browser's history keeps of it where it
+    // is: its number; for a wiki tab, its page too, and how far back in its
+    // history that is.
+    function addressOf(tab) {
+      if (tab.n === 0) {
+        return o.home;
+      }
+      return tab.wiki ? o.wiki.split("{path}").join(pathOf(tab.page)) : o.log.split("{id}").join(String(tab.n));
+    }
+    function stateOf(tab) {
+      return tab.wiki ? { tab: tab.n, page: tab.page, at: tab.back.length } : { tab: tab.n };
     }
 
     // glui's recipes, with a window that keeps the document's title the
@@ -690,13 +769,62 @@ var contexts = (function () {
       });
     }
 
-    // Sends the tab the program's Restore, to the line that the session
-    // kept for it, once.
+    // Shows wiki tab `tab`'s page: a view of the wiki's program, anew, in
+    // place of the page's that it showed, whose answers, if more come, go
+    // nowhere, and whose observer (glem's View) stops.
+    function visit(tab) {
+      var made = ++tab.made;
+      if (tab.view !== null && tab.view.observer) {
+        tab.view.observer.disconnect();
+      }
+      while (tab.root.childNodes.length > 0) {
+        tab.root.removeChild(tab.root.childNodes[0]);
+      }
+      var root = doc.createElement("div");
+      tab.root.appendChild(root);
+      tab.ready = false;
+      tab.tick = null;
+      tab.heading = null;
+      tab.view = start({
+        root: root,
+        program: o.wiki_program,
+        recipes: recipes(tab),
+        facts: o.wfacts.split("{path}").join(pathOf(tab.page)),
+        found: o.wfound,
+        diff: o.wdiff,
+        post: o.post,
+        get: function (url, done) {
+          o.get(url, function (why, value) {
+            if (tab.made === made) {
+              done(why, value);
+            }
+          });
+        },
+        status: o.status,
+        every: function (tick) {
+          tab.tick = tick;
+        },
+        keep: function (update) {
+          if (tab === current) {
+            o.keep(tab.root, update);
+          } else {
+            update();
+          }
+        },
+        shown: function () {
+          tab.ready = true;
+        }
+      });
+    }
+
+    // Sends the tab what the program goes to, once: the line that the
+    // session kept for it (Restore), or the line or the turn that a link
+    // named (Jump, Visit).
     function restore(tab) {
       if (tab.restore !== null) {
-        var line = tab.restore;
+        var message = tab.restore;
         tab.restore = null;
-        tab.view.send(["Restore", line]);
+        tab.view.send(message);
       }
     }
 
@@ -704,7 +832,7 @@ var contexts = (function () {
     // changed, once its facts are shown, and it has gone back to where it
     // was, as it then has.
     function settle() {
-      if (current === null || current.n === 0 || !current.ready) {
+      if (current === null || current.n <= 0 || !current.ready) {
         return;
       }
       var at = o.at(current);
@@ -716,15 +844,17 @@ var contexts = (function () {
 
     // Opens tab `n`, the index's if it's 0, if it isn't open; and shows it,
     // with `andShow`. A context's tab asks for its URLs first; one that
-    // can't come closes, and the page says why.
-    function open(n, andShow) {
+    // can't come closes, and the page says why. With `place`, {line} or
+    // {turn}, a context's tab goes there, as a jump does, once its facts are
+    // shown and it shows.
+    function open(n, andShow, place) {
       var tab = all.get(n);
       if (tab === undefined) {
-        tab = { n: n, rank: rank++, title: n === 0 ? "Root contexts" : String(n), heading: null, root: doc.createElement("div"), view: null, tick: null, place: null, ready: false, restore: null, at: null };
+        tab = { n: n, wiki: false, rank: rank++, title: n === 0 ? "Index" : String(n), heading: null, root: doc.createElement("div"), view: null, tick: null, place: null, ready: false, restore: null, at: null };
         // Where the session left it, only as the page starts.
         if (n !== 0 && Object.prototype.hasOwnProperty.call(places, n)) {
           tab.at = places[n];
-          tab.restore = typeof places[n] === "number" ? places[n] : null;
+          tab.restore = typeof places[n] === "number" ? ["Restore", places[n]] : null;
           delete places[n];
         }
         tab.root.setAttribute("hidden", "");
@@ -762,10 +892,138 @@ var contexts = (function () {
           keep();
         }
       }
+      if (n !== 0 && place) {
+        tab.restore = typeof place.line === "number" ? ["Jump", place.line] : ["Visit", place.turn];
+        if (tab === current && tab.ready) {
+          restore(tab);
+        }
+      }
       if (andShow) {
         show(n);
       }
       return tab;
+    }
+
+    // Opens a tab of the wiki's at page `page`, as number `n`, below 0, if
+    // it's given and free, else as the next, with the history `back` and
+    // `forward`, if they're given; and shows it, with `andShow`.
+    function wiki(page, andShow, n, back, forward) {
+      if (!o.wiki_program) {
+        return null;
+      }
+      if (typeof n !== "number" || n >= 0 || all.has(n)) {
+        n = next;
+      }
+      next = Math.min(next, n - 1);
+      var tab = { n: n, wiki: true, page: page, back: back || [], forward: forward || [], rank: rank++, title: titled(page), heading: null, root: doc.createElement("div"), view: null, tick: null, place: null, ready: false, restore: null, at: null, made: 0 };
+      tab.root.setAttribute("hidden", "");
+      o.holder.appendChild(tab.root);
+      all.set(n, tab);
+      order.push(n);
+      strip.update([["+", "Open", fact(tab)]]);
+      visit(tab);
+      keepWiki();
+      if (andShow) {
+        show(n);
+      } else {
+        keep();
+      }
+      return tab;
+    }
+
+    // The first wiki tab at page `page`, or null.
+    function holding(page) {
+      var found = null;
+      order.forEach(function (n) {
+        var tab = all.get(n);
+        if (found === null && tab.wiki && tab.page === page) {
+          found = tab;
+        }
+      });
+      return found;
+    }
+
+    // Wiki tab `tab` shows page `page`, from its top; and the strip says so.
+    function moved(tab, page) {
+      var was = fact(tab);
+      tab.page = page;
+      tab.title = titled(page);
+      tab.place = null;
+      strip.update([
+        ["-", "Open", was],
+        ["+", "Open", fact(tab)]
+      ]);
+      visit(tab);
+      if (tab === current) {
+        o.go(0);
+        o.title(tab.title);
+      }
+    }
+
+    // Takes wiki tab `n` to page `page`, as a click on a link does: the page
+    // that it showed goes back in its history, WIKI_HISTORY pages at most,
+    // and the pages forward of it go; the browser's history keeps the move,
+    // if the tab shows. To the page that it shows, it shows it anew.
+    function go(n, page) {
+      var tab = all.get(n);
+      if (tab === undefined || !tab.wiki) {
+        return;
+      }
+      if (page === tab.page) {
+        moved(tab, page);
+        return;
+      }
+      tab.back.push(tab.page);
+      if (tab.back.length > WIKI_HISTORY) {
+        tab.back.shift();
+      }
+      tab.forward = [];
+      moved(tab, page);
+      if (tab === current) {
+        o.push(addressOf(tab), stateOf(tab));
+      }
+      keepWiki();
+    }
+
+    // Shows where the browser's history goes back, or forward, to, `state`,
+    // as show() and go() keep it: a wiki tab goes through its own history to
+    // the page there; a tab closed since opens again.
+    function popped(state) {
+      if (state === null || typeof state !== "object" || typeof state.tab !== "number" || numbered(word(state.tab)) !== state.tab) {
+        return;
+      }
+      var n = state.tab;
+      var tab = all.get(n);
+      if (n >= 0) {
+        open(n, true);
+        return;
+      }
+      if (typeof state.page !== "string" || state.page === "") {
+        return;
+      }
+      if (tab === undefined) {
+        wiki(state.page, true, n);
+        return;
+      }
+      var at = typeof state.at === "number" && state.at >= 0 && Math.floor(state.at) === state.at ? state.at : tab.back.length;
+      var page = tab.page;
+      while (tab.back.length > at) {
+        tab.forward.unshift(page);
+        page = tab.back.pop();
+      }
+      while (tab.back.length < at && tab.forward.length > 0) {
+        tab.back.push(page);
+        page = tab.forward.shift();
+      }
+      if (page !== state.page) {
+        // Its history was cut since: the browser's has the page.
+        page = state.page;
+      }
+      if (page !== tab.page) {
+        moved(tab, page);
+      }
+      show(n);
+      keepWiki();
     }
 
     // Shows tab `n`, if it's open: where it was, as the tab shown before
@@ -792,7 +1050,7 @@ var contexts = (function () {
       }
       strip.update([["+", "Shown", { n: n }]]);
       o.title(tab.heading || tab.title);
-      o.address(n === 0 ? o.home : o.log.split("{id}").join(String(n)));
+      o.address(addressOf(tab), stateOf(tab));
       o.showing(tab);
       if (tab.tick !== null) {
         tab.tick();
@@ -814,12 +1072,19 @@ var contexts = (function () {
         tab.root.parentNode.removeChild(tab.root);
       }
       strip.update([["-", "Open", fact(tab)]]);
-      o.keep_place(n, null);
+      if (tab.wiki) {
+        tab.made++;
+      } else {
+        o.keep_place(n, null);
+      }
       if (tab === current) {
         current = null;
         show(order[Math.min(at, order.length - 1)]);
       }
       keep();
+      if (tab.wiki) {
+        keepWiki();
+      }
     }
 
     // Moves tab `n` to where tab `m` is: after it, if it was before it, or
@@ -848,10 +1113,58 @@ var contexts = (function () {
 
     function keep() {
       if (ready) {
-        o.keep_tabs(order.filter(function (n) {
-          return n !== 0;
-        }), current === null ? 0 : current.n);
+        o.keep_tabs(
+          order
+            .filter(function (n) {
+              return n !== 0;
+            })
+            .map(word),
+          current === null ? "0" : word(current.n)
+        );
       }
+    }
+
+    // Keeps the wiki's tabs, each by its word, with its page and its
+    // history, WIKI_TABS of them at most, in WIKI_BYTES at most: the
+    // farthest page of the history that takes the most bytes goes first,
+    // the longer way of it; then, with no history left, the tab first in
+    // order.
+    function keepWiki() {
+      if (!ready || !o.keep_wiki) {
+        return;
+      }
+      var kept = {};
+      var words = [];
+      order.forEach(function (n) {
+        var tab = all.get(n);
+        if (tab.wiki) {
+          words.push(word(n));
+          kept[word(n)] = { page: tab.page, back: tab.back.slice(), forward: tab.forward.slice() };
+        }
+      });
+      while (words.length > WIKI_TABS) {
+        delete kept[words.shift()];
+      }
+      var weight = function (w) {
+        return bytes(JSON.stringify(kept[w].back)) + bytes(JSON.stringify(kept[w].forward));
+      };
+      while (words.length > 0 && bytes(JSON.stringify(kept)) > WIKI_BYTES) {
+        var most = words[0];
+        words.forEach(function (w) {
+          if (weight(w) > weight(most)) {
+            most = w;
+          }
+        });
+        var one = kept[most];
+        if (one.back.length + one.forward.length === 0) {
+          delete kept[words.shift()];
+        } else if (one.back.length >= one.forward.length) {
+          one.back.shift();
+        } else {
+          one.forward.pop();
+        }
+      }
+      o.keep_wiki(kept);
     }
 
     // The number of a context whose page `href` is, 0 for the index's, or
@@ -871,35 +1184,147 @@ var contexts = (function () {
       return /^[1-9][0-9]{0,8}$/.test(id) ? Number(id) : null;
     }
 
-    o.holder.addEventListener("click", function (event) {
-      if (event.defaultPrevented || event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    // Where a link, `href`, goes: the number of the context whose page it
+    // is, 0 for the index's, and the line or the turn that its mark names
+    // (markOf), as {n, place}; or null.
+    function placeAt(href) {
+      var hash = href === null ? -1 : href.indexOf("#");
+      var n = numberOf(hash < 0 ? href : href.slice(0, hash));
+      return n === null ? null : { n: n, place: hash < 0 ? null : markOf(href.slice(hash)) };
+    }
+
+    // The page of the wiki's whose address `href` is, or null: the server
+    // names its start page.
+    function wikiPageOf(href) {
+      if (!o.wiki_program || href === null) {
+        return null;
+      }
+      var parts = o.wiki.split("{path}");
+      var path = href.split("#")[0];
+      if (path.indexOf(parts[0]) !== 0 || path.length < parts[0].length + parts[1].length || path.slice(path.length - parts[1].length) !== parts[1] || path.indexOf("?") >= 0) {
+        return null;
+      }
+      var page;
+      try {
+        page = decodeURIComponent(path.slice(parts[0].length, path.length - parts[1].length)).replace(/^\/+|\/+$/g, "");
+      } catch (e) {
+        return null;
+      }
+      return page === "" ? null : page;
+    }
+
+    // The tab that holds element `e`, or null.
+    function holderOf(e) {
+      while (e && e.parentNode !== o.holder) {
+        e = e.parentNode;
+      }
+      var found = null;
+      all.forEach(function (tab) {
+        if (e && tab.root === e) {
+          found = tab;
+        }
+      });
+      return found;
+    }
+
+    // A click on a link, as the comment above says; else the browser does
+    // as it does.
+    function clicked(event) {
+      var middle = event.type === "auxclick";
+      if (event.defaultPrevented || event.altKey || (middle ? event.button !== 1 : event.button > 0)) {
         return;
       }
-      for (var e = event.target; e && e !== o.holder; e = e.parentNode) {
-        if (e.nodeType === 1 && e.localName === "a") {
-          var n = numberOf(e.getAttribute("href"));
-          if (n !== null) {
-            event.preventDefault();
-            open(n, true);
+      var e = event.target;
+      while (e && e !== o.holder && !(e.nodeType === 1 && e.localName === "a")) {
+        e = e.parentNode;
+      }
+      if (!e || e === o.holder) {
+        return;
+      }
+      var href = e.getAttribute("href");
+      var from = holderOf(e);
+      var inWiki = from !== null && from.wiki;
+      var modified = middle || event.metaKey || event.ctrlKey;
+      var page = wikiPageOf(href);
+      if (page !== null) {
+        if (modified && inWiki) {
+          event.preventDefault();
+          wiki(page, event.shiftKey === true);
+        } else if (!modified && !event.shiftKey) {
+          event.preventDefault();
+          if (inWiki) {
+            go(from.n, page);
+          } else {
+            var has = holding(page);
+            if (has !== null) {
+              show(has.n);
+            } else {
+              wiki(page, true);
+            }
           }
-          return;
+        }
+        return;
+      }
+      var to = placeAt(href);
+      if (to === null) {
+        return;
+      }
+      if (modified && inWiki && to.n !== 0) {
+        event.preventDefault();
+        open(to.n, event.shiftKey === true, to.place);
+      } else if (!modified && !event.shiftKey) {
+        event.preventDefault();
+        open(to.n, true, to.place);
+      }
+    }
+    o.holder.addEventListener("click", clicked);
+    o.holder.addEventListener("auxclick", clicked);
+
+    open(0, false);
+    var keptWiki = o.kept.wiki || {};
+    var named = function (list) {
+      return Array.isArray(list)
+        ? list.filter(function (page) {
+            return typeof page === "string" && page !== "";
+          })
+        : [];
+    };
+    (o.kept.tabs || []).forEach(function (w) {
+      var n = numbered(w);
+      if (n !== null && n > 0) {
+        open(n, false);
+      } else if (n !== null && n < 0) {
+        var one = keptWiki[word(n)];
+        if (one !== null && typeof one === "object" && typeof one.page === "string" && one.page !== "") {
+          wiki(one.page, false, n, named(one.back).slice(-WIKI_HISTORY), named(one.forward).slice(0, WIKI_HISTORY));
         }
       }
     });
-
-    open(0, false);
-    (o.kept.tabs || []).forEach(function (n) {
-      open(n, false);
-    });
-    var first = typeof o.open === "number" ? o.open : all.has(o.kept.tab) ? o.kept.tab : 0;
-    open(first, false);
+    var first = null;
+    var opened = false;
+    var wopen = typeof o.wopen === "string" ? o.wopen.replace(/^\/+|\/+$/g, "") : "";
+    if (wopen !== "" && o.wiki_program) {
+      var has = holding(wopen);
+      opened = has === null;
+      first = (opened ? wiki(wopen, false) : has).n;
+    } else {
+      var kept = numbered(o.kept.tab);
+      first = typeof o.open === "number" ? o.open : kept !== null && all.has(kept) ? kept : 0;
+      open(first, false, o.jump);
+    }
     ready = true;
     show(first);
+    if (opened) {
+      keepWiki();
+    }
     return {
       open: open,
+      wiki: wiki,
       show: show,
       close: close,
       move: move,
+      go: go,
+      popped: popped,
       shown: function () {
         return current;
       },
@@ -914,6 +1339,33 @@ var contexts = (function () {
       settle: settle,
       strip: strip
     };
+  }
+
+  // The line or the turn that a link's mark names, #L12 or #turn-3, as the
+  // wiki's links to a context's log do: {line} or {turn}; or null.
+  function markOf(mark) {
+    var line = /^#L([1-9][0-9]{0,11})$/.exec(mark);
+    var turn = /^#turn-(0|[1-9][0-9]{0,11})$/.exec(mark);
+    return line !== null ? { line: Number(line[1]) } : turn !== null ? { turn: Number(turn[1]) } : null;
+  }
+
+  // How many bytes `text` takes in UTF-8.
+  function bytes(text) {
+    var n = 0;
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charCodeAt(i);
+      if (c < 0x80) {
+        n += 1;
+      } else if (c < 0x800) {
+        n += 2;
+      } else if (c >= 0xd800 && c < 0xdc00 && i + 1 < text.length) {
+        n += 4;
+        i++;
+      } else {
+        n += 3;
+      }
+    }
+    return n;
   }
 
   // The line of the first of a log's rows, `rows`, in order, that
@@ -1174,20 +1626,32 @@ var contexts = (function () {
   // then its bar, with the look's and the theme's menus and a line of
   // status; and the view.
   function boot() {
-    var store = document.documentElement.getAttribute("data-store");
+    var html = document.documentElement;
+    var store = html.getAttribute("data-store");
+    var wtabs = html.getAttribute("data-wtabs");
+    var plain = function (why, value) {
+      return why === null && value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+    };
     if (store === null) {
       show({});
       return;
     }
     get(store, function (why, kept) {
-      var plain = why === null && kept !== null && typeof kept === "object" && !Array.isArray(kept);
-      show(plain ? kept : {}, store);
+      if (wtabs === null) {
+        show(plain(why, kept), store);
+        return;
+      }
+      get(wtabs, function (lost, wiki) {
+        show(plain(why, kept), store, plain(lost, wiki), wtabs);
+      });
     });
   }
 
   // The page, with the settings that the store keeps (`kept`), and the URL
-  // that keeps them anew, if there's one.
-  function show(kept, store) {
+  // that keeps them anew, if there's one; and, with the node's wiki, the
+  // wiki's tabs that the store keeps (`wikiKept`), and the URL that keeps
+  // them anew.
+  function show(kept, store, wikiKept, wikiStore) {
     var html = document.documentElement;
     // A page with `data-tab` shows tabs (tabs()), with the strip and the bar
     // on a line of their own at the top; else one page, the bar over it.
@@ -1325,24 +1789,56 @@ var contexts = (function () {
       remember(name, value);
       keep();
     };
+    // The wiki's tabs, as they change: the server's store keeps them, one
+    // request at a time, and the latest after it, so that it ends with the
+    // last.
+    var wikiOut = false;
+    var wikiNext = null;
+    var keepWikiTabs = function (value) {
+      if (wikiStore === undefined) {
+        return;
+      }
+      if (wikiOut) {
+        wikiNext = value;
+        return;
+      }
+      wikiOut = true;
+      keepIn(wikiStore, value, function (why) {
+        wikiOut = false;
+        if (why !== null) {
+          status("couldn't keep the wiki's tabs: " + why, true);
+        }
+        if (wikiNext !== null) {
+          var latest = wikiNext;
+          wikiNext = null;
+          keepWikiTabs(latest);
+        }
+      });
+    };
     // The view, or the tabs, once the program has come; and whether the
-    // page shows logs, or a page of the wiki's, whose panel always shows.
+    // page shows logs.
     var shown = null;
     var log = tabbing || html.getAttribute("data-run") !== null;
-    var wiki = !tabbing && html.getAttribute("data-program") === "wiki";
-    html.classList.toggle("contexts-wiki", wiki);
-    // The log shown, if one is, and its view; a log's panel shows beside it,
-    // as contexts.css makes room for it, and the buttons to its start and
-    // end show with it (contexts-log).
+    // The tab shown, if the page has tabs; and the log shown, if one is, and
+    // its view. A log's panel shows beside it, as contexts.css makes room
+    // for it, and the buttons to its start and end show with it
+    // (contexts-log); a page of the wiki's panel always shows
+    // (contexts-wiki).
+    var tabShown = function () {
+      return tabbing && shown !== null ? shown.shown() : null;
+    };
     var logShown = function () {
       if (!tabbing) {
         return log ? shown : null;
       }
-      var tab = shown !== null ? shown.shown() : null;
-      return tab !== null && tab.n !== 0 ? tab.view : null;
+      var tab = tabShown();
+      return tab !== null && tab.n > 0 ? tab.view : null;
     };
     var aside = function (name) {
-      var now = tabbing ? shown !== null && shown.shown() !== null && shown.shown().n !== 0 : log;
+      var tab = tabShown();
+      var now = tabbing ? tab !== null && tab.n > 0 : log;
+      var wiki = tab !== null && tab.wiki;
+      html.classList.toggle("contexts-wiki", wiki);
       html.classList.toggle("contexts-aside", wiki || (now && name === "shown"));
       html.classList.toggle("contexts-log", now);
     };
@@ -1356,7 +1852,7 @@ var contexts = (function () {
         return;
       }
       shown.each(function (tab) {
-        if (tab.n !== 0 && tab.view !== null) {
+        if (tab.n > 0 && tab.view !== null) {
           f(tab.view);
         }
       });
@@ -1427,11 +1923,6 @@ var contexts = (function () {
       });
     }
     settings.appendChild(line);
-    if (wiki) {
-      edged(html, chosen.width, function (px) {
-        save("width", px);
-      });
-    }
     if (log) {
       edged(html, chosen.width, function (px) {
         save("width", px);
@@ -1475,14 +1966,45 @@ var contexts = (function () {
       window.setInterval(showing, EVERY_MS);
       document.addEventListener("visibilitychange", showing);
     };
-    var programUrl = wiki ? new URL("compiled/wiki.json", here) : new URL("compiled/contexts.json", here);
-    get(programUrl.href, function (why, program) {
+    // The strip's program, and the wiki's, if the node has a wiki, each
+    // fetched; then done(why, strip, wiki): why the strip's couldn't come,
+    // or null; and the wiki's, or null if it couldn't come, as the page then
+    // says.
+    var programs = function (done) {
+      var strip = null;
+      var wiki = null;
+      var why = null;
+      var left = 2;
+      var one = function () {
+        left--;
+        if (left === 0) {
+          done(why, strip, wiki);
+        }
+      };
+      get(new URL("compiled/tabs.json", here).href, function (lost, value) {
+        why = lost;
+        strip = value;
+        one();
+      });
+      if (html.getAttribute("data-wiki") === null) {
+        one();
+        return;
+      }
+      get(new URL("compiled/wiki.json", here).href, function (lost, value) {
+        if (lost !== null) {
+          status("couldn't load the wiki's program: " + lost, true);
+        }
+        wiki = lost === null ? value : null;
+        one();
+      });
+    };
+    get(new URL("compiled/contexts.json", here).href, function (why, program) {
       if (why !== null) {
         status("couldn't load the program: " + why, true);
         return;
       }
       if (tabbing) {
-        get(new URL("compiled/tabs.json", here).href, function (why, strip) {
+        programs(function (why, strip, wiki) {
           if (why !== null) {
             status("couldn't load the tabs' program: " + why, true);
             return;
@@ -1493,18 +2015,26 @@ var contexts = (function () {
             strip: stripRoot,
             program: program,
             strip_program: strip,
+            wiki_program: wiki,
             index: html.getAttribute("data-index"),
             tab: html.getAttribute("data-tab"),
             log: html.getAttribute("data-log"),
             home: html.getAttribute("data-home"),
-            open: open !== null && TAB.test(open) ? Number(open) : null,
+            wiki: html.getAttribute("data-wiki"),
+            wfacts: html.getAttribute("data-wfacts"),
+            wfound: html.getAttribute("data-wfound"),
+            wdiff: html.getAttribute("data-wdiff"),
+            open: open !== null && OPENS.test(open) ? Number(open) : null,
+            jump: open !== null && OPENS.test(open) ? markOf(window.location.hash) : null,
+            wopen: html.getAttribute("data-wopen"),
             kept: {
-              tabs: open_.map(Number),
-              tab: Number(chosen.tab),
-              places: places
+              tabs: open_,
+              tab: chosen.tab,
+              places: places,
+              wiki: wikiKept || {}
             },
-            keep_tabs: function (numbers, n) {
-              var words = numbers.map(String);
+            keep_tabs: function (words, word) {
+              words = words.slice();
               while (words.join("-").length > 64) {
                 words.shift();
               }
@@ -1515,8 +2045,9 @@ var contexts = (function () {
                   delete chosen[name];
                 }
               });
-              save("tab", String(n));
+              save("tab", word);
             },
+            keep_wiki: keepWikiTabs,
             at: function (tab) {
               if (!page || tab.view === null) {
                 return null;
@@ -1565,10 +2096,11 @@ var contexts = (function () {
               document.title = text;
               heads();
             },
-            address: function (url) {
-              if (window.location.pathname !== url) {
-                window.history.replaceState(null, "", url);
-              }
+            address: function (url, state) {
+              window.history.replaceState(state, "", url);
+            },
+            push: function (url, state) {
+              window.history.pushState(state, "", url);
             },
             showing: function () {
               aside(chosen.panel);
@@ -1591,6 +2123,14 @@ var contexts = (function () {
           });
           aside(chosen.panel);
           every(shown.tick);
+          // The browser's Back and Forward, through the tabs shown and a wiki
+          // tab's pages, which the page scrolls to itself.
+          if ("scrollRestoration" in window.history) {
+            window.history.scrollRestoration = "manual";
+          }
+          window.addEventListener("popstate", function (event) {
+            shown.popped(event.state);
+          });
           var settling = null;
           window.addEventListener(
             "scroll",
@@ -1627,8 +2167,6 @@ var contexts = (function () {
         around: html.getAttribute("data-around"),
         run: html.getAttribute("data-run"),
         body: html.getAttribute("data-body"),
-        found: html.getAttribute("data-wfound"),
-        diff: html.getAttribute("data-wdiff"),
         get: get,
         status: status,
         keep: function (update) {

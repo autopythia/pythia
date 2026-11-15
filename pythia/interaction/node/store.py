@@ -7,8 +7,10 @@ from the server's own pages alone (``server.App``): ``session.json``, the view's
 such as its look, its theme and whether a log's runs fold, each a name and a short word,
 which a page replaces whole; ``stars.json``, the lines starred in each root's log, by the
 root's key, so that they follow a save that moves, which a page sets or clears one at a
-time; and ``roots.json``, each root's label and tags, by its key, which a page sets for
-one root at a time. A write goes to a temporary file, which then takes the old one's
+time; ``roots.json``, each root's label and tags, by its key, which a page sets for
+one root at a time; and ``wiki-tabs.json``, the wiki's tabs that the view has open,
+each with the page that it shows and its history, which a page replaces whole. A write
+goes to a temporary file, which then takes the old one's
 place, so that a crash leaves the old file or the new; two pages that write at once each
 keep what they wrote last. A change reads what it changes and writes it under the store's
 lock, ``.lock`` in its directory, which every process that keeps the store takes, as two
@@ -28,6 +30,8 @@ import threading
 from pathlib import Path
 from typing import Callable, Dict, Iterator, List, Tuple
 
+from ..wiki import MAX_NAME_CHARS
+
 # The most bytes that a page may send to the store, and that a file of it holds.
 MAX_BYTES = 16 * 1024
 MAX_FILE_BYTES = 1024 * 1024
@@ -42,6 +46,11 @@ _TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}\Z")
 _SETTING = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 _WORD = re.compile(r"[A-Za-z0-9_-]{0,64}\Z")
 _ROOT = re.compile(r"context_[0-9a-f]{32}\Z")
+# The wiki's tabs, at most, and the pages back, and forward, in each's history; and a
+# tab's word, w and a number.
+MAX_WIKI_TABS = 16
+MAX_WIKI_HISTORY = 50
+_WIKI_TAB = re.compile(r"w[1-9][0-9]{0,8}\Z")
 
 
 class Invalid(ValueError):
@@ -118,11 +127,46 @@ def roots(value: object) -> Dict[str, dict]:
     return kept
 
 
+def _page(name: object) -> bool:
+    """Whether ``name`` may be a page of the wiki's: text, of ``MAX_NAME_CHARS`` characters
+    at most, none of them a control character."""
+    return (isinstance(name, str) and 0 < len(name) <= MAX_NAME_CHARS
+            and not any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 for c in name))
+
+
+def wiki_tabs(value: object) -> Dict[str, dict]:
+    """``value`` as the wiki's tabs that the view has open: a JSON object of at most
+    ``MAX_WIKI_TABS`` tabs, each by its word, ``w`` and a number, with the page that it
+    shows and its history, ``{"page": NAME, "back": [NAME, ...], "forward": [NAME,
+    ...]}``, the nearest page back last and forward first, ``MAX_WIKI_HISTORY`` of each at
+    most; each page a name (``_page``), which the wiki reads as the tab shows it. Raises
+    Invalid."""
+    if not isinstance(value, dict):
+        raise Invalid("the wiki's tabs aren't an object")
+    if len(value) > MAX_WIKI_TABS:
+        raise Invalid(f"there are more than {MAX_WIKI_TABS} of the wiki's tabs")
+    kept = {}
+    for word, tab in value.items():
+        if not _WIKI_TAB.match(word):
+            raise Invalid(f"{word[:40]!r} isn't a wiki tab's word")
+        if not isinstance(tab, dict) or set(tab) != {"page", "back", "forward"}:
+            raise Invalid('a wiki tab is {"page": NAME, "back": [NAME, ...], '
+                          '"forward": [NAME, ...]}')
+        if not _page(tab["page"]) or not all(
+                isinstance(pages, list) and len(pages) <= MAX_WIKI_HISTORY
+                and all(_page(page) for page in pages) for pages in (tab["back"], tab["forward"])):
+            raise Invalid(f"{word}'s pages aren't names, with {MAX_WIKI_HISTORY} back and "
+                          f"{MAX_WIKI_HISTORY} forward at most")
+        kept[word] = {"page": tab["page"], "back": list(tab["back"]),
+                      "forward": list(tab["forward"])}
+    return kept
+
+
 # The store's files, each by its name, with what checks a value for it; and those that a
 # page replaces whole.
 FILES: Dict[str, Callable[[object], dict]] = {"session": settings, "stars": stars,
-                                              "roots": roots}
-REPLACED = ("session",)
+                                              "roots": roots, "wiki-tabs": wiki_tabs}
+REPLACED = ("session", "wiki-tabs")
 
 
 class Store:

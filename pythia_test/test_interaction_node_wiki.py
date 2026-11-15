@@ -1,7 +1,9 @@
 """The node's wiki in its server (pythia/interaction/node/wikiview.py): a page's facts for
 the glui view, which its program takes, with its links resolved to pages, files and the
 node's roots, its backlinks, and its history, each change with its call's line; the
-tree and the recent changes; a search, and a change's diff; plain pages, and
+tree and the recent changes; a search, and a change's diff; the view's pages, which open
+the wiki's pages in tabs of their own, whose links go there, and to a line of a log, as
+the view's script follows them; the wiki's tabs that the view keeps; plain pages, and
 attachments, by their first bytes, under their policies, through the server as they
 are; and a node without a wiki."""
 
@@ -25,6 +27,7 @@ from pythia.interaction.display import _format_byte_count as byte_count
 from pythia.interaction.node import contexts, server, view, wikiview
 from pythia.interaction.node.contexts import shown_path
 from pythia.interaction.node.pages import when
+from pythia.interaction.node.store import Invalid, Store
 from pythia.interaction.registry import Registry
 from pythia.interaction.wiki import Wiki
 from pythia_test.test_interaction_node import (BOUNDARY, KEY_A, KEY_B, KEY_E, TOKEN, init,
@@ -106,9 +109,9 @@ class PageTests(_WikiCase):
         self.assertEqual(json.loads(page["links"]), {
             "Plan": f"{BASE}/lem/w/Notes/Plan",
             "Nope": "there's no page or file 'Nope' in the wiki",
-            "context:feat-1 (2)#L3": f"{BASE}/c/2?line=3",  # by its label, at a line
+            "context:feat-1 (2)#L3": f"{BASE}/lem/c/2#L3",  # by its label, at a line
             "context:1": f"{BASE}/lem/c/1",  # by its number
-            "context:solo#turn-1": f"{BASE}/c/3?turn=1",  # by its name, at a turn
+            "context:solo#turn-1": f"{BASE}/lem/c/3#turn-1",  # by its name, at a turn
             "context:context_a1a1a1a1": f"{BASE}/lem/c/1",  # by its key's start
             "context:feat-1": "'feat-1' names 2 root contexts here: feat-1 (1), feat-1 (2)",
             "context:nobody": "no root context here is named 'nobody'",
@@ -131,7 +134,7 @@ class PageTests(_WikiCase):
     def test_when_and_by_whom_it_changed_and_its_history_each_change_with_its_call(self):
         self.assertEqual(self.facts(self.steps("lem/facts/w/Index"), "Changed"), [
             {"text": f"changed {when(T[0])} by feat-1 (1)",
-             "call": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/c/1?line=4"}])
+             "call": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/lem/c/1#L4"}])
         plan = self.steps("lem/facts/w/Notes/Plan")
         self.assertEqual(self.facts(plan, "Changed"),
                          [{"text": f"changed {when(T[2])} by the host", "call": "", "to": ""}])
@@ -140,7 +143,7 @@ class PageTests(_WikiCase):
             (1, f"{when(T[2])} write", f"by the host; {byte_count(len(PLAN_2))}"),
             (0, f"{when(T[1])} write", f"by feat-1 (1); {byte_count(len(PLAN_1))}")])
         self.assertEqual(self.facts(plan, "RevCall"), [
-            {"n": 0, "text": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/c/1?line=4"}])
+            {"n": 0, "text": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/lem/c/1#L4"}])
         before, after = revs[0]["id"].split("-")
         self.assertEqual(revs[1]["id"], f"none-{before}")
         self.assertEqual(self.facts(self.steps(f"lem/wdiff/{revs[0]['id']}"), "Diff"), [
@@ -204,20 +207,29 @@ class PageTests(_WikiCase):
                     f"{shown_path(empty)}/Index.md."}])
         self.assertEqual((self.facts(steps, "Tree"), self.facts(steps, "Recent")), ([], []))
 
-    def test_the_view_s_page_runs_the_wiki_s_program_and_draws_its_images(self):
-        response = self.get("lem/w/Notes/Plan")
+    def test_the_view_s_page_opens_a_tab_of_the_wiki_s_and_each_page_names_what_one_needs(self):
+        lem = f"{BASE}/lem/"
+        wiki = (f'data-wiki="{lem}w/{{path}}" data-wfacts="{lem}facts/w/{{path}}" '
+                f'data-wfound="{lem}wfound/={{text}}" data-wdiff="{lem}wdiff/{{id}}" '
+                f'data-wtabs="{lem}store/wiki-tabs"')
+        response = self.get("lem/w/Notes/Plan.md/")  # a page's name, as a link may write it
         self.assertEqual((response.status, response.csp), (200, view.WIKI_CSP))
         self.assertIn(" img-src 'self' data:;", view.WIKI_CSP)
         tag = re.search(r"<html[^>]*>", response.body).group()
-        for attribute in (f'data-facts="{BASE}/lem/facts/w/Notes/Plan"', 'data-program="wiki"',
-                          f'data-wfound="{BASE}/lem/wfound/={{text}}"',
-                          f'data-wdiff="{BASE}/lem/wdiff/{{id}}"',
-                          f'data-store="{BASE}/lem/store/session"'):
-            self.assertIn(attribute, tag)
-        self.assertNotIn("data-tab", tag)  # a page alone, without tabs
+        self.assertIn(f'data-facts="{lem}facts/w/Notes/Plan" data-store="{lem}store/session" '
+                      f'data-index="{lem}facts/" data-tab="{lem}tab/{{id}}" ', tag)  # with tabs
+        self.assertTrue(tag.endswith(f' {wiki} data-wopen="Notes/Plan">'), tag)
         self.assertIn("<title>Notes/Plan · wiki · node</title>", response.body)
         self.assertIn(f'<a href="{BASE}/w/Notes/Plan">the plain pages</a>', response.body)
-        self.assertIn(f'data-facts="{BASE}/lem/facts/w/"', self.get("lem/w/").body)
+        self.assertIn(' data-wopen="Index">', self.get("lem/w/").body)  # the start page
+        for path in ("lem/", "lem/c/1"):  # every page of the view, which may show the wiki's
+            page = self.get(path)
+            self.assertEqual((page.status, page.csp), (200, view.WIKI_CSP))
+            self.assertIn(f" {wiki}", page.body)
+            self.assertNotIn("data-wopen", page.body)
+        bad = self.get("lem/w/a:b")
+        self.assertEqual(bad.status, 404)
+        self.assertIn("'a:b' isn't a page's name: it may not hold ':'", html.unescape(bad.body))
         program = self.get("lem/files/compiled/wiki.json")
         self.assertEqual((program.status, json.loads(program.body)), (200, _program()))
 
@@ -262,7 +274,7 @@ class PlainTests(_WikiCase):
         listing = self.get("w/").body
         for path in ("Index", "Notes/Plan", "Notes/shot.png", "Odd"):
             self.assertIn(f'<a href="{BASE}/w/{path}">{path}</a>', listing)
-        self.assertIn(f'<a href="{BASE}/lem/w/">in the glui view</a>', listing)
+        self.assertIn(f'<a href="{BASE}/lem/w/Index">in the glui view</a>', listing)
 
     def test_an_attachment_by_its_first_bytes_under_a_policy_that_runs_nothing(self):
         root = self.wiki.root
@@ -319,6 +331,64 @@ class PlainTests(_WikiCase):
         self.assertEqual((status, headers["content-type"]), (200, "text/html; charset=utf-8"))
 
 
+class WikiTabsTests(unittest.TestCase):
+    """The wiki's tabs that the view has open, each with its page and its history, in a
+    file of the store's own, which a page of the view replaces whole (store.py)."""
+
+    OWN = {"origins": ["http://127.0.0.1:8765"], "marked": True,
+           "content_type": "application/json"}
+    TABS = {"w1": {"page": "Index", "back": [], "forward": []},
+            "w3": {"page": "Notes/Plan", "back": ["Index", "Projects/Pythia"],
+                   "forward": ["Odd"]}}
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="node-wiki-tabs-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.store = Store(self.tmp / "node")
+        self.app = server.App(contexts.Roots(self.tmp / "registry"), TOKEN, store=self.store)
+
+    def post(self, body):
+        return self.app.respond("POST", f"{BASE}/lem/store/wiki-tabs", ["127.0.0.1:8765"],
+                                body=body, **self.OWN)
+
+    def test_kept_whole_and_read_back(self):
+        self.assertEqual(self.post(json.dumps(self.TABS).encode()).status, 204)
+        response = self.app.respond("GET", f"{BASE}/lem/store/wiki-tabs", ["127.0.0.1:8765"])
+        self.assertEqual((response.status, json.loads(response.body)), (200, self.TABS))
+        self.assertEqual(self.post(b'{"w2": {"page": "Odd", "back": [], "forward": []}}').status,
+                         204)  # replaced whole
+        self.assertEqual(self.store.read("wiki-tabs"),
+                         {"w2": {"page": "Odd", "back": [], "forward": []}})
+        self.assertEqual(sorted(os.listdir(self.tmp / "node")), [".lock", "wiki-tabs.json"])
+
+    def test_what_it_refuses(self):
+        self.store.write("wiki-tabs", self.TABS)
+        tab = {"page": "Index", "back": [], "forward": []}
+        names = "w1's pages aren't names, with 50 back and 50 forward at most"
+        for value, why in (([], "the wiki's tabs aren't an object"),
+                           ({f"w{n}": tab for n in range(1, 18)},
+                            "there are more than 16 of the wiki's tabs"),
+                           ({"w0": tab}, "'w0' isn't a wiki tab's word"),
+                           ({"1": tab}, "'1' isn't a wiki tab's word"),
+                           ({"w1": {"page": "Index"}}, 'a wiki tab is {"page": NAME, '),
+                           ({"w1": dict(tab, more=1)}, 'a wiki tab is {"page": NAME, '),
+                           ({"w1": dict(tab, page="")}, names),
+                           ({"w1": dict(tab, page="a\nb")}, names),
+                           ({"w1": dict(tab, page="x" * 1025)}, names),
+                           ({"w1": dict(tab, back=["P"] * 51)}, names),
+                           ({"w1": dict(tab, forward=[1])}, names),
+                           ({"w1": dict(tab, back="Index")}, names)):
+            with self.subTest(why=why), self.assertRaisesRegex(Invalid, re.escape(why)):
+                self.store.write("wiki-tabs", value)
+        self.assertEqual(self.store.read("wiki-tabs"), self.TABS)
+        self.assertEqual(self.store.write("wiki-tabs", {"w1": dict(tab, back=["P"] * 50)}),
+                         None)  # as many as a tab keeps
+        response = self.post(b'{"w1": 1}')
+        self.assertEqual((response.status, response.body),
+                         (400, "The view's store doesn't keep that: a wiki tab is "
+                               '{"page": NAME, "back": [NAME, ...], "forward": [NAME, ...]}\n'))
+
+
 class NoWikiTests(_WikiCase):
     def test_a_node_without_a_wiki_says_so_and_finds_it_as_the_cli_does(self):
         bare = self.node(None)
@@ -336,8 +406,11 @@ class NoWikiTests(_WikiCase):
             return [fields for _, rel, fields in json.loads(self.get("lem/facts/", app).body)
                     if rel == "Nav"]
 
-        self.assertIn({"n": 2, "text": "Wiki", "to": f"{BASE}/lem/w/"}, navs(self.app))
+        self.assertIn({"n": 2, "text": "Wiki", "to": f"{BASE}/lem/w/Index"}, navs(self.app))
         self.assertNotIn("Wiki", [nav["text"] for nav in navs(bare)])
+        index = self.get("lem/", bare)  # no tab of the wiki's, nor its images
+        self.assertEqual((index.status, index.csp), (200, view.PAGE_CSP))
+        self.assertNotIn("data-w", index.body)
         roots = contexts.Roots(self.registry)
         with mock.patch.dict(os.environ, {"PYTHIA_WIKI": str(self.wiki.root)}):
             self.assertEqual(self.get("lem/facts/w/", server.App(roots, TOKEN)).status, 200)
@@ -395,6 +468,97 @@ WIKI_RUN = """
 """
 
 
+# Runs a page of the view in a JavaScript shell, after lem.js, glem.js, glui.js, the
+# stand-in DOM, contexts.js and NODE, the page's attributes and the server's answers, by
+# URL: its tabs, as contexts.tabs shows them, the wiki's start page in a tab of its own,
+# as the page says; then, in it, a click on a link to a line of a context's log, which
+# opens the log's tab there; then the wiki's tab again, and a click on a link to another
+# page. Prints what went wrong, what the page asked for, the log's tab, and the wiki's
+# tab's page and its history, as JSON.
+WIKI_TABS_RUN = """
+(function () {
+  "use strict";
+  function out(text) {
+    if (typeof print === "function" && typeof window === "undefined") {
+      print(text);
+    } else {
+      console.log(text);
+    }
+  }
+  var doc = new standInDom.Document();
+  var holder = doc.createElement("div");
+  var queue = [];
+  var asked = [];
+  var wrong = [];
+  function get(url, done) {
+    asked.push(url);
+    queue.push(function () {
+      var value = NODE.answers[url];
+      if (value === undefined) {
+        done("404 Not Found", null);
+      } else {
+        done(null, value);
+      }
+    });
+  }
+  function settle() {
+    while (queue.length > 0) {
+      queue.shift()();
+    }
+  }
+  function linkTo(e, href) {
+    if (e.nodeType === 1 && e.localName === "a" && e.getAttribute("href") === href) {
+      return e;
+    }
+    for (var i = 0; i < e.childNodes.length; i++) {
+      var found = linkTo(e.childNodes[i], href);
+      if (found !== null) {
+        return found;
+      }
+    }
+    return null;
+  }
+  function click(href) {
+    var link = linkTo(holder, href);
+    if (link === null) {
+      wrong.push("no link to " + href);
+      return;
+    }
+    doc.fire(link, "click");
+    settle();
+  }
+  var page = NODE.page;
+  var none = function () {};
+  var tabs = contexts.tabs({
+    holder: holder, strip: doc.createElement("div"), program: NODE.program,
+    strip_program: NODE.strip, wiki_program: NODE.wiki, index: page.index, tab: page.tab,
+    log: page.log, home: page.home, wiki: page.wiki, wfacts: page.wfacts,
+    wfound: page.wfound, wdiff: page.wdiff, wopen: page.wopen, open: null, jump: null,
+    kept: { tabs: [], tab: "0" }, get: get,
+    post: function (url, value, done) { done(null); },
+    status: function (text, bad) { if (bad) { wrong.push(text); } },
+    settings: function () {
+      return { opening: false, aside: false, formatting: true,
+               sections: { starred: true, turns: true } };
+    },
+    keep_tabs: none, keep_wiki: none, at: function () { return null; }, keep_place: none,
+    title: none, address: none, push: none, showing: none,
+    top: function () { return 0; }, go: none, end: none,
+    keep: function (root, update) { update(); }
+  });
+  settle();
+  click(NODE.line);
+  var log = tabs.shown().n;
+  tabs.show(-1);
+  settle();
+  click(NODE.plan);
+  var wiki = tabs.shown();
+  out("NODE " + JSON.stringify({ wrong: wrong, asked: asked, log: log, page: wiki.page,
+                                 back: wiki.back }));
+})();
+"""
+
+
 @unittest.skipUnless(os.environ.get("PYTHIA_NODE_JS"), "PYTHIA_NODE_JS names no JavaScript shell")
 class WikiInJavaScriptTests(_WikiCase):
     def test_the_program_takes_a_page_a_search_and_a_diff(self):
@@ -417,6 +581,34 @@ class WikiInJavaScriptTests(_WikiCase):
         trees = len(self.facts(facts, "Tree"))  # a row each, and the title's and the crumbs'
         self.assertEqual(json.loads(said[0][len("NODE "):]), {
             "wrong": [], "prose": 1, "entries": 2, "codes": 1, "found": 4, "rows": trees + 2})
+
+    def test_a_tab_of_the_wiki_s_follows_its_links_at_the_server_s_addresses(self):
+        tag = re.search(r"<html[^>]*>", self.get("lem/w/").body).group()
+        page = {name: html.unescape(value)
+                for name, value in re.findall(r' data-([a-z]+)="([^"]*)"', tag)}
+        asked = ["lem/facts/", "lem/facts/w/Index", "lem/tab/2", "lem/facts/c/2",
+                 "lem/rows/2/around/3", "lem/facts/w/Index", "lem/facts/w/Notes/Plan"]
+        compiled = view.UI_DIRECTORY / "web" / "compiled"
+        node = {"page": page, "wiki": _program(),
+                "program": json.loads((compiled / "contexts.json").read_text()),
+                "strip": json.loads((compiled / "tabs.json").read_text()),
+                "answers": {f"{BASE}/{path}": json.loads(self.get(path).body)
+                            for path in asked},
+                "line": f"{BASE}/lem/c/2#L3", "plan": f"{BASE}/lem/w/Notes/Plan"}
+        scripts = ("src/lem/lem.js", "src/glem/glem.js", "src/glui/glui.js",
+                   "tools/stand_in_dom.js", "web/contexts.js")
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "run.js"
+            run.write_text("".join((view.UI_DIRECTORY / name).read_text() for name in scripts)
+                           + f"var NODE = {json.dumps(node)};\n" + WIKI_TABS_RUN)
+            done = subprocess.run([*shlex.split(os.environ["PYTHIA_NODE_JS"]), str(run)],
+                                  capture_output=True, text=True, timeout=600)
+        said = [line for line in (done.stdout + done.stderr).splitlines()
+                if line.startswith("NODE ")]
+        self.assertEqual(len(said), 1, done.stdout + done.stderr)
+        self.assertEqual(json.loads(said[0][len("NODE "):]), {
+            "wrong": [], "asked": [f"{BASE}/{path}" for path in asked], "log": 2,
+            "page": "Notes/Plan", "back": ["Index"]})
 
 
 if __name__ == "__main__":

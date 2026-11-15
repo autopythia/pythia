@@ -7,10 +7,10 @@ must name loopback (127.0.0.1, localhost or [::1]) at any port, so that a
 DNS-rebinding page can't name it while an SSH forward from another port
 still works. GET and HEAD are answered; and POST, which changes the glui
 view's store (``store.py``), alone: at ``/TOKEN/lem/store/NAME``, which
-replaces its settings, ``/TOKEN/lem/stars/N``, which sets or clears a star in
-root N's log, and ``/TOKEN/lem/roots/N``, which sets root N's label and tags;
-from a page of the server's own origin (its Origin
-header), with the header that only the view's scripts send
+replaces its settings, or the wiki's tabs, ``/TOKEN/lem/stars/N``, which
+sets or clears a star in root N's log, and ``/TOKEN/lem/roots/N``, which
+sets root N's label and tags; from a page of the server's own origin (its
+Origin header), with the header that only the view's scripts send
 (``STORE_HEADER``), as JSON of a few KB at most. Every response has
 ``nosniff``, ``no-store`` and ``no-referrer``, and a CSP: the plain pages'
 allows no script; the glui view's pages, under ``/TOKEN/lem/``, run the
@@ -23,7 +23,7 @@ Every plain page takes ``?style=NAME``, one of the styles that ``css/``
 holds (``styles.py``); a name that isn't one is a bad request.
 
 The node's wiki, as the CLI finds it (``$PYTHIA_WIKI``, else
-``~/.pythia/wiki``; ``none`` turns it off), shows in the glui view, at
+``~/.pythia/wiki``; ``none`` turns it off), shows in the glui view's tabs, at
 ``/TOKEN/lem/w/PATH``; and at ``/TOKEN/w/PATH``, a page's plain form, or an
 attachment, an image as one, under a policy that runs nothing, and any other
 file as a download (``wikiview.py``).

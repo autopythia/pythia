@@ -45,11 +45,15 @@ The view's pages have a content security policy of their own, which runs
 the server's scripts, styles and fetches, and nothing else; its facts,
 bodies and files allow nothing.
 
-With the node's wiki, ``/TOKEN/lem/w/PATH`` is a page of it, which a program of
-its own shows, ``lem/wiki.lem``, from its facts at ``/TOKEN/lem/facts/w/PATH``,
-each page with its links resolved, its backlinks and its history, beside the
-wiki's tree, its recent changes and a search (``wikiview.py``); its pages draw
-images from this server too. The index links to it.
+With the node's wiki, ``/TOKEN/lem/w/PATH`` is a page of the view that opens
+wiki page PATH in a tab of the wiki's, or shows the tab that has it, which a
+program of its own shows, ``lem/wiki.lem``, from its facts at
+``/TOKEN/lem/facts/w/PATH``, each page with its links resolved, its backlinks
+and its history, beside the wiki's tree, its recent changes and a search
+(``wikiview.py``). Each page of the view then names what a tab of the wiki's
+needs, and draws images from this server too; the server's store keeps the
+wiki's tabs, each with its page and its history (``wiki-tabs``). The index
+links to the wiki's start page.
 """
 
 from __future__ import annotations
@@ -70,7 +74,7 @@ from .store import Store
 from .pages import (GIST_CHARS, TITLE_CHARS, Block, Fold, Inline, Line, Note, Pages,
                     Renderer, Response, cut, gist, h, hidden, when)
 from .wikiview import WikiView
-from ..wiki import Wiki
+from ..wiki import START_PAGE, Wiki, WikiError, check_name
 
 # _pythia_ui/ in the checkout that holds the package: pythia's installs are
 # editable, so it's always there.
@@ -99,7 +103,8 @@ STYLESHEETS = ("glui.css", "native.css", "log.css", "contexts.css")
 # data: URLs alone, such as Prose's figures of SVG (glui.js); its data, nothing at all.
 PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; "
             "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-# A page of the wiki's draws its images from this server too: its attachments.
+# With the node's wiki, a page of the view draws images from this server too: the
+# wiki's attachments, in its tabs.
 WIKI_CSP = PAGE_CSP.replace("img-src data:", "img-src 'self' data:")
 DATA_CSP = "default-src 'none'; frame-ancestors 'none'"
 # Why a node shows no wiki: the node server finds it as the CLI does.
@@ -389,16 +394,16 @@ class View:
         return _steps(self.wiki.diff(name))
 
     def _wiki_page(self, pages: Pages, name: str) -> Response:
-        """A page of the wiki's, which the wiki's program shows, without tabs, with the
-        URLs of its facts, of a search's, with ``{text}``, and of a change's diff, with
-        ``{id}``."""
-        lem = f"{pages.base}/lem"
-        path = name.strip("/")
+        """A page of the view that opens wiki page ``name``, or the start page for none, in
+        a tab of the wiki's, or shows the tab that has it (``data-wopen``); one that can't
+        be a page's name isn't found."""
+        try:
+            path = check_name(name.strip().strip("/") or START_PAGE)
+        except WikiError as exc:
+            return pages.not_found(str(exc))
         quoted = quote(path.encode("utf-8", "surrogateescape"), safe="/")
-        return self._page(pages, f"{path or 'Index'} · wiki", f"{lem}/facts/w/{quoted}",
-                          plain=WikiView.plain_url(pages, path), tabbed=False, csp=WIKI_CSP,
-                          more={"program": "wiki", "wfound": f"{lem}/wfound/={{text}}",
-                                "wdiff": f"{lem}/wdiff/{{id}}"})
+        return self._page(pages, f"{path} · wiki", f"{pages.base}/lem/facts/w/{quoted}",
+                          plain=WikiView.plain_url(pages, path), more={"wopen": path})
 
     def wiki_plain(self, pages: Pages, name: str) -> Response:
         """``/TOKEN/w/PATH``: a page of the wiki's, plain; else an attachment; the wiki's
@@ -413,19 +418,20 @@ class View:
               rows: Optional[str] = None, run: Optional[str] = None,
               grow: Optional[str] = None, stars: Optional[str] = None,
               pins: Optional[str] = None, plain: Optional[str] = None,
-              opens: Optional[str] = None, tabbed: bool = True, csp: str = PAGE_CSP,
-              more: Optional[Dict[str, str]] = None) -> Response:
+              opens: Optional[str] = None, more: Optional[Dict[str, str]] = None) -> Response:
         """A page of the view: the URLs of its facts, its rows before a line, after one and
         around one (``rows``, with ``{way}`` for ``before``, ``after`` or ``around``), its
         runs' items, its bodies, what its log gained since it had ``{lines}`` lines
         (``grow``), where it keeps a star (``stars``) and its panel's pins (``pins``); the
         settings that the server keeps for the view (``store.py``); for its tabs, the URLs
         of the index's facts, of a context's tab (``tab``) and its page, by its number, and
-        of the view's first page; the tab that it opens (``opens``), a log's; what it
-        loads; and, for a browser without script, a link to the same in the plain pages,
-        ``plain``. A page that isn't ``tabbed`` has no tabs, and names none of theirs;
-        ``more`` gives more of its attributes, each ``data-NAME``; ``csp`` is its
-        policy."""
+        of the view's first page; the tab that it opens (``opens``), a log's; with the
+        node's wiki, what a tab of the wiki's needs: the address of a page of the wiki's,
+        with ``{path}``, and the URLs of its facts, of a search's, with ``{text}``, of a
+        change's diff, with ``{id}``, and of the store's file of the wiki's tabs, as well as
+        a policy that draws images from this server (``WIKI_CSP``); what it loads; and,
+        for a browser without script, a link to the same in the plain pages, ``plain``.
+        ``more`` gives more of its attributes, each ``data-NAME``."""
         missing = self.files.missing()
         if missing:
             return pages.not_found(f"The glui view needs files that aren't in "
@@ -433,11 +439,16 @@ class View:
                                    f"{', '.join(missing)}.")
         files = f"{pages.base}/lem/files/"
         lem = f"{h(pages.base)}/lem/"
-        data = f' data-facts="{h(facts)}" data-store="{lem}store/session"'
-        if tabbed:
-            data += (f' data-index="{lem}facts/" data-tab="{lem}tab/{{id}}"'
-                     f' data-log="{lem}c/{{id}}" data-home="{lem}"'
-                     + ("" if opens is None else f' data-open="{h(opens)}"'))
+        data = (f' data-facts="{h(facts)}" data-store="{lem}store/session"'
+                f' data-index="{lem}facts/" data-tab="{lem}tab/{{id}}"'
+                f' data-log="{lem}c/{{id}}" data-home="{lem}"'
+                + ("" if opens is None else f' data-open="{h(opens)}"'))
+        csp = PAGE_CSP
+        if self.wiki is not None:
+            data += (f' data-wiki="{lem}w/{{path}}" data-wfacts="{lem}facts/w/{{path}}"'
+                     f' data-wfound="{lem}wfound/={{text}}" data-wdiff="{lem}wdiff/{{id}}"'
+                     f' data-wtabs="{lem}store/wiki-tabs"')
+            csp = WIKI_CSP
         data += "".join(f' data-{name}="{h(value)}"' for name, value in (more or {}).items())
         if rows is not None:
             data += "".join(f' data-{way}="{h(rows.replace("{way}", way))}"'
