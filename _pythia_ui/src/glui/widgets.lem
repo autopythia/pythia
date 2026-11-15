@@ -13,10 +13,10 @@ surface Hud(place: Place)
 
 -- Containers. An aligned row or column shows its widgets as one group. A
 -- table's children are its rows, and a row's children are its cells, one
--- widget each. A panel with `fold` has an arrow before its title, which
--- opens and folds it as an entry's does (Entry): opening or closing it
--- sends `Toggled`, and it opens or folds as `open` says whenever that
--- changes.
+-- widget each. A panel with `fold` has an arrow after its title, as an
+-- entry's comes after its label, which opens and folds it as an entry's
+-- does (Entry): opening or closing it sends `Toggled`, and it opens or
+-- folds as `open` says whenever that changes.
 widget Panel(title: Text, fold: Bool = False, open: Bool = True)
 widget Row(aligned: Bool = False)
 widget Column(aligned: Bool = False)

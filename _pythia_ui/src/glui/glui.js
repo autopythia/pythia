@@ -143,9 +143,9 @@ var glui = (function () {
   }
 
   // A panel: its title, then its children. With `fold`, it's a details
-  // element (folding), whose summary is its title, after an arrow that
-  // glui.css turns as it opens, as an entry's; its children show when it's
-  // open.
+  // element (folding), whose summary is its title, then an arrow that
+  // glui.css turns as it opens, as an entry's comes after its label; its
+  // children show when it's open.
   function panel(w, view) {
     var e = element(view, "section");
     var name = view.doc.createTextNode("");
@@ -159,11 +159,11 @@ var glui = (function () {
     function build(fold) {
       e.textContent = "";
       var title = element(view, fold ? "summary" : "div", "g-panel-title");
+      title.appendChild(name);
       if (fold) {
         takesReturn(title);
         title.appendChild(arrow);
       }
-      title.appendChild(name);
       var holder = e;
       details = null;
       if (fold) {

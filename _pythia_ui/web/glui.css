@@ -20,8 +20,9 @@ max-width:calc(100vw - 2 * var(--glui-margin))}
 /* Containers: a panel, its title, then its body; rows, columns and boxes,
    with the theme's gaps between their widgets, and none in an aligned
    one, whose widgets share their edges. A table's row shows each of its
-   widgets as a cell. A panel that folds has an arrow before its title, as
-   an entry's (below), in the place of the browser's own marker. */
+   widgets as a cell. A panel that folds has an arrow after its title, as
+   an entry's comes after its label (below), in the place of the browser's
+   own marker. */
 .g-panel{display:flex;flex-direction:column}
 summary.g-panel-title{list-style:none;cursor:pointer}
 summary.g-panel-title::-webkit-details-marker{display:none}
@@ -139,7 +140,7 @@ summary.g-entry-head{list-style:none}
 summary.g-entry-head::-webkit-details-marker{display:none}
 .g-entry-arrow,.g-panel-arrow{display:inline-block;width:.9em;margin-right:.3em;color:var(--glui-text-dim);
 text-align:center}
-.g-panel-arrow{font-weight:normal}
+.g-panel-arrow{margin:0 0 0 .3em;font-weight:normal}
 .g-entry-arrow::before,.g-panel-arrow::before{content:"\25B8"}
 details[open]>.g-entry-head>.g-entry-arrow::before,
 details[open]>.g-panel-title>.g-panel-arrow::before{content:"\25BE"}

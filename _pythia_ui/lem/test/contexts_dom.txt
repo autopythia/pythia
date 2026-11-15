@@ -1489,16 +1489,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -1590,16 +1590,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -1693,16 +1693,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -1796,16 +1796,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -1898,16 +1898,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -2000,16 +2000,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -2101,16 +2101,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -2205,16 +2205,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -2308,16 +2308,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -2413,16 +2413,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
@@ -2516,16 +2516,16 @@ aside.g-hud.g-top-right
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Starred"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         span.g-label.g-tone-dim "Turn 1 · 5 items: Plan the GUI"
         button.g-listrow type="button" "[user] Plan the GUI"
   section.g-panel.g-fold
     details open
       summary.g-panel-title
-        span.g-panel-arrow aria-hidden="true"
         "Turns"
+        span.g-panel-arrow aria-hidden="true"
       div.g-panel-body
         button.g-listrow type="button" "The start · 1 item"
         button.g-listrow type="button" "Turn 1 · 5 items: Plan the GUI"
