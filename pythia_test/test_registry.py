@@ -52,11 +52,12 @@ def _root_links(number, key, prefix):
     return links
 
 
-# Workers for the concurrency tests, each in a process of its own.
-def _register_new_saves(root, base, count):
+# Workers for the concurrency tests, each in a process of its own; a task's saves are
+# named by its number, since one process of the pool may run two tasks.
+def _register_new_saves(root, base, count, task):
     numbers = []
     for index in range(count):
-        private, prefix_id = _save(f"{base}/{os.getpid()}-{index}")
+        private, prefix_id = _save(f"{base}/{task}-{index}")
         numbers.append(Registry(root).register(prefix_id, private).number)
     return numbers
 
@@ -410,7 +411,8 @@ class ConcurrencyTests(_TemporaryTestCase):
     def test_processes_registering_new_saves_get_distinct_numbers(self):
         self.registry.path.mkdir(parents=True)
         root, base = str(self.registry.path), str(self.root / "race")
-        numbers = [number for chunk in _in_processes(_register_new_saves, [(root, base, 30)] * 8)
+        tasks = [(root, base, 30, task) for task in range(8)]
+        numbers = [number for chunk in _in_processes(_register_new_saves, tasks)
                    for number in chunk]
         self.assertEqual(sorted(numbers), list(range(1, 241)))
         self.assertEqual(len(self.links()), 240 * 6)
