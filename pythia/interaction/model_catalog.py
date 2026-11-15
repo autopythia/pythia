@@ -1016,7 +1016,7 @@ _SPARK = ModelSpec(
     responses=ResponsesDefaults(),
     source="Existing Pythia Meta Responses integration presets; token capacities unknown",
 )
-_FABLE = ModelSpec(
+_FABLE_5_1 = ModelSpec(
     name="claude-fable-5.1",
     endpoint=replace(_ANTHROPIC, model="claude-fable-5-1"),
     limits=_CLAUDE_LIMITS,
@@ -1025,6 +1025,17 @@ _FABLE = ModelSpec(
         "https://platform.claude.com/docs/en/build-with-claude/effort"
     ),
     extra_sample_params={"thinking": {"type": "adaptive"}},
+)
+_FABLE_5_2 = ModelSpec(
+    name="claude-fable-5.2",
+    endpoint=replace(_ANTHROPIC, model="claude-fable-5-2"),
+    limits=_CLAUDE_LIMITS,
+    source=(
+        "https://platform.claude.com/docs/en/models/fable-5-2/overview; "
+        "https://platform.claude.com/docs/en/build-with-claude/effort; "
+        "Anthropic Models API and a Messages request with summarized thinking, 2026-11-15"
+    ),
+    extra_sample_params=_SUMMARIZED_THINKING,
 )
 _OPUS = ModelSpec(
     name="claude-opus-5.5",
@@ -1093,7 +1104,8 @@ _MODEL_SPECS = (
     *_efforts(_GPT6_1_SOL, "medium", "max"),
     *_efforts(_GPT6_1_TERRA, "medium", "max"),
     *_efforts(_SPARK, "xhigh"),
-    *_messages_efforts(_FABLE, "max"),
+    *_messages_efforts(_FABLE_5_1, "max"),
+    *_messages_efforts(_FABLE_5_2, "max"),
     *_messages_efforts(_OPUS, "max"),
     *_messages_efforts(_SONNET, "max"),
     *_messages_efforts(_HAIKU, "max"),

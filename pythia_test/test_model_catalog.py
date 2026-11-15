@@ -161,7 +161,7 @@ class ModelCatalogTests(unittest.TestCase):
             "output_config": {"effort": "max"},
         })
 
-        self.assertEqual(len(list_model_specs()), 29)
+        self.assertEqual(len(list_model_specs()), 31)
         for base_name, preset_name in (("codex-gpt-5.6-sol", "codex-gpt-5.6-sol-medium"),
                                        ("codex-gpt-6-astra", "codex-gpt-6-astra-max"),
                                        ("codex-gpt-6.1-sol", "codex-gpt-6.1-sol-max"),
@@ -208,8 +208,10 @@ class ModelCatalogTests(unittest.TestCase):
         context = InteractionContext((Message("user", "Hello."),))
         specs = list_model_specs("messages")
         self.assertTrue(specs)
-        # Opus, Sonnet and Haiku (base and -max presets) also request summarized thinking.
-        summarized = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"}
+        # Fable 5.2, Opus, Sonnet and Haiku (base and -max presets) also request summarized
+        # thinking.
+        summarized = {"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5",
+                      "claude-haiku-5-5"}
         haiku = [spec.name for spec in specs if spec.endpoint.model == "claude-haiku-5-5"]
         self.assertEqual(haiku, ["claude-haiku-5.5", "claude-haiku-5.5-max"])
         for spec in specs:
@@ -226,6 +228,25 @@ class ModelCatalogTests(unittest.TestCase):
                     self.assertEqual(payload["output_config"], {"effort": "max"})
                 else:
                     self.assertNotIn("output_config", payload)
+
+    def test_fable_5_2_is_anthropic_s_messages_preset_with_summarized_thinking(self):
+        spec = get_model_spec("messages", "claude-fable-5.2")
+        self.assertEqual(spec.endpoint, EndpointSpec(
+            "messages", model_catalog.ANTHROPIC_MESSAGES_API_URL + "/v1/messages",
+            model="claude-fable-5-2", auth="env:ANTHROPIC_API_KEY",
+        ))
+        self.assertEqual(spec.limits, ModelLimits(
+            auto_compaction_context_tokens=872_000, max_context_tokens=1_000_000,
+            max_output_tokens=128_000,
+        ))
+        self.assertIsNone(spec.responses)
+        self.assertIn("/models/fable-5-2/overview", spec.source)
+        thinking = {"thinking": {"type": "adaptive", "display": "summarized"}}
+        self.assertEqual(model_catalog.thaw_json(spec.extra_sample_params), thinking)
+        maximum = get_model_spec("messages", "claude-fable-5.2-max")
+        self.assertEqual((maximum.endpoint, maximum.limits), (spec.endpoint, spec.limits))
+        self.assertEqual(model_catalog.thaw_json(maximum.extra_sample_params),
+                         {**thinking, "output_config": {"effort": "max"}})
 
     def test_inkling_2_small_is_tinker_s_chat_completions_preset(self):
         spec = get_model_spec("chat-completions", "inkling-2-small")
@@ -269,8 +290,8 @@ class ModelCatalogTests(unittest.TestCase):
                      "gpt-6.1-terra"):
             with self.subTest(name=name):
                 self.assertIsNone(get_model_spec("codex", name))
-        for name in ("claude-fable-5.2", "claude-fable-5-1-20260901",
-                     "claude-fable-5-1-high", "codex-gpt-6-astra", "claude-haiku-5-5"):
+        for name in ("claude-fable-5.3", "claude-fable-5-1-20260901", "claude-fable-5-1-high",
+                     "codex-gpt-6-astra", "claude-haiku-5-5", "claude-fable-5-2"):
             self.assertIsNone(get_model_spec("messages", name))
         self.assertIsNone(get_model_spec("codex", "claude-fable-5.1"))
         for profile in ("codex", "messages"):
@@ -351,7 +372,7 @@ class ModelCatalogTests(unittest.TestCase):
                            "urllib.request.urlopen"):
                 stack.enter_context(mock.patch(target, side_effect=AssertionError("unexpected effect")))
             module_spec.loader.exec_module(module)
-            self.assertEqual(len(module.list_model_specs()), 29)
+            self.assertEqual(len(module.list_model_specs()), 31)
             self.assertEqual(
                 module.get_model_spec("codex", "muse-spark-1.3").endpoint.auth,
                 "env:META_API_KEY",
