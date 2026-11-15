@@ -22,6 +22,12 @@ and no request is logged.
 Every plain page takes ``?style=NAME``, one of the styles that ``css/``
 holds (``styles.py``); a name that isn't one is a bad request.
 
+The node's wiki, as the CLI finds it (``$PYTHIA_WIKI``, else
+``~/.pythia/wiki``; ``none`` turns it off), shows in the glui view, at
+``/TOKEN/lem/w/PATH``; and at ``/TOKEN/w/PATH``, a page's plain form, or an
+attachment, an image as one, under a policy that runs nothing, and any other
+file as a download (``wikiview.py``).
+
 Behind ``/TOKEN/n/NAME/`` are the pages of remote node NAME (node.ini's
 ``[remote NAME]``, or ``--remote``; ``remote.py``), as it answers them, a site
 within this server's, with its own store: GET, HEAD and its view's POSTs go to
@@ -54,6 +60,7 @@ from .remote import Remote, Way, listings
 from .store import FILES, MAX_BYTES, REPLACED, Store
 from .styles import DEFAULT_STYLE, FIELD, NAME, Styles
 from .view import DATA_CSP, PAGE_CSP, View
+from ..wiki import Wiki, wiki_path
 
 ADDRESS = "127.0.0.1"
 TOKEN_BYTES = 32
@@ -117,26 +124,36 @@ def _unquoted(text: str) -> str:
     return unquote_to_bytes(text.encode("latin-1", "replace")).decode("utf-8", "surrogateescape")
 
 
+# An App's wiki when none is given: as $PYTHIA_WIKI says, else ~/.pythia/wiki.
+FROM_ENVIRONMENT = object()
+
+
 class App:
     """What the node server answers: the routes behind the token, with no sockets involved.
 
     With ``base``, a path such as ``/TOKEN/n/NAME``, the routes are behind it instead,
     as a node on its standard streams has them, which another server reaches by ssh
     (``stdio.py``): every URL starts with it, so that its pages link back through that
-    server.
+    server. ``wiki`` is the node's wiki, or None for none; by default, as the CLI finds
+    it (``wiki.wiki_path``).
     """
 
     def __init__(self, roots: Roots, token: Optional[str] = None, *,
                  style: str = DEFAULT_STYLE, styles: Optional[Styles] = None,
                  view: Optional[View] = None, store: Optional[Store] = None,
                  base: Optional[str] = None,
-                 remotes: Sequence[Sequence] = ()) -> None:
+                 remotes: Sequence[Sequence] = (), wiki: object = FROM_ENVIRONMENT) -> None:
         self.token = token or new_token()
         self.base = f"/{self.token}" if base is None else base
         self._base = self.base.encode("latin-1", "replace")
         self._depth = self.base.count("/")  # the base's segments
         self.pages = Pages(roots, self.token, style=style, styles=styles, base=self.base)
-        self.view = View(store=store) if view is None else view
+        if wiki is FROM_ENVIRONMENT:
+            path = wiki_path()
+            wiki = None if path is None else Wiki(path)
+        if wiki is not None and not isinstance(wiki, Wiki):
+            raise TypeError(f"wiki must be a Wiki or None, not {type(wiki).__name__}")
+        self.view = View(store=store, wiki=wiki) if view is None else view
         self.store = store
         # The remote nodes, each by its name, as it's reached (a Way, or its fields), whose
         # roots the index shows after this node's.
@@ -224,6 +241,8 @@ class App:
             return pages.context(name, params)
         if route == "k" and name:
             return pages.key(name)
+        if route == "w":
+            return self.view.wiki_plain(pages, name)
         if route == "lem":
             return self.view.respond(pages, name)
         return pages.not_found("The node server has no such page.")
@@ -387,15 +406,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, response: Response) -> None:
         # Pages escape every lone surrogate (pages.h); the rest, such as an
-        # error's text, shows one as an escape.
-        body = response.body.encode("utf-8", "backslashreplace")
+        # error's text, shows one as an escape. A body of bytes goes as it is.
+        raw = response.raw is not None
+        body = response.raw if raw else response.body.encode("utf-8", "backslashreplace")
         headers: List[Tuple[str, str]] = [
-            ("Content-Type", f"{response.content_type}; charset=utf-8"), *HEADERS,
+            ("Content-Type", response.content_type if raw
+             else f"{response.content_type}; charset=utf-8"), *HEADERS,
             ("Content-Security-Policy", response.csp or CSP)]
         if response.location is not None:
             headers.append(("Location", response.location))
         headers.extend(response.headers)
-        if len(body) >= GZIP_BYTES:
+        if not raw and len(body) >= GZIP_BYTES:
             headers.append(("Vary", "Accept-Encoding"))
             if accepts_gzip(self.headers.get("Accept-Encoding")):
                 body = gzip.compress(body, compresslevel=6)

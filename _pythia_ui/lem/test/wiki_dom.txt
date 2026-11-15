@@ -1,0 +1,691 @@
+# pythia's wiki's pages (wiki.lem) through glui's recipes, in a stand-in
+# DOM, for the tests in JavaScript alone (tools/glui_test.js): the steps
+# and what they show, as approval_dom.txt says. The host here is the test:
+# it hears Search and LoadDiff, and answers with Found and FoundAll, and
+# with Diff, in the next case's steps.
+
+=== a page: its links as its map says, a missing one dim, with why, and an image that it embeds; its front matter, when and by whom it changed, and the page that links to it; its history, folded; beside it, the search, the wiki's rows, and its recent changes
+["+", "Page", {"title": "Index \u00b7 wiki", "name": "Index", "text": "# Home\nSee [[Plan]], [[Nope|a page to come]], [[context:feat-1 (12)#L657]] and ![[shot.png]].", "links": "{\"Plan\":\"/lem/w/Notes/Plan\",\"Nope\":\"there's no page or file 'Nope' in the wiki\",\"context:feat-1 (12)#L657\":\"/c/12?line=657\",\"shot.png\":\"/w/Notes/shot.png\"}"}]
+["+", "Nav", {"n": 0, "text": "Contexts", "to": "/lem/"}]
+["+", "Nav", {"n": 1, "text": "Plain page", "to": "/w/Index"}]
+["+", "Front", {"n": 0, "text": "title: Home"}]
+["+", "Changed", {"text": "changed 2026-11-14 21:49 by feat-1 (12)", "call": "its call, line 657 of feat-1 (12)", "to": "/c/12?line=657"}]
+["+", "Back", {"n": 0, "name": "Notes/Plan", "to": "/lem/w/Notes/Plan"}]
+["+", "Rev", {"n": 0, "id": "none-aaaa", "label": "2026-11-14 21:40 write", "text": "by feat-1 (12); 30 B"}]
+["+", "Rev", {"n": 1, "id": "aaaa-bbbb", "label": "2026-11-14 21:49 edit", "text": "by feat-1 (12); 41 B"}]
+["+", "RevCall", {"n": 1, "text": "its call, line 657 of feat-1 (12)", "to": "/c/12?line=657"}]
+["+", "Tree", {"path": "Index.md", "parent": "", "rank": 0, "pad": "", "text": "Index", "folder": false, "to": "/lem/w/Index", "tip": "41 B, changed 2026-11-14 21:49"}]
+["+", "Tree", {"path": "Notes", "parent": "", "rank": 1, "pad": "", "text": "Notes", "folder": true, "to": "", "tip": ""}]
+["+", "Tree", {"path": "Notes/Plan.md", "parent": "Notes", "rank": 2, "pad": "\u00a0\u00a0\u00a0\u00a0", "text": "Plan", "folder": false, "to": "/lem/w/Notes/Plan", "tip": "33 B, changed 2026-11-14 21:45"}]
+["+", "Tree", {"path": "Notes/shot.png", "parent": "Notes", "rank": 3, "pad": "\u00a0\u00a0\u00a0\u00a0", "text": "shot.png", "folder": false, "to": "/w/Notes/shot.png", "tip": "28 B, changed 2026-11-14 21:30"}]
+["+", "Here", {"path": "Index.md"}]
+["+", "Recent", {"n": 0, "text": "2026-11-14 21:49 edit Index, by feat-1 (12)", "to": "/lem/w/Index"}]
+["+", "Recent", {"n": 1, "text": "2026-11-14 21:45 delete Old, by the user", "to": ""}]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="fold its rows" "▾"
+        div.g-row
+          span.g-label "    "
+          a.g-link href="/lem/w/Notes/Plan" title="33 B, changed 2026-11-14 21:45" "Plan"
+        div.g-row
+          span.g-label "    "
+          a.g-link href="/w/Notes/shot.png" title="28 B, changed 2026-11-14 21:30" "shot.png"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+
+=== a click on a folder's arrow folds the rows under it
+["click", "TreeFold(\"Notes\")"]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="unfold its rows" "▸"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+
+=== opening the history shows its changes, and asks for nothing
+["open", "RevPanel"]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="unfold its rows" "▸"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+
+=== opening a change asks the host for its diff, which says it's loading
+["open", "RevBox(1)"]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="unfold its rows" "▸"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details open
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+              span.g-label.g-tone-dim "loading"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+effect LoadDiff {"id":"aaaa-bbbb"}
+
+=== its diff comes, as a diff's lines
+["+", "Diff", {"id": "aaaa-bbbb", "text": "--- aaaa\n+++ bbbb\n@@ -1 +1 @@\n-old\n+new", "diff": true}]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="unfold its rows" "▸"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details open
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+              pre.g-code.g-diff
+                span.g-diff-file "--- aaaa\n"
+                span.g-diff-file "+++ bbbb\n"
+                span.g-diff-hunk "@@ -1 +1 @@\n"
+                span.g-diff-del "-old\n"
+                span.g-diff-add "+new"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+
+=== Return in the search's field asks the host to search for what's typed there
+["type", "SearchField", "plan"]
+["focus", "SearchField"]
+["key", "Enter"]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages" :value="plan"
+      span.g-label.g-tone-dim "searching"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="unfold its rows" "▸"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details open
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+              pre.g-code.g-diff
+                span.g-diff-file "--- aaaa\n"
+                span.g-diff-file "+++ bbbb\n"
+                span.g-diff-hunk "@@ -1 +1 @@\n"
+                span.g-diff-del "-old\n"
+                span.g-diff-add "+new"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+Focused(SearchField)
+effect Search {"text":"plan"}
+
+=== what the host found shows, each a link to its page
+["+", "Found", {"n": 0, "to": "/lem/w/Notes/Plan", "text": "Notes/Plan"}]
+["+", "Found", {"n": 1, "to": "/lem/w/Index", "text": "Index:2: See [[Plan]]"}]
+["+", "FoundAll", {"query": "plan", "count": 2}]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages" :value="plan"
+      div.g-column
+        a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+        a.g-link href="/lem/w/Index" "Index:2: See [[Plan]]"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="unfold its rows" "▸"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details open
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+              pre.g-code.g-diff
+                span.g-diff-file "--- aaaa\n"
+                span.g-diff-file "+++ bbbb\n"
+                span.g-diff-hunk "@@ -1 +1 @@\n"
+                span.g-diff-del "-old\n"
+                span.g-diff-add "+new"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+Focused(SearchField)
+
+=== the wiki's rows fold by their panel's arrow, which the program needn't hear
+["close", "TreePanel"]
+---
+page title: "Index · wiki"
+aside.g-hud.g-top-right
+  section.g-panel
+    div.g-panel-title "Search"
+    div.g-panel-body
+      input.g-field type="text" title="Return searches the wiki's pages" :value="plan"
+      div.g-column
+        a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+        a.g-link href="/lem/w/Index" "Index:2: See [[Plan]]"
+  section.g-panel.g-fold
+    details
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Pages"
+      div.g-panel-body
+        div.g-row
+          span.g-label.g-tone-strong title="41 B, changed 2026-11-14 21:49" "Index"
+        div.g-row
+          span.g-label "Notes"
+          button.g-button type="button" title="unfold its rows" "▸"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "Recent changes"
+      div.g-panel-body
+        a.g-link href="/lem/w/Index" "2026-11-14 21:49 edit Index, by feat-1 (12)"
+        span.g-label.g-tone-dim "2026-11-14 21:45 delete Old, by the user"
+main.g-window
+  div.g-row
+    div.g-heading.g-level-1 role="heading" aria-level="1" "Index"
+    span.g-label.g-tone-dim "changed 2026-11-14 21:49 by feat-1 (12)"
+    a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+  div.g-row
+    a.g-link href="/lem/" "Contexts"
+    a.g-link href="/w/Index" "Plain page"
+  div.g-column
+    span.g-label.g-tone-dim "title: Home"
+  div.g-prose
+    div.g-prose-heading.g-prose-h1 role="heading" aria-level="3" "Home"
+    p
+      "See "
+      a.g-prose-link href="/lem/w/Notes/Plan" "Plan"
+      ", "
+      span.g-prose-link.g-prose-missing title="there's no page or file 'Nope' in the wiki" "a page to come"
+      ", "
+      a.g-prose-link href="/c/12?line=657" "context:feat-1 (12)#L657"
+      " and "
+      img.g-prose-image src="/w/Notes/shot.png" alt="shot.png"
+      "."
+  section.g-panel
+    div.g-panel-title "Linked from"
+    div.g-panel-body
+      a.g-link href="/lem/w/Notes/Plan" "Notes/Plan"
+  section.g-panel.g-fold
+    details open
+      summary.g-panel-title
+        span.g-panel-arrow aria-hidden="true"
+        "History"
+      div.g-panel-body
+        div.g-entry.g-fold.g-tone-dim
+          details open
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:49 edit"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 41 B"
+            div.g-entry-body
+              a.g-link href="/c/12?line=657" "its call, line 657 of feat-1 (12)"
+              pre.g-code.g-diff
+                span.g-diff-file "--- aaaa\n"
+                span.g-diff-file "+++ bbbb\n"
+                span.g-diff-hunk "@@ -1 +1 @@\n"
+                span.g-diff-del "-old\n"
+                span.g-diff-add "+new"
+        div.g-entry.g-fold.g-tone-dim
+          details
+            summary.g-entry-head
+              span.g-entry-label "2026-11-14 21:40 write"
+              a.g-entry-mark
+              span.g-entry-arrow aria-hidden="true"
+              span.g-entry-text "by feat-1 (12); 30 B"
+            div.g-entry-body
+Focused(SearchField)

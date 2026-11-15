@@ -237,6 +237,7 @@ class Index:
         self.code_of: Dict[Kind, int] = {}
         self.calls: Dict[str, str] = {}  # a model tool call's ID: its tool's name
         self.user_calls: Dict[str, str] = {}  # a user tool call's
+        self.call_lines: Dict[str, int] = {}  # a model tool call's ID: its line, from 1
 
     def __len__(self) -> int:
         return len(self.offsets)
@@ -305,6 +306,8 @@ class Index:
         if call is not None:
             call_id, name, by_user = call
             (self.user_calls if by_user else self.calls)[call_id] = name
+            if not by_user:
+                self.call_lines[call_id] = len(self.offsets)
 
     def kind(self, line: int) -> Kind:
         return self.kinds[self.codes[line]]

@@ -13,10 +13,11 @@ import unittest
 
 from pythia.interaction import Environment, Init, InteractionContext, Message, ModelSample
 from pythia.interaction import ToolCall, ToolResult, UserInteractionBoundary
-from pythia.interaction.environment import CancelToken, cancel_scope, results_due_scope
+from pythia.interaction.environment import CancelToken, call_scope, cancel_scope
+from pythia.interaction.environment import current_call, results_due_scope
 from pythia.interaction.loop import Icron, IcronError, IcronLimits, TurnHost, Yield, run_turn
 from pythia.interaction.loop import turn_yield
-from pythia.interaction.loop.icron import WAKE_HEADER, call_text, log_state
+from pythia.interaction.loop.icron import WAKE_HEADER, call_text, code_origin, log_state
 from pythia.interaction.loop.kernel import TurnResult
 from pythia.interaction.runtime_config import InteractionConfigSnapshot
 
@@ -1314,6 +1315,38 @@ class ProvideTests(_IcronCase):
             self.icron.provide("notes", object())
 
 
+class OriginTests(_IcronCase):
+    """Who made the code that runs (code_origin), as the wiki's history records it."""
+
+    def test_code_knows_who_made_it_and_a_job_the_call_that_scheduled_it(self):
+        seen = []
+        self.icron.provide("origin", code_origin)
+        self.icron.provide("seen", seen)
+        icron = self.start()
+        self.assertIsNone(code_origin())  # outside icron's code
+        with call_scope("call-1"):
+            self.assertEqual(current_call(), "call-1")
+            self.assertEqual(icron.exec("origin()", by="main").value,
+                             "{'kind': 'main', 'call': 'call-1'}")
+            icron.schedule(code="seen.append(origin())", after=60, by="main")
+            icron.exec("icron.schedule(code='seen.append(origin())', after=60)", by="main")
+            self.assertEqual(icron.exec("origin()", by="user").value, "{'kind': 'user'}")
+        self.assertIsNone(current_call())
+        icron.exec("icron.schedule(code='seen.append(origin())', after=60)", by="user")
+        self.assertEqual(icron.exec(lambda run: seen.append(code_origin()), by="host").state,
+                         "done")
+        self.advance(61)
+        self.assertTrue(_until(lambda: len(seen) == 4), seen)
+        self.assertEqual(seen[0], {"kind": "host"})
+        jobs = sorted(seen[1:], key=lambda origin: origin["origin"])
+        self.assertEqual([{name: value for name, value in each.items() if name != "job"}
+                          for each in jobs],
+                         [{"kind": "job", "origin": "main", "call": "call-1"},
+                          {"kind": "job", "origin": "main", "call": "call-1"},
+                          {"kind": "job", "origin": "user", "call": None}])
+        self.assertEqual(len({each["job"] for each in jobs}), 3)
+
+
 class LogTests(unittest.TestCase):
     def test_a_yield_is_recorded_only_in_the_last_turn_and_only_with_success(self):
         yielded = (_call("a", action="yield", note="x"), ToolResult("a", "{}"))
@@ -1417,6 +1450,19 @@ class KernelTests(_IcronCase):
         self.assertEqual((handoff.kind, handoff.yield_text), ("yielded", "Waiting for CI."))
         self.assertIsNotNone(icron.handoff(handoff, context.items))
         self.assertEqual(icron.main.state, "suspended")
+
+    def test_code_that_a_call_runs_knows_the_call(self):
+        self.icron.provide("origin", code_origin)
+        icron = self.start()
+        context = InteractionContext((Init(model="scripted"), Message("user", "task")))
+        model = _Model(ModelSample((_call("c-7", code="origin()"),)),
+                       ModelSample((Message("assistant", "done"),)))
+        icron.begin_turn()
+        run_turn(context, model, Environment((icron.tool(),)), InteractionConfigSnapshot(),
+                 _Host(), control=icron)
+        result = next(item for item in context.items if isinstance(item, ToolResult))
+        self.assertIn("{'kind': 'main', 'call': 'c-7'}", result.output)
+        self.assertIsNone(current_call())
 
     def test_turn_yield_describes_each_way_a_turn_stops(self):
         context = InteractionContext((Init(model="scripted"), Message("user", "task")))

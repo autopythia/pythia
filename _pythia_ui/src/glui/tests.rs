@@ -3,12 +3,13 @@
 //! - every theme in `src/glui/themes/` gives every value, and a theme that
 //!   lacks one is refused;
 //! - pythia's approval HUD (`lem/approval.lem`, with `lem/host.lem`), a
-//!   page of the kinds that documents need (`lem/test/page.lem`), and
-//!   pythia's contexts (`lem/contexts.lem`) tick as
-//!   `lem/test/approval_ticks.txt`, `lem/test/page_ticks.txt` and
-//!   `lem/test/contexts_ticks.txt` say, in every theme, since rules never
-//!   read one; and, in the first theme, on a runtime that forgets what its
-//!   rules read before each tick, with the same facts after each;
+//!   page of the kinds that documents need (`lem/test/page.lem`), pythia's
+//!   contexts (`lem/contexts.lem`) and its wiki's pages (`lem/wiki.lem`)
+//!   tick as `lem/test/approval_ticks.txt`, `lem/test/page_ticks.txt`,
+//!   `lem/test/contexts_ticks.txt` and `lem/test/wiki_ticks.txt` say, in
+//!   every theme, since rules never read one; and, in the first theme, on a
+//!   runtime that forgets what its rules read before each tick, with the
+//!   same facts after each;
 //! - glui's files and themes print back;
 //! - the three, compiled with glem's part ([`glem::compile`]) and read
 //!   back, tick as written too, with each tick as JSON steps, as
@@ -22,16 +23,17 @@
 //!   server sends its glui view's pages, and run only the crate's own
 //!   files, and those that `make web` writes: no script or style inline;
 //! - the compiled programs in `web/compiled/`, which the contexts' pages
-//!   fetch, are what their files compile to now; and the contexts,
-//!   compiled, go to `target/web/contexts_tests.js`, for
-//!   `tools/contexts_test.js`, which tests `web/contexts.js`.
+//!   and the wiki's fetch, are what their files compile to now; and the
+//!   contexts, their tabs and the wiki, compiled, go to
+//!   `target/web/contexts_tests.js`, for `tools/contexts_test.js`, which
+//!   tests `web/contexts.js`.
 //!
 //! The web look's own cases, which only JavaScript runs, go to
 //! `target/web/glui_tests.js`, which `tools/glui_test.js` runs on `glui.js`
 //! (`make js-test`): the HUD, the page, a form of glui's controls
-//! (`lem/test/form.lem`) and the contexts, compiled, with their cases in a
-//! stand-in DOM (`lem/test/*_dom.txt`); and each theme, compiled, with its
-//! values as CSS (`lem/test/themes_css.txt`).
+//! (`lem/test/form.lem`), the contexts and the wiki, compiled, with their
+//! cases in a stand-in DOM (`lem/test/*_dom.txt`); and each theme,
+//! compiled, with its values as CSS (`lem/test/themes_css.txt`).
 
 use super::{complete, load, notes, FILES, THEMES};
 use crate::glem;
@@ -112,6 +114,7 @@ fn the_programs_keep_their_keys() {
   for files in [
     &["contexts.lem"][..],
     &["tabs.lem"],
+    &["wiki.lem"],
     &["host.lem", "approval.lem"],
     &["test/page.lem"],
     &["test/form.lem"],
@@ -190,13 +193,22 @@ fn the_tab_strip_ticks_as_written_in_every_theme() {
 }
 
 #[test]
+fn the_wiki_ticks_as_written_in_every_theme() {
+  for (_, file, text) in THEMES {
+    let mut runtime = runtime((file, text), &["wiki.lem"]);
+    tick_cases("test/wiki_ticks.txt", |lines| runtime.script(lines, &notes));
+  }
+}
+
+#[test]
 fn ticks_remembering_what_rules_read_are_ticks_that_forget_it() {
   let (_, file, text) = THEMES[0];
-  let programs: [(&[&str], &str); 4] = [
+  let programs: [(&[&str], &str); 5] = [
     (&["host.lem", "approval.lem"], "test/approval_ticks.txt"),
     (&["test/page.lem"], "test/page_ticks.txt"),
     (&["contexts.lem"], "test/contexts_ticks.txt"),
     (&["tabs.lem"], "test/tabs_ticks.txt"),
+    (&["wiki.lem"], "test/wiki_ticks.txt"),
   ];
   for (files, ticks) in programs {
     tick_twice(
@@ -226,11 +238,12 @@ fn gluis_files_and_themes_print_back() {
 #[test]
 fn the_hud_the_page_and_the_contexts_tick_on_their_compiled_forms() {
   let (_, file, text) = THEMES[0];
-  let programs: [(&[&str], &str); 4] = [
+  let programs: [(&[&str], &str); 5] = [
     (&["host.lem", "approval.lem"], "test/approval_ticks.txt"),
     (&["test/page.lem"], "test/page_ticks.txt"),
     (&["contexts.lem"], "test/contexts_ticks.txt"),
     (&["tabs.lem"], "test/tabs_ticks.txt"),
+    (&["wiki.lem"], "test/wiki_ticks.txt"),
   ];
   for (files, ticks) in programs {
     let form = glem::compile::compile(&program((file, text), files));
@@ -251,13 +264,14 @@ fn the_hud_the_page_and_the_contexts_tick_on_their_compiled_forms() {
 #[test]
 fn the_web_looks_cases_for_javascript() {
   let (_, file, text) = THEMES[0];
-  let programs: [(&[&str], &str); 6] = [
+  let programs: [(&[&str], &str); 7] = [
     (&["host.lem", "approval.lem"], "test/approval_dom.txt"),
     (&["test/page.lem"], "test/page_dom.txt"),
     (&["test/form.lem"], "test/form_dom.txt"),
     (&["contexts.lem"], "test/contexts_dom.txt"),
     (&["tabs.lem"], "test/tabs_dom.txt"),
     (&["test/prose.lem"], "test/prose_dom.txt"),
+    (&["wiki.lem"], "test/wiki_dom.txt"),
   ];
   let suites = programs.map(|(files, dom)| {
     let form = glem::compile::compile(&program((file, text), files));
@@ -522,7 +536,9 @@ fn the_compiled_files_are_up_to_date() {
   let form = json::parse(&contexts).expect("the compiled form is JSON");
   let tabs = glem::compile::compile(&program((file, text), &["tabs.lem"]));
   let strip = json::parse(&tabs).expect("the compiled form is JSON");
-  let tests = object([("program", form), ("tabs", strip)]);
+  let wiki = glem::compile::compile(&program((file, text), &["wiki.lem"]));
+  let pages = json::parse(&wiki).expect("the compiled form is JSON");
+  let tests = object([("program", form), ("tabs", strip), ("wiki", pages)]);
   write_web(
     "contexts_tests.js",
     "CONTEXTS_TESTS",
@@ -532,6 +548,7 @@ fn the_compiled_files_are_up_to_date() {
   let mut files = vec![
     ("contexts.json".to_string(), contexts),
     ("tabs.json".to_string(), tabs),
+    ("wiki.json".to_string(), wiki),
   ];
   for (name, file, text) in THEMES {
     let form = glem::compile::compile(&program((file, text), &[]));

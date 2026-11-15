@@ -548,17 +548,21 @@ def _type_class(kind: object) -> str:
 
 class Response:
     """A page: its status and body, and a redirect's location or other headers; and its
-    content security policy, or None for the server's, which allows no script."""
+    content security policy, or None for the server's, which allows no script. A body
+    of bytes, ``raw``, such as an image's, goes as it is, in place of ``body``; a node
+    on its standard streams sends ``body`` alone (stdio.py)."""
 
     def __init__(self, status: int, body: str = "", *, content_type: str = "text/html",
                  location: Optional[str] = None,
-                 headers: Sequence[Tuple[str, str]] = (), csp: Optional[str] = None) -> None:
+                 headers: Sequence[Tuple[str, str]] = (), csp: Optional[str] = None,
+                 raw: Optional[bytes] = None) -> None:
         self.status = status
         self.body = body
         self.content_type = content_type
         self.location = location
         self.headers = tuple(headers)
         self.csp = csp
+        self.raw = raw
 
 
 class BadRequest(Exception):
@@ -1125,6 +1129,13 @@ class Pages:
     def not_found(self, message: str) -> Response:
         return self._page("not found", [("contexts", self.url()), ("not found", None)],
                           f"<h1>Not found</h1>\n<p>{h(message)}</p>", status=404)
+
+    def document(self, title: str, crumbs: Sequence[Tuple[str, Optional[str]]], body: str,
+                 status: int = 200) -> Response:
+        """A plain page of ``body``, HTML, with ``crumbs`` above it, each its text and its
+        URL, or None: for a page that another module makes, such as the wiki's
+        (wikiview.py)."""
+        return self._page(title, crumbs, body, status)
 
     def bad_request(self, message: str) -> Response:
         return self._page("bad request", [("contexts", self.url()), ("bad request", None)],

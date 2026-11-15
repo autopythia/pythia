@@ -7,9 +7,12 @@
 // facts; the rows before a line, which it asks for when the program sends
 // LoadBefore; a run's items, when it sends LoadRun; items' bodies, when
 // it sends Load; each once while it comes, and again after it failed; and
-// the panel's pins, once a star is kept. `make js-test` runs
-// lem.js, glem.js, glui.js, contexts.js, the program, tools/tap.js,
-// tools/stand_in_dom.js and this as one script.
+// the panel's pins, once a star is kept. A page of the wiki's runs the
+// wiki's program, lem/wiki.lem, also in CONTEXTS_TESTS, which asks for
+// what a search found, when it sends Search, and a change's diff, when it
+// sends LoadDiff. `make js-test` runs lem.js, glem.js, glui.js,
+// contexts.js, the program, tools/tap.js, tools/stand_in_dom.js and this
+// as one script.
 
 (function () {
   "use strict";
@@ -134,6 +137,12 @@
   // The panel's pins: the user's message, and the answer, line 6.
   var PIN3 = ["+", "Pin", { line: 3, turn: 1, tone: "User", label: "[user]", gist: "Plan the GUI" }];
   var PIN6 = ["+", "Pin", { line: 6, turn: 1, tone: "Assistant", label: "[assistant]", gist: "Done." }];
+
+  // A page of the wiki's, with a change in its history.
+  var WIKI = [
+    ["+", "Page", { title: "Index", name: "Index", text: "# Home", links: "" }],
+    ["+", "Rev", { n: 0, id: "none-aaaa", label: "21:40 write", text: "by feat-1 (12)" }]
+  ];
 
   var RUN = [
     ["+", "RunLoaded", { run: 4 }],
@@ -1102,6 +1111,65 @@
         return facts(it, "Formatting").concat(facts(it, "Prose"), facts(it, "Code").length + " code");
       },
       ["Formatting(True)", 'Prose(SaidText(6), "Done.", "", Said(6), 1)', "1 code"]
+    ],
+    [
+      "a page of the wiki's: a search asks for what it found, which takes the place of the last search's; an answer to a search older than the last is dropped; one that can't come says why",
+      function () {
+        var it = page({ program: CONTEXTS_TESTS.wiki, grow: undefined, found: "/f/found/{text}" });
+        answer(it, "/f/page", null, WIKI);
+        var seek = function (text) {
+          it.view.send(["Edited", ["SearchField"], text]);
+          it.view.send(["Find"]);
+        };
+        seek("a b");
+        seek("c");
+        answer(it, "/f/found/a%20b", null, [
+          ["+", "Found", { n: 0, to: "/w/a", text: "a" }],
+          ["+", "FoundAll", { query: "a b", count: 1 }]
+        ]);
+        var dropped = facts(it, "Found").length + " found";
+        answer(it, "/f/found/c", null, [
+          ["+", "Found", { n: 0, to: "/w/c", text: "c" }],
+          ["+", "FoundAll", { query: "c", count: 1 }]
+        ]);
+        var shown = facts(it, "Found").concat(facts(it, "FoundAll"));
+        seek("d");
+        answer(it, "/f/found/d", "503 Service Unavailable", null);
+        return it.asked.slice(1).concat(dropped, shown, facts(it, "Found").length + " found",
+          facts(it, "FoundAll").length + " all", facts(it, "SearchFailed"), it.said.slice(1));
+      },
+      [
+        "/f/found/a%20b",
+        "/f/found/c",
+        "/f/found/d",
+        "0 found",
+        'Found(0, "/w/c", "c")',
+        'FoundAll("c", 1)',
+        "0 found",
+        "0 all",
+        'SearchFailed("d", "503 Service Unavailable")'
+      ]
+    ],
+    [
+      "a change's diff, which the program asks for as the change opens: one that the answer says failed goes as it's asked for again",
+      function () {
+        var it = page({ program: CONTEXTS_TESTS.wiki, grow: undefined, diff: "/f/diff/{id}" });
+        answer(it, "/f/page", null, WIKI);
+        it.view.send(["Toggled", ["RevBox", 0], true]);
+        answer(it, "/f/diff/none-aaaa", null, [["+", "DiffFailed", { id: "none-aaaa", why: "its blob is gone" }]]);
+        var failed = facts(it, "DiffFailed");
+        it.view.send(["Toggled", ["RevBox", 0], true]);
+        var again = facts(it, "DiffFailed").length + " failed";
+        answer(it, "/f/diff/none-aaaa", null, [["+", "Diff", { id: "none-aaaa", text: "+one", diff: true }]]);
+        return it.asked.slice(1).concat(failed, again, facts(it, "Diff"), it.said.slice(1));
+      },
+      [
+        "/f/diff/none-aaaa",
+        "/f/diff/none-aaaa",
+        'DiffFailed("none-aaaa", "its blob is gone")',
+        "0 failed",
+        'Diff("none-aaaa", "+one", True)'
+      ]
     ],
     [
       "facts that can't come: the page says why",

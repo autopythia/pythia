@@ -78,6 +78,7 @@ from ..compaction import uses_host_auto_compaction
 from ..display import InteractionItemRenderer
 from ..display import render_interaction_items
 from ..environment import CancelToken
+from ..environment import call_scope
 from ..environment import cancel_scope
 from ..environment import EnvironmentResult
 from ..environment import results_due_scope
@@ -907,7 +908,8 @@ def run_tool_calls(context, environment, calls: Iterable[ToolCall],
                         with host.trace("tool_call", context_revision=len(context),
                                         call_id=call.call_id, tool=call.name,
                                         results_due_in_seconds=_seconds_until(results_due)), \
-                                cancel_scope(token), results_due_scope(results_due):
+                                cancel_scope(token), call_scope(call.call_id), \
+                                results_due_scope(results_due):
                             result = environment.execute_tool_calls((call,))
         if operation.skipped:
             if host.should_stop():

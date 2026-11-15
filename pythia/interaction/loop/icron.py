@@ -54,6 +54,7 @@ from typing import Awaitable, Callable, Dict, List, Optional, Sequence, Tuple, U
 from ..environment import Tool
 from ..environment import ToolOutcome
 from ..environment import ToolSpec
+from ..environment import current_call
 from ..environment import current_cancel
 from ..environment import current_results_due
 from ..items import InteractionItem
@@ -211,13 +212,15 @@ class Run:
     firings while it ran. For a repeating message job, firings also merge
     into its message while that waits for delivery, and ``due`` moves to the
     latest of them. ``text`` is the text field of the call that made its job,
-    which its code sees as ``text`` too, or None.
+    which its code sees as ``text`` too, or None; and ``call``, that call's ID,
+    or that of the call whose code made the job, or None.
     """
 
     def __init__(self, icron: "Icron", job: "_Job", *, due: Optional[float], merged: int) -> None:
         self._icron, self._job = icron, job
         self.job_id, self.origin, self.due, self.merged = job.job_id, job.origin, due, merged
         self.text: Optional[str] = job.text
+        self.call: Optional[str] = job.call
         self._task = None
         self._started: Optional[float] = None
         self._done = False
@@ -317,9 +320,10 @@ class _Job:
 
     def __init__(self, job_id, origin, kind, created, *, message=None, code=None,
                  compiled=None, value_name=None, due=None, every=None, remaining=None,
-                 via=None, text=None):
+                 via=None, text=None, call=None):
         self.job_id, self.origin, self.kind, self.created = job_id, origin, kind, created
         self.message, self.code, self.text = message, code, text
+        self.call = call  # the ID of the tool call that made it, if a call did
         self.compiled, self.value_name = compiled, value_name
         self.due, self.every, self.remaining = due, every, remaining
         self.via = via
@@ -632,7 +636,8 @@ class Icron:
                                      f"{_syntax_summary(exc)}.") from None
             job = _Job(job_id, by, "message" if message is not None else "code", now,
                        message=message, code=code, compiled=compiled, value_name=value_name,
-                       due=due, every=every, remaining=remaining, via=via, text=text)
+                       due=due, every=every, remaining=remaining, via=via, text=text,
+                       call=_making_call(by))
             self._jobs[job_id] = job
             snapshot = job.snapshot()
         self._poke()
@@ -675,7 +680,7 @@ class Icron:
                     return ExecResult("failed", error=_format_syntax_error(exc),
                                       reason=_REASON_UNCOMPILED)
             job = _Job(job_id, by, "exec", self._clock(), code=code, compiled=compiled,
-                       value_name=value_name, text=text)
+                       value_name=value_name, text=text, call=_making_call(by))
             run = Run(self, job, due=None, merged=0)
             run._caller_waits = True
             job.run = run
@@ -1529,6 +1534,31 @@ def _visible(job: _Job, by: str) -> bool:
 def _check_origin(call: str, by: str) -> None:
     if by not in ORIGINS:
         raise IcronError(f"{call}: by must be one of {', '.join(ORIGINS)}.")
+
+
+def _making_call(by: str) -> Optional[str]:
+    """The ID of the tool call that makes a job: the one whose code is running, if
+    code makes it, else main's running call."""
+    run = _CURRENT_RUN.get()
+    if run is not None:
+        return run.call
+    return current_call() if by == "main" else None
+
+
+def code_origin() -> Optional[Dict[str, object]]:
+    """Who made the icron code that runs in this context, as a record of what it
+    does names it (the wiki's history): ``{"kind": "main", "call": ID}``, an exec
+    call of main's; ``{"kind": "user"}``, the user's /py; ``{"kind": "job", "job":
+    ID, "origin": ..., "call": ID}``, a job's run, with who scheduled it and the
+    call that did, if one did; or ``{"kind": "host"}``. None outside icron's code."""
+    run = _CURRENT_RUN.get()
+    if run is None:
+        return None
+    if run._job.kind != "exec":
+        return {"kind": "job", "job": run.job_id, "origin": run.origin, "call": run.call}
+    if run.origin == "main":
+        return {"kind": "main", "call": run.call}
+    return {"kind": run.origin}
 
 
 def _check_text(call: str, name: str, value, limit: int) -> None:
@@ -2489,5 +2519,5 @@ _PARAMETERS = {
 __all__ = [
     "ACTIONS", "Code", "ContextHandle", "Delivery", "ExecResult", "Icron", "IcronError",
     "IcronLimits", "IcronStatus", "Job", "MAIN", "ORIGINS", "Run", "TOOL_NAME", "WAKE_HEADER",
-    "Wakeup", "log_state",
+    "Wakeup", "code_origin", "log_state",
 ]

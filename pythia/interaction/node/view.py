@@ -44,6 +44,12 @@ pythia's terminal shows it, each character to escape as its code point.
 The view's pages have a content security policy of their own, which runs
 the server's scripts, styles and fetches, and nothing else; its facts,
 bodies and files allow nothing.
+
+With the node's wiki, ``/TOKEN/lem/w/PATH`` is a page of it, which a program of
+its own shows, ``lem/wiki.lem``, from its facts at ``/TOKEN/lem/facts/w/PATH``,
+each page with its links resolved, its backlinks and its history, beside the
+wiki's tree, its recent changes and a search (``wikiview.py``); its pages draw
+images from this server too. The index links to it.
 """
 
 from __future__ import annotations
@@ -63,6 +69,8 @@ from .contexts import Context, content_text, message_content, parse, shown_path
 from .store import Store
 from .pages import (GIST_CHARS, TITLE_CHARS, Block, Fold, Inline, Line, Note, Pages,
                     Renderer, Response, cut, gist, h, hidden, when)
+from .wikiview import WikiView
+from ..wiki import Wiki
 
 # _pythia_ui/ in the checkout that holds the package: pythia's installs are
 # editable, so it's always there.
@@ -80,6 +88,7 @@ FILES = {
     # contexts.js fetches these beside itself.
     "compiled/contexts.json": "web/compiled/contexts.json",
     "compiled/tabs.json": "web/compiled/tabs.json",
+    "compiled/wiki.json": "web/compiled/wiki.json",
     "compiled/theme-dark.json": "web/compiled/theme-dark.json",
     "compiled/theme-light.json": "web/compiled/theme-light.json",
 }
@@ -90,7 +99,11 @@ STYLESHEETS = ("glui.css", "native.css", "log.css", "contexts.css")
 # data: URLs alone, such as Prose's figures of SVG (glui.js); its data, nothing at all.
 PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; "
             "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+# A page of the wiki's draws its images from this server too: its attachments.
+WIKI_CSP = PAGE_CSP.replace("img-src data:", "img-src 'self' data:")
 DATA_CSP = "default-src 'none'; frame-ancestors 'none'"
+# Why a node shows no wiki: the node server finds it as the CLI does.
+NO_WIKI = "This node server has no wiki: $PYTHIA_WIKI is none."
 # An item's tone, by its kind's class on the plain pages; any other is Dim. But for one of
 # these types, which is read as a message is, and which would be Dim by its class: reasoning,
 # and a compaction.
@@ -311,11 +324,14 @@ def summary(context: Context, first: int, last: int) -> str:
 
 
 class View:
-    """The view's routes, past ``/TOKEN/lem/``, on the server's pages (``pages.Pages``)."""
+    """The view's routes, past ``/TOKEN/lem/``, on the server's pages (``pages.Pages``);
+    and, with ``wiki``, the wiki's (``wikiview.py``)."""
 
-    def __init__(self, files: Optional[Files] = None, store: Optional[Store] = None) -> None:
+    def __init__(self, files: Optional[Files] = None, store: Optional[Store] = None,
+                 wiki: Optional[Wiki] = None) -> None:
         self.files = Files() if files is None else files
         self.store = store
+        self.wiki = None if wiki is None else WikiView(wiki)
 
     def respond(self, pages: Pages, rest: str) -> Response:
         """``rest``, the path past ``/TOKEN/lem/``, percent-decoded."""
@@ -326,6 +342,9 @@ class View:
             return self._log_page(pages, name)
         if what == "facts" and not name:
             return _steps(self.index_facts(pages))
+        if what in ("w", "wfound", "wdiff") or (what == "facts" and (name == "w"
+                                                                     or name.startswith("w/"))):
+            return self._wiki(pages, what, name)
         if what == "facts" and name.startswith("c/"):
             facts = self.log_facts(pages, name[2:])
             return _plain(404, "There's no such root context here.") if facts is None \
@@ -352,13 +371,50 @@ class View:
             return self.files.get(name) or _plain(404, "The glui view has no such file.")
         return pages.not_found("The node server has no such page.")
 
+    # The wiki.
+
+    def _wiki(self, pages: Pages, what: str, name: str) -> Response:
+        """A page of the wiki's in the view, ``w``; its facts, ``facts``, of ``w/PATH``; a
+        search's, ``wfound``, of ``=TEXT``; or a change's diff, ``wdiff``."""
+        if self.wiki is None:
+            if what == "w":
+                return pages.not_found(NO_WIKI)
+            return _plain(404, NO_WIKI)
+        if what == "w":
+            return self._wiki_page(pages, name)
+        if what == "facts":
+            return _steps(self.wiki.facts(pages, name[2:]))
+        if what == "wfound":
+            return _steps(self.wiki.found(pages, name[1:] if name.startswith("=") else name))
+        return _steps(self.wiki.diff(name))
+
+    def _wiki_page(self, pages: Pages, name: str) -> Response:
+        """A page of the wiki's, which the wiki's program shows, without tabs, with the
+        URLs of its facts, of a search's, with ``{text}``, and of a change's diff, with
+        ``{id}``."""
+        lem = f"{pages.base}/lem"
+        path = name.strip("/")
+        quoted = quote(path.encode("utf-8", "surrogateescape"), safe="/")
+        return self._page(pages, f"{path or 'Index'} · wiki", f"{lem}/facts/w/{quoted}",
+                          plain=WikiView.plain_url(pages, path), tabbed=False, csp=WIKI_CSP,
+                          more={"program": "wiki", "wfound": f"{lem}/wfound/={{text}}",
+                                "wdiff": f"{lem}/wdiff/{{id}}"})
+
+    def wiki_plain(self, pages: Pages, name: str) -> Response:
+        """``/TOKEN/w/PATH``: a page of the wiki's, plain; else an attachment; the wiki's
+        pages, listed, for none."""
+        if self.wiki is None:
+            return pages.not_found(NO_WIKI)
+        return self.wiki.plain(pages, name)
+
     # The pages.
 
     def _page(self, pages: Pages, title: str, facts: str, body: Optional[str] = None, *,
               rows: Optional[str] = None, run: Optional[str] = None,
               grow: Optional[str] = None, stars: Optional[str] = None,
               pins: Optional[str] = None, plain: Optional[str] = None,
-              opens: Optional[str] = None) -> Response:
+              opens: Optional[str] = None, tabbed: bool = True, csp: str = PAGE_CSP,
+              more: Optional[Dict[str, str]] = None) -> Response:
         """A page of the view: the URLs of its facts, its rows before a line, after one and
         around one (``rows``, with ``{way}`` for ``before``, ``after`` or ``around``), its
         runs' items, its bodies, what its log gained since it had ``{lines}`` lines
@@ -367,7 +423,9 @@ class View:
         of the index's facts, of a context's tab (``tab``) and its page, by its number, and
         of the view's first page; the tab that it opens (``opens``), a log's; what it
         loads; and, for a browser without script, a link to the same in the plain pages,
-        ``plain``."""
+        ``plain``. A page that isn't ``tabbed`` has no tabs, and names none of theirs;
+        ``more`` gives more of its attributes, each ``data-NAME``; ``csp`` is its
+        policy."""
         missing = self.files.missing()
         if missing:
             return pages.not_found(f"The glui view needs files that aren't in "
@@ -375,9 +433,12 @@ class View:
                                    f"{', '.join(missing)}.")
         files = f"{pages.base}/lem/files/"
         lem = f"{h(pages.base)}/lem/"
-        data = (f' data-facts="{h(facts)}" data-store="{lem}store/session"'
-                f' data-index="{lem}facts/" data-tab="{lem}tab/{{id}}" data-log="{lem}c/{{id}}"'
-                f' data-home="{lem}"' + ("" if opens is None else f' data-open="{h(opens)}"'))
+        data = f' data-facts="{h(facts)}" data-store="{lem}store/session"'
+        if tabbed:
+            data += (f' data-index="{lem}facts/" data-tab="{lem}tab/{{id}}"'
+                     f' data-log="{lem}c/{{id}}" data-home="{lem}"'
+                     + ("" if opens is None else f' data-open="{h(opens)}"'))
+        data += "".join(f' data-{name}="{h(value)}"' for name, value in (more or {}).items())
         if rows is not None:
             data += "".join(f' data-{way}="{h(rows.replace("{way}", way))}"'
                             for way in ("before", "after", "around"))
@@ -397,7 +458,7 @@ class View:
             + f'<noscript><p>The glui view runs in JavaScript; <a href="{h(plain)}">the plain '
             "pages</a> need none.</p></noscript>\n"
             + "".join(f'<script src="{h(files + name)}"></script>\n' for name in SCRIPTS)
-            + "</body>\n</html>\n"), csp=PAGE_CSP)
+            + "</body>\n</html>\n"), csp=csp)
 
     def _log_page(self, pages: Pages, cid: str) -> Response:
         context = pages.roots.get(cid)
@@ -463,6 +524,9 @@ class View:
             steps.append(["+", "Nav", {"n": 1, "to": f"{pages.base}/", "text": (
                 "1 isn't where it's registered" if absent == 1
                 else f"{absent} aren't where they're registered")}])
+        if self.wiki is not None:
+            steps.append(["+", "Nav", {"n": 2, "text": "Wiki",
+                                       "to": WikiView.view_url(pages)}])
         ordered = sorted(found, key=lambda each: (-each.index.changed, each.number))
         said = self._roots()
         # The tags in use, by name, each with how many of the roots have it.

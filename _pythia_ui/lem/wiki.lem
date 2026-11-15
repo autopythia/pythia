@@ -1,0 +1,150 @@
+-- wiki.lem: a page of pythia's wiki, as its node server's glui view shows
+-- it (pythia/interaction/node/wikiview.py): the page, as Markdown writes
+-- it, with its links resolved, its front matter, when and by whom it
+-- changed, the pages that link to it, and its history, each change folded
+-- to its diff; and beside it, in a HUD at the top right, a search of the
+-- wiki, its pages and files, folded by folders, and its recent changes.
+-- The host sends the page's facts, and anew as they change; a search's
+-- (Search), and a change's diff (LoadDiff), as the program asks for them.
+-- In a browser, web/contexts.js is the host's part.
+
+-- The page: its title, its name, its text without its front matter, and
+-- the map of its links (glui's Prose's `links`); why it isn't there, if
+-- it isn't (Missing); links to other pages, in order (Nav); its front
+-- matter, a line each (Front); and when it changed, by whom, and the line
+-- of the call that changed it, in its context's log, if that's known
+-- (Changed).
+input Page(title: Text, name: Text, text: Text = "", links: Text = "") one
+input Missing(why: Text) one
+input Nav(n: Int, text: Text, to: Text) key n
+input Front(n: Int, text: Text) key n
+input Changed(text: Text, call: Text = "", to: Text = "") one
+
+-- The pages that link to it (Back); and its history, newest first: each
+-- change, by a number that stays its own, with its revisions before and
+-- after, as `BEFORE-AFTER` (`id`), when it was and what (`label`), and
+-- who made it, with what else it says (`text`); with the line of the call
+-- that made it, if that's known (RevCall). Opening a change asks the host
+-- for its diff (LoadDiff), which comes as a diff's lines (Diff), or why it
+-- can't (DiffFailed); opening it again after that asks again.
+input Back(n: Int, name: Text, to: Text) key n
+input Rev(n: Int, id: Text, label: Text, text: Text) key n
+input RevCall(n: Int, text: Text, to: Text) key n
+input Diff(id: Text, text: Text, diff: Bool) key id
+input DiffFailed(id: Text, why: Text) key id
+effect LoadDiff(id: Text)
+state DiffAsked(id: Text) key id
+
+-- A search of the wiki: the text in its field, which Return sends to the
+-- host (Search); what the host found for it, each a link to its page
+-- (Found), and for which text, with how many (FoundAll), or why it
+-- couldn't search (SearchFailed). What a search found shows while it's
+-- the one sent last.
+msg Find
+state Typed(text: Text) one
+state Sought(text: Text) one
+effect Search(text: Text)
+input Found(n: Int, to: Text, text: Text) key n
+input FoundAll(query: Text, count: Int) one
+input SearchFailed(query: Text, why: Text) one
+rel Typing(text: Text) one
+Typing(t) :- Typed(t)
+Typing("") :- not Typed()
+
+-- The wiki's pages and files, and the folders that hold them, a row each,
+-- by rank, indented by how deep each is (`pad`): a folder's with an arrow
+-- after it that folds the rows under it, and unfolds them; a page's or a
+-- file's linking to it, with its size and when it changed in its tooltip;
+-- and the page shown (Here), whose row isn't a link, but its name, strong.
+input Tree(path: Text, parent: Text, rank: Int, pad: Text, text: Text, folder: Bool, to: Text, tip: Text) key path
+input Here(path: Text) one
+msg FoldDir(path: Text)
+state Shut(path: Text, on: Bool) key path
+rel Dir(path: Text)
+Dir(p) :- Tree(path=p, folder=True)
+rel DirArrow(path: Text, arrow: Text) key path
+DirArrow(p, "▸") :- Dir(p), Shut(p, True)
+DirArrow(p, "▾") :- Dir(p), not Shut(p, True)
+rel Hidden(path: Text)
+Hidden(p) :- Tree(path=p, parent=q), Shut(q, True)
+Hidden(p) :- Tree(path=p, parent=q), Hidden(q)
+
+-- The wiki's last changes, newest first, each linking to its page while
+-- it's there (`to`, else "").
+input Recent(n: Int, text: Text, to: Text) key n
+rel RecentTo(n: Int)
+RecentTo(n) :- Recent(n, _, to), to /= ""
+
+id Top, TitleRow, Title, TitleWhen, TitleCall, Crumbs, Crumb(Int), Gone, FrontRows, FrontRow(Int)
+id Body, BackPanel, BackRow(Int), RevPanel, RevBox(Int), RevCallLink(Int), DiffText(Int), DiffWait(Int)
+id Side, SearchPanel, SearchField, SearchNote, FoundRows, FoundRow(Int), TreePanel, NoPages, TreeRow(Text)
+id TreePad(Text), TreeName(Text), TreeFold(Text), RecentPanel, NoChanges, RecentRow(Int)
+
+Window(Top, title=t) :- Page(title=t, name=name, text=body, links=links):
+  Row(TitleRow):
+    Heading(Title, text=name)
+    Label(TitleWhen, text=w, tone=Dim) :- Changed(text=w)
+    Link(TitleCall, text=call, to=to) :- Changed(call=call, to=to), to /= ""
+  Row(Crumbs) :- Nav():
+    for Nav(n, text, to):
+      Link(Crumb(n), text=text, to=to, order=n)
+  Label(Gone, text=why, tone=Error) :- Missing(why)
+  Column(FrontRows) :- Front():
+    for Front(n, line):
+      Label(FrontRow(n), text=line, tone=Dim, order=n)
+  Prose(Body, text=body, links=links) :- body /= ""
+  Panel(BackPanel, title="Linked from") :- Back():
+    for Back(n, other, to):
+      Link(BackRow(n), text=other, to=to, order=n)
+  Panel(RevPanel, title="History", fold=True, open=False) :- Rev():
+    for Rev(n, i, label, words):
+      Entry(RevBox(n), label=label, text=words, tone=Dim, fold=True, order=0 - n):
+        Link(RevCallLink(n), text=call, to=to) :- RevCall(n, call, to)
+        Code(DiffText(n), text=d, diff=b) :- Diff(i, d, b)
+        Label(DiffWait(n), text="loading", tone=Dim) :- DiffAsked(i), not Diff(id=i), not DiffFailed(id=i)
+        Label(DiffWait(n), text="couldn't load it: " + why, tone=Error) :- DiffFailed(i, why), not Diff(id=i)
+
+Hud(Side, place=TopRight) :- Page():
+  Panel(SearchPanel, title="Search"):
+    Field(SearchField, text=t) :- Typing(t)
+    Label(SearchNote, text="searching", tone=Dim) :- Sought(q), not FoundAll(query=q), not SearchFailed(query=q)
+    Label(SearchNote, text="nothing holds it", tone=Dim) :- Sought(q), FoundAll(q, 0)
+    Label(SearchNote, text="couldn't search: " + why, tone=Error) :- Sought(q), SearchFailed(q, why), not FoundAll(query=q)
+    Column(FoundRows) :- Sought(q), FoundAll(query=q), Found():
+      for Found(n, to, text):
+        Link(FoundRow(n), text=text, to=to, order=n)
+  Panel(TreePanel, title="Pages", fold=True):
+    Label(NoPages, text="The wiki has no pages yet.", tone=Dim) :- not Tree()
+    for Tree(p, _, rank, pad, text, _, to, _):
+      Row(TreeRow(p), order=rank) :- not Hidden(p):
+        Label(TreePad(p), text=pad, order=0) :- pad /= ""
+        Label(TreeName(p), text=text, order=1) :- Dir(p)
+        Link(TreeName(p), text=text, to=to, order=1) :- not Dir(p), not Here(p)
+        Label(TreeName(p), text=text, tone=Strong, order=1) :- Here(p), not Dir(p)
+        Button(TreeFold(p), text=arrow, on=FoldDir(p), order=2) :- DirArrow(p, arrow)
+  Panel(RecentPanel, title="Recent changes", fold=True):
+    Label(NoChanges, text="Nothing has changed yet.", tone=Dim) :- not Recent()
+    for Recent(n, text, to):
+      Link(RecentRow(n), text=text, to=to, order=n) :- RecentTo(n)
+      Label(RecentRow(n), text=text, tone=Dim, order=n) :- not RecentTo(n)
+
+Key(Return, msg=Find) :- Focused(SearchField)
+Tooltip(SearchField, text="Return searches the wiki's pages") :- Page()
+Tooltip(TreeName(p), text=tip) :- Tree(path=p, tip=tip), tip /= "", not Hidden(p)
+Tooltip(TreeFold(p), text="fold its rows") :- DirArrow(p, "▾"), not Hidden(p)
+Tooltip(TreeFold(p), text="unfold its rows") :- DirArrow(p, "▸"), not Hidden(p)
+
+on Edited(SearchField, t):
+  Typed(t)
+
+on Find:
+  Sought(t) :- Typed(t), t /= ""
+  Search(t) :- Typed(t), t /= ""
+
+on FoldDir(p):
+  Shut(p, False) :- Shut(p, True)
+  Shut(p, True) :- not Shut(p, True)
+
+on Toggled(RevBox(n), True):
+  DiffAsked(i) :- Rev(n=n, id=i), not Diff(id=i)
+  LoadDiff(i) :- Rev(n=n, id=i), not Diff(id=i)

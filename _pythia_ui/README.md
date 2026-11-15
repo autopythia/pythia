@@ -40,7 +40,7 @@ make web           # what the web look's pages fetch, in target/web/: the
                    # programs and themes, compiled, the tests' cases, and
                    # a sample of pythia's contexts
 make web-serve     # then serves the crate on 127.0.0.1:8000, for a browser
-make compiled      # web/compiled/: the contexts and the themes, compiled
+make compiled      # web/compiled/: contexts, wiki and themes, compiled
 make msrv          # check and test with Rust 1.78.0, the oldest supported
 make inspect       # from any host: will the binaries load on macOS?
 make plugin-check  # loads this machine's build of the plugin with ctypes
@@ -430,6 +430,25 @@ make web-serve     # then http://127.0.0.1:8000/web/contexts-index.html
 make js-bench      # the same log in JavaScriptCore, here as JS=qjs
 ```
 
+`lem/wiki.lem` shows a page of pythia's wiki, as the node server sends it
+(`pythia/interaction/node/wikiview.py`), on a page of its own, without tabs:
+the page as glui's Prose shows Markdown, with the host's map of its links
+(`Page`'s `links`), so that `[[Page]]`, `![[image.png]]` and `context:` links
+go where the server resolved them, or show dim, with why; its front matter
+(`Front`); when and by whom it changed, with a link to the line of the call
+that changed it (`Changed`); the pages that link to it (`Back`); and its
+history, a folded entry for each change (`Rev`, `RevCall`), whose diff the
+program asks for as it opens (`LoadDiff`), and the host answers with `Diff`,
+or `DiffFailed(id, why)`. Beside it, in a HUD at the top right: a search,
+whose field's Return sends `Search(text)`, which the host answers with `Found`
+and `FoundAll`, or `SearchFailed`, what an older search found being dropped;
+the wiki's pages and files, a row each (`Tree`), indented by folders, each of
+which folds by its arrow, the page shown (`Here`) not a link; and its recent
+changes (`Recent`). In a browser, `web/contexts.js` is its host too, on a page
+that names `data-program` wiki, with `data-wfound` and `data-wdiff`; its panel
+always shows, and it asks for its facts anew every few seconds, as the index
+does. `lem/test/wiki_ticks.txt` and `wiki_dom.txt` test it.
+
 ## Layout
 
 ```
@@ -451,8 +470,8 @@ src/glui/          glui, the design language: widgets.lem, theme.lem,
                    themes/, mod.rs (loading them), glui.js (its web look's
                    recipes), and the tests
 lem/               the approval example (host.lem, approval.lem), the
-                   contexts (contexts.lem), and test/, the tests' programs
-                   and cases
+                   contexts (contexts.lem), the wiki's pages (wiki.lem),
+                   and test/, the tests' programs and cases
 web/               the web look's stylesheets, glui.css, native.css and
                    log.css; its pages, demo.html and test.html; the
                    contexts' script and stylesheet, contexts.js and

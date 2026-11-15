@@ -31,6 +31,10 @@
 // body, or with Failed(line, why). Every few seconds, while the page shows,
 // it asks what a log gained, or an index's facts anew, and tells the program
 // what changed; for a log whose page has its end, with its new rows, at once.
+// A page of the wiki's, which names `data-program` wiki, runs the wiki's
+// program (lem/wiki.lem) instead, with its panel always beside it, as wide as
+// a log's; its search and a change's diff come from `data-wfound` and
+// `data-wdiff`, and its facts anew, every few seconds, as an index's do.
 // Like lem.js, it's a plain script that defines one global, `contexts`, and
 // it starts itself on a page that gives `data-facts`.
 var contexts = (function () {
@@ -135,12 +139,19 @@ var contexts = (function () {
   //   asks for anew once a star is kept, one request at a time: the Pin
   //   facts that come take the place of those before. Should they fail, the
   //   page says why.
+  // - o.found, for a page of the wiki's (lem/wiki.lem), is the URL of what a
+  //   search found, with {text}, which the program's Search(text) asks for:
+  //   what comes takes the place of what the last search found, but for an
+  //   answer to a search older than the last asked for, which is dropped;
+  //   one that can't come says why, as SearchFailed(query, why). And o.diff
+  //   is the URL of a change's diff, with {id}, which the program's
+  //   LoadDiff(id) asks for, as a body is, failing as DiffFailed(id, why).
   //
   // It asks for rows, a run's items, or a body, once while they're coming,
   // and again when the program asks again after they failed; meanwhile the
   // run or the entry no longer says why. What can't come, or what the
   // program refuses, fails, which the run, the entry or the end of the rows
-  // says. Gives the view.
+  // says, as does what the host's answer says failed. Gives the view.
   function start(o) {
     var status = o.status || function () {};
     var keep =
@@ -157,7 +168,8 @@ var contexts = (function () {
       LoadAfter: { url: o.after, field: "line", failed: "LaterFailed", wrong: "its rows aren't a list of steps" },
       LoadAround: { url: o.around, field: "line", failed: null, wrong: "its rows aren't a list of steps" },
       LoadRun: { url: o.run, field: "run", failed: "RunFailed", wrong: "its items aren't a list of steps" },
-      Load: { url: o.body, field: "line", failed: "Failed", wrong: "its body isn't a list of steps" }
+      Load: { url: o.body, field: "line", failed: "Failed", wrong: "its body isn't a list of steps" },
+      LoadDiff: { url: o.diff, field: "id", failed: "DiffFailed", wrong: "its diff isn't a list of steps" }
     };
     // What's coming, and what failed, with its fact's fields, each by its
     // fact's name and the value that names it.
@@ -185,6 +197,10 @@ var contexts = (function () {
     var pins = new Map();
     var pinning = false;
     var again = false;
+    // The text of the wiki's search asked for last, and what it found, as
+    // the page shows it, by its text.
+    var sought = null;
+    var found = new Map();
     var host = {
       effects: function (effects) {
         effects.forEach(function (effect) {
@@ -200,6 +216,10 @@ var contexts = (function () {
             if (o.keep_sections) {
               o.keep_sections(effect.fields.starred, effect.fields.turns);
             }
+            return;
+          }
+          if (effect.name === "Search") {
+            search(effect.fields.text);
             return;
           }
           var ask = asks[effect.name];
@@ -352,7 +372,7 @@ var contexts = (function () {
         view.update([["-", ask.failed, failed.get(gone)]]);
         failed.delete(gone);
       }
-      o.get(ask.url.split("{" + ask.field + "}").join(String(value)), function (why, steps) {
+      o.get(ask.url.split("{" + ask.field + "}").join(encodeURIComponent(String(value))), function (why, steps) {
         loading.delete(name);
         if (why === null && !Array.isArray(steps)) {
           why = ask.wrong;
@@ -367,8 +387,52 @@ var contexts = (function () {
         });
         if (refused !== null) {
           fail(ask, value, refused);
+          return;
         }
+        // What the answer says failed, as a change's diff can, goes before
+        // the program asks again, as what fails here does.
+        steps.forEach(function (step) {
+          var fields = step[2];
+          if (step[0] === "+" && step[1] === ask.failed && fields !== null && typeof fields === "object" && fields[ask.field] === value) {
+            failed.set(gone, fields);
+          }
+        });
       });
+    }
+
+    // A search of the wiki's, for `text`, as the program asks for it (Search):
+    // what the host found takes the place of what the last search found, or
+    // why it couldn't search does (SearchFailed); an answer to a search older
+    // than the last asked for is dropped.
+    function search(text) {
+      if (typeof o.found !== "string") {
+        status("couldn't search: this page has no search", true);
+        return;
+      }
+      sought = text;
+      var show = function (why, steps) {
+        if (text !== sought) {
+          return;
+        }
+        if (why === null && !Array.isArray(steps)) {
+          why = "what it found isn't a list of steps";
+        }
+        var failure = function (reason) {
+          return byText([["+", "SearchFailed", { query: text, why: reason }]]);
+        };
+        var now = why === null ? byText(steps) : failure(why);
+        refused = null;
+        view.update(changed(found, now));
+        if (refused !== null) {
+          now = failure(refused);
+          refused = null;
+          view.update(changed(found, now));
+        }
+        if (refused === null) {
+          found = now;
+        }
+      };
+      o.get(o.found.split("{text}").join(encodeURIComponent(text)), show);
     }
 
     o.get(o.facts, function (why, steps) {
@@ -1262,9 +1326,11 @@ var contexts = (function () {
       keep();
     };
     // The view, or the tabs, once the program has come; and whether the
-    // page shows logs.
+    // page shows logs, or a page of the wiki's, whose panel always shows.
     var shown = null;
     var log = tabbing || html.getAttribute("data-run") !== null;
+    var wiki = !tabbing && html.getAttribute("data-program") === "wiki";
+    html.classList.toggle("contexts-wiki", wiki);
     // The log shown, if one is, and its view; a log's panel shows beside it,
     // as contexts.css makes room for it, and the buttons to its start and
     // end show with it (contexts-log).
@@ -1277,7 +1343,7 @@ var contexts = (function () {
     };
     var aside = function (name) {
       var now = tabbing ? shown !== null && shown.shown() !== null && shown.shown().n !== 0 : log;
-      html.classList.toggle("contexts-aside", now && name === "shown");
+      html.classList.toggle("contexts-aside", wiki || (now && name === "shown"));
       html.classList.toggle("contexts-log", now);
     };
     // Each view of a log, for a setting that changes.
@@ -1361,6 +1427,11 @@ var contexts = (function () {
       });
     }
     settings.appendChild(line);
+    if (wiki) {
+      edged(html, chosen.width, function (px) {
+        save("width", px);
+      });
+    }
     if (log) {
       edged(html, chosen.width, function (px) {
         save("width", px);
@@ -1404,7 +1475,8 @@ var contexts = (function () {
       window.setInterval(showing, EVERY_MS);
       document.addEventListener("visibilitychange", showing);
     };
-    get(new URL("compiled/contexts.json", here).href, function (why, program) {
+    var programUrl = wiki ? new URL("compiled/wiki.json", here) : new URL("compiled/contexts.json", here);
+    get(programUrl.href, function (why, program) {
       if (why !== null) {
         status("couldn't load the program: " + why, true);
         return;
@@ -1555,6 +1627,8 @@ var contexts = (function () {
         around: html.getAttribute("data-around"),
         run: html.getAttribute("data-run"),
         body: html.getAttribute("data-body"),
+        found: html.getAttribute("data-wfound"),
+        diff: html.getAttribute("data-wdiff"),
         get: get,
         status: status,
         keep: function (update) {

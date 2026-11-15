@@ -109,6 +109,7 @@ from .loop import Interrupt
 from .loop import Icron
 from .loop import IcronError
 from .loop import IcronLimits
+from .loop.icron import code_origin
 from .loop import auto_retry_policy
 from .loop import Preemption
 from .loop import Steer
@@ -3981,15 +3982,23 @@ def _open_context(args) -> None:
 
 async def _register_root(context, state, args, save) -> None:
     """Register the save's root context in the registry, and say so in one notice;
-    and tell the wiki that icron's code sees, if any, how a link names it."""
+    and tell the wiki that icron's code sees, if any, which context it is, as its
+    history records who made a change: its key, its name, and its number, by which
+    a link names it."""
+    wiki = None if state.icron is None else state.icron.provided("wiki")
+    if isinstance(wiki, Wiki):
+        first = context[0] if len(context) else None
+        wiki.author = {"context": first.prefix_id if isinstance(first, Init) else None,
+                       "name": None if save.private is None
+                       else save_prefix_of(save.private).name}
     path = registry_path(getattr(args, "registry", None))
     if path is None:
         return
     notice, number = await _on_context_thread(state, _registered, path, context, save)
     state.notice(notice)
-    wiki = None if state.icron is None else state.icron.provided("wiki")
     if number is not None and isinstance(wiki, Wiki) and save.private is not None:
         wiki.me = f"{save_prefix_of(save.private).name} ({number})"
+        wiki.author = {**wiki.author, "number": number}
 
 
 def _registered(path: Path, context: InteractionContext,
@@ -4591,6 +4600,7 @@ def _add_wiki(icron: Icron, args: argparse.Namespace) -> None:
     path = wiki_path(getattr(args, "wiki", None))
     if path is not None:
         wiki = Wiki(path)
+        wiki.origin = code_origin  # who made the code that changes a page, for its history
         icron.provide("wiki", wiki, sentence=WIKI_SENTENCE, reference=lambda: wiki_help(wiki))
 
 

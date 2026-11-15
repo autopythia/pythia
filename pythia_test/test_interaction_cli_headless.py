@@ -187,6 +187,13 @@ class HeadlessCLITests(unittest.TestCase):
         self.assertTrue(results["w1"].success, results["w1"].output)
         self.assertIn(f"in {wiki}/,", results["h1"].output)
         self.assertIn("Your context, in a link: [[context:session (1)]].", results["h1"].output)
+        lines = [json.loads(line) for month in (wiki / ".history").glob("*.jsonl")
+                 for line in month.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(line["op"], line["page"]) for line in lines], [("write", "Index")])
+        by = lines[0]["by"]  # the call whose code wrote it, and its context
+        self.assertEqual({name: by.get(name) for name in ("kind", "call", "name", "number")},
+                         {"kind": "main", "call": "w1", "name": "session", "number": 1})
+        self.assertRegex(by["context"], r"\Acontext_[0-9a-f]{32}\Z")
 
     def test_without_a_wiki_code_has_none(self):
         missed = ToolCall("icron", "w1", json.dumps({"code": "wiki"}))

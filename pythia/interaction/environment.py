@@ -109,6 +109,27 @@ def current_cancel() -> Optional[CancelToken]:
     return _CANCEL.get()
 
 
+_CALL: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "pythia_interaction_call", default=None)
+
+
+@contextmanager
+def call_scope(call_id: Optional[str]) -> Iterator[Optional[str]]:
+    """Make ``call_id`` the running tool call's ID (see :func:`current_call`)."""
+    reset = _CALL.set(call_id)
+    try:
+        yield call_id
+    finally:
+        _CALL.reset(reset)
+
+
+def current_call() -> Optional[str]:
+    """The running tool call's ID, if its caller supplied one: what a record of
+    what the call did names it by, as the wiki's history does. The turn loop sets
+    it around each call (``call_scope``)."""
+    return _CALL.get()
+
+
 _RESULTS_DUE: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar(
     "pythia_interaction_results_due", default=None)
 
@@ -377,7 +398,9 @@ __all__ = [
     "ToolHandler",
     "ToolOutcome",
     "ToolSpec",
+    "call_scope",
     "cancel_scope",
+    "current_call",
     "current_cancel",
     "current_results_due",
     "results_due_scope",

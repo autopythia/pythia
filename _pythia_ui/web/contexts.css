@@ -64,6 +64,25 @@ border-radius:50%;cursor:pointer;opacity:.55}
 @media print{.contexts-ends{display:none}
 .contexts-tabbed .g-window>.g-row:first-child,.contexts-log .g-window>.g-row:first-child{position:static}}
 
+/* A page of the wiki's (contexts.js): its title at the top of the screen as
+   it scrolls, as a log's, with when and by whom it changed after it,
+   smaller, cut with an ellipsis when the line is too short, and a link to
+   the line of the call that changed it; and its panel, of its search, its
+   pages and its recent changes, always beside it, as a log's is while it
+   shows, its rows of pages close together, and a long row broken
+   anywhere. */
+.contexts-wiki .g-window>.g-row:first-child{position:sticky;top:0;z-index:5;padding:.3rem 0;
+border-bottom:1px solid var(--glui-rule-line)}
+.g-native.contexts-wiki .g-window>.g-row:first-child{background:var(--glui-region)}
+.g-log.contexts-wiki .g-window>.g-row:first-child{background:var(--glui-stage)}
+.contexts-wiki .g-window>.g-row:first-child>.g-heading{flex:none}
+.contexts-wiki .g-window>.g-row:first-child>.g-label{min-width:0;overflow:hidden;font-size:.85em;
+white-space:nowrap;text-overflow:ellipsis}
+.contexts-wiki .g-window>.g-row:first-child>.g-link{flex:none;font-size:.85em}
+.contexts-wiki .g-hud.g-top-right .g-panel-body>.g-row{gap:.3em}
+.contexts-wiki .g-hud.g-top-right .g-link,.contexts-wiki .g-hud.g-top-right .g-label{overflow-wrap:anywhere}
+@media print{.contexts-wiki .g-window>.g-row:first-child{position:static}}
+
 /* A log's panel, of its starred lines and its turns (contexts.lem's Side):
    at the right, below the bar, as tall as the screen lets it be, as wide as
    its edge was dragged (--contexts-panel), scrolling on its own, each of

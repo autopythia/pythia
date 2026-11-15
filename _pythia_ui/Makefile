@@ -96,7 +96,8 @@ web:
 
 # The compiled programs that the contexts' pages fetch, which pythia's node
 # server serves (pythia/interaction/node/view.py): lem/contexts.lem, its
-# tab strip, lem/tabs.lem, and glui's themes, each alone, in web/compiled/.
+# tab strip, lem/tabs.lem, the wiki's pages, lem/wiki.lem, and glui's
+# themes, each alone, in web/compiled/.
 # A test compiles them again and compares (src/glui/tests.rs): after a
 # change to what they're compiled from, this writes them anew.
 compiled:
@@ -104,6 +105,7 @@ compiled:
 	mkdir -p web/compiled
 	$(WEB_BIN) lem --compile lem/contexts.lem > web/compiled/contexts.json
 	$(WEB_BIN) lem --compile lem/tabs.lem > web/compiled/tabs.json
+	$(WEB_BIN) lem --compile lem/wiki.lem > web/compiled/wiki.json
 	$(foreach t,dark light,$(WEB_BIN) lem --theme $(t) --compile > web/compiled/theme-$(t).json &&) true
 
 PORT := 8000

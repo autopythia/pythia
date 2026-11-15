@@ -3,6 +3,9 @@ changes to it, from one process or several."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import gzip
+import json
 import os
 from pathlib import Path
 import stat
@@ -330,7 +333,10 @@ class ChangeTests(_WikiCase):
         self.assertNotEqual(os.stat(path).st_ino, inode)  # a new file, renamed into place
         self.wiki.write("Fresh", "x")
         self.assertEqual(stat.S_IMODE(os.stat(self.wiki.root / "Fresh.md").st_mode), 0o600)
-        self.assertEqual(sorted(os.listdir(self.wiki.root)), [".lock", "Fresh.md", "Plan.md"])
+        self.assertEqual(sorted(os.listdir(self.wiki.root)),
+                         [".history", ".lock", "Fresh.md", "Plan.md"])
+        blobs = os.listdir(self.wiki.root / ".history" / "blobs")
+        self.assertTrue(blobs and all(name.endswith(".gz") for name in blobs), blobs)
 
     def test_two_processes_appending_at_once_lose_nothing(self):
         here = self.tmp / "signals"
@@ -364,6 +370,159 @@ class ChangeTests(_WikiCase):
                     child.wait()
         self.assertEqual(sorted(self.text("Log").splitlines()),
                          sorted(f"{who} {i}" for who in "ab" for i in range(count)))
+        # Each process read the other's lines, so that neither took the other's change
+        # for one from outside.
+        self.assertEqual([change.op for change in self.wiki.changes(limit=1000)],
+                         ["append"] * (2 * count))
+
+
+class HistoryTests(_WikiCase):
+    def lines(self):
+        return [json.loads(line) for month in sorted((self.wiki.root / ".history").glob("*.jsonl"))
+                for line in month.read_text(encoding="utf-8").splitlines()]
+
+    def test_each_change_is_a_line_with_its_revisions_and_who_made_it(self):
+        moments = iter(range(1_700_000_000, 1_700_000_100))
+        self.wiki.clock = lambda: next(moments) + 0.25
+        key = "context_" + "a" * 32
+        self.wiki.author = {"context": key, "name": "feat-1", "number": 12}
+        self.wiki.origin = lambda: {"kind": "main", "call": "toolu_1"}
+        one = self.wiki.write("Plan", "one\n")
+        two = self.wiki.edit("Plan", "one", "two")
+        self.wiki.origin = lambda: {"kind": "job", "job": "k3f9-2", "origin": "main",
+                                    "call": None}
+        three = self.wiki.append("Plan", "three")
+        self.wiki.origin = None
+        self.wiki.author = {}
+        self.wiki.write("Other", "x")
+        lines = self.lines()
+        self.assertEqual(lines[0], {
+            "v": 1, "at": "2023-11-14T22:13:20.250Z", "op": "write", "page": "Plan",
+            "before": None, "after": one.revision, "bytes": 4,
+            "by": {"kind": "main", "context": key, "name": "feat-1", "number": 12,
+                   "call": "toolu_1"}})
+        self.assertEqual([(line["op"], line["before"], line["after"]) for line in lines[:3]],
+                         [("write", None, one.revision), ("edit", one.revision, two.revision),
+                          ("append", two.revision, three.revision)])
+        self.assertEqual(lines[2]["by"], {"kind": "job", "context": key, "name": "feat-1",
+                                          "number": 12, "job": "k3f9-2", "origin": "main"})
+        self.assertEqual(lines[3]["by"], {"kind": "host"})
+        for page in (one, two, three):  # each revision's text, gzipped, by its revision
+            blob = self.wiki.root / ".history" / "blobs" / f"{page.revision}.gz"
+            self.assertEqual(gzip.decompress(blob.read_bytes()).decode("utf-8"), page.text)
+        history = self.wiki.history("Plan")
+        self.assertEqual([(change.op, change.who) for change in history],
+                         [("append", "feat-1 (12)'s job k3f9-2"), ("edit", "feat-1 (12)"),
+                          ("write", "feat-1 (12)")])
+        self.assertIn("append 'Plan' by feat-1 (12)'s job k3f9-2:", repr(history[0]))
+        self.assertEqual(self.wiki.history("Plan", limit=1), history[:1])
+        self.assertEqual(self.wiki.history("Nothing"), [])
+
+    def test_a_change_from_outside_is_seen_before_the_next_and_its_text_kept(self):
+        self.put("Plan.md", "from an editor\n")  # before the history knew the page
+        self.wiki.write("Plan", "mine\n")
+        self.put("Plan.md", "changed outside\n")  # or a change whose line a crash lost
+        self.wiki.append("Plan", "more")
+        os.remove(self.wiki.root / "Plan.md")
+        self.wiki.write("Plan", "back\n")
+        history = self.wiki.history("Plan")
+        self.assertEqual([(change.op, change.who) for change in reversed(history)],
+                         [("seen", "outside"), ("write", "the host"), ("seen", "outside"),
+                          ("append", "the host"), ("seen", "outside"), ("write", "the host")])
+        seen = [change for change in reversed(history) if change.op == "seen"]
+        self.assertEqual([self.wiki.read("Plan", change.after[:8]).text
+                          for change in seen[:2]], ["from an editor\n", "changed outside\n"])
+        self.assertEqual((seen[2].after, history[0].before), (None, None))  # found gone
+        self.wiki.write("Plan", "again\n")
+        self.assertEqual(self.wiki.history("Plan")[1].op, "write")  # nothing seen meanwhile
+
+    def test_a_move_its_rewrites_and_a_delete_and_a_page_s_history_through_its_moves(self):
+        self.wiki.write("Notes/Plan", "# Plan\n")
+        self.wiki.write("Index", "See [[Notes/Plan]].\n")
+        self.assertEqual(self.wiki.move("Notes/Plan", "Archive/Plan"), ["Index"])
+        newest = self.wiki.changes(limit=2)
+        self.assertEqual([(change.op, change.page, change.to, change.cause)
+                          for change in newest],
+                         [("edit", "Index", None, {"move": "Notes/Plan"}),
+                          ("move", "Notes/Plan", "Archive/Plan", None)])
+        self.assertEqual(newest[1].before, newest[1].after)  # its own text didn't change
+        self.wiki.write("Notes/Plan", "another page of that name\n")
+        archived = self.wiki.history("Archive/Plan")
+        self.assertEqual([(change.op, change.page) for change in archived],
+                         [("move", "Notes/Plan"), ("write", "Notes/Plan")])
+        self.assertEqual([change.op for change in self.wiki.history("Notes/Plan")], ["write"])
+        trashed = self.wiki.delete("Archive/Plan")
+        gone = self.wiki.history("Archive/Plan")[0]
+        self.assertEqual((gone.op, gone.after, gone.trash, gone.size),
+                         ("delete", None, trashed, 0))
+        restored = self.wiki.restore("Archive/Plan", gone.before)
+        self.assertEqual(self.text("Archive/Plan"), "# Plan\n")
+        self.assertEqual([change.op for change in self.wiki.history("Archive/Plan")][:2],
+                         ["restore", "delete"])
+        self.assertEqual(restored.revision, gone.before)
+
+    def test_a_revision_a_diff_and_a_restore(self):
+        one = self.wiki.write("Plan", "a\nb\n")
+        two = self.wiki.write("Plan", "a\nc\n")
+        self.assertEqual(self.wiki.read("Plan", one.revision[:8]).text, "a\nb\n")
+        self.assertEqual(self.wiki.read("Plan", two.revision).text, "a\nc\n")  # as it is
+        self.assertEqual(self.wiki.diff("Plan"),
+                         f"--- Plan {one.revision[:12]}\n+++ Plan {two.revision[:12]}\n"
+                         "@@ -1,2 +1,2 @@\n a\n-b\n+c")
+        self.assertEqual(self.wiki.diff("Plan", two.revision, two.revision), "")
+        self.assertTrue(self.wiki.diff("Plan", b=one.revision).startswith("--- Plan (none)\n"))
+        self.put("Plan.md", "a\nd\n")  # changed outside: from its last revision
+        self.assertIn("\n-c\n+d", self.wiki.diff("Plan"))
+        restored = self.wiki.restore("Plan", one.revision[:10])
+        self.assertEqual((restored.text, restored.revision), ("a\nb\n", one.revision))
+        self.assertEqual([change.op for change in self.wiki.history("Plan")][:2],
+                         ["restore", "seen"])
+        self.assertEqual(self.wiki.restore("Plan", one.revision).revision, one.revision)
+        self.assertEqual(self.wiki.history("Plan")[0].op, "restore")  # no change, no line
+        with self.assertRaisesRegex(NoPage, "has no revision 00000000"):
+            self.wiki.read("Plan", "00000000")
+        with self.assertRaisesRegex(WikiError, "8 or more"):
+            self.wiki.read("Plan", "abc")
+        with self.assertRaises(NoPage):
+            self.wiki.diff("Nothing")
+
+    def test_changes_since_a_time(self):
+        moments = iter([100.0, 200.0, 300.0])
+        self.wiki.clock = lambda: next(moments)
+        for name, text in (("A", "1"), ("B", "2"), ("A", "3")):
+            self.wiki.write(name, text)
+        every = self.wiki.changes()
+        self.assertEqual([(change.page, change.when) for change in every],
+                         [("A", 300.0), ("B", 200.0), ("A", 100.0)])
+        self.assertEqual(every[0].at, "1970-01-01T00:05:00.000Z")
+        self.assertEqual(self.wiki.changes(since=every[1].at), every[:1])
+        self.assertEqual(self.wiki.changes(since=every[2]), every[:2])
+        self.assertEqual(self.wiki.changes(since=150), every[:2])
+        self.assertEqual(self.wiki.changes(since=datetime.fromtimestamp(250, timezone.utc)),
+                         every[:1])
+        self.assertEqual(self.wiki.changes(limit=1), every[:1])
+        with self.assertRaisesRegex(WikiError, "since must be a time"):
+            self.wiki.changes(since="yesterday")
+        with self.assertRaisesRegex(WikiError, "limit must be a positive integer"):
+            self.wiki.changes(limit=0)
+
+    def test_lines_that_aren_t_changes_a_month_read_anew_and_a_damaged_blob(self):
+        page = self.wiki.write("A", "1")
+        month = next((self.wiki.root / ".history").glob("*.jsonl"))
+        with open(month, "a", encoding="utf-8") as file:
+            file.write('not json\n{"op": 5}\n')
+        self.wiki.write("A", "2")
+        self.assertEqual([change.op for change in self.wiki.history("A")], ["write", "write"])
+        month.write_text(month.read_text(encoding="utf-8").splitlines(keepends=True)[0],
+                         encoding="utf-8")  # rewritten shorter, as by hand: read anew
+        self.assertEqual(len(self.wiki.changes()), 1)
+        blob = self.wiki.root / ".history" / "blobs" / f"{page.revision}.gz"
+        blob.write_bytes(gzip.compress(b"other"))
+        with self.assertRaisesRegex(WikiError, "is damaged"):
+            self.wiki.read("A", page.revision)
+        blob.unlink()
+        with self.assertRaisesRegex(WikiError, "isn't kept: its blob is gone"):
+            self.wiki.read("A", page.revision)
 
 
 class SearchTests(_WikiCase):
@@ -406,7 +565,7 @@ class HelpTests(_WikiCase):
         self.assertIn(f"in {self.wiki.root}/,", text)
         methods = [name for name, value in vars(Wiki).items()
                    if callable(value) and not name.startswith("_") and not isinstance(value, type)]
-        self.assertEqual(len(methods), 11)
+        self.assertEqual(len(methods), 15)
         for name in methods:
             with self.subTest(name=name):
                 self.assertIn(f"wiki.{name}(", text)
