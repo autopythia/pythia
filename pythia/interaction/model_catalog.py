@@ -1010,6 +1010,28 @@ _GPT6_1_TERRA = ModelSpec(
         "Pythia auto-compaction/max-context policy override"
     ),
 )
+_GPT6_2_ASTRA = ModelSpec(
+    name="codex-gpt-6.2-astra",
+    aliases=("gpt-6.2-astra",),
+    endpoint=replace(_CHATGPT, model="gpt-6.2-astra"),
+    limits=_CODEX_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://chatgpt.com/backend-api/codex/models, 2026-11-17; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_2_SOL = ModelSpec(
+    name="codex-gpt-6.2-sol",
+    aliases=("gpt-6.2-sol",),
+    endpoint=replace(_CHATGPT, model="gpt-6.2-sol"),
+    limits=_CODEX_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://chatgpt.com/backend-api/codex/models, 2026-11-17; "
+        "Pythia context/output policy override"
+    ),
+)
 _SPARK = ModelSpec(
     name="muse-spark-1.3",
     endpoint=replace(_META, model="muse-spark-1.3-contributor"),
@@ -1084,7 +1106,8 @@ _INKLING_2_SMALL = ModelSpec(
 
 def _efforts(base: ModelSpec, *efforts: str) -> Tuple[ModelSpec, ...]:
     return (base, *(replace(
-        base, name=f"{base.name}-{effort}", aliases=(),
+        base, name=f"{base.name}-{effort}",
+        aliases=tuple(f"{alias}-{effort}" for alias in base.aliases),
         responses=replace(base.responses or ResponsesDefaults(), reasoning_effort=effort),
     ) for effort in efforts))
 
@@ -1103,6 +1126,8 @@ _MODEL_SPECS = (
     *_efforts(_GPT6_LUNA, "medium", "max"),
     *_efforts(_GPT6_1_SOL, "medium", "max"),
     *_efforts(_GPT6_1_TERRA, "medium", "max"),
+    *_efforts(_GPT6_2_ASTRA, "low", "medium", "high", "xhigh", "max"),
+    *_efforts(_GPT6_2_SOL, "low", "medium", "high", "xhigh", "max"),
     *_efforts(_SPARK, "xhigh"),
     *_messages_efforts(_FABLE_5_1, "max"),
     *_messages_efforts(_FABLE_5_2, "max"),

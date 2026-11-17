@@ -71,6 +71,18 @@ _CODEX_PRESETS = (
      "chatgpt"),
     ("codex-gpt-6.1-terra-max", "gpt-6.1-terra", {"effort": "max", "summary": "auto"}, "low",
      "chatgpt"),
+    ("codex-gpt-6.2-astra", "gpt-6.2-astra", {"summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-astra-low", "gpt-6.2-astra", {"effort": "low", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-astra-medium", "gpt-6.2-astra", {"effort": "medium", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-astra-high", "gpt-6.2-astra", {"effort": "high", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-astra-xhigh", "gpt-6.2-astra", {"effort": "xhigh", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-astra-max", "gpt-6.2-astra", {"effort": "max", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-sol", "gpt-6.2-sol", {"summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-sol-low", "gpt-6.2-sol", {"effort": "low", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-sol-medium", "gpt-6.2-sol", {"effort": "medium", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-sol-high", "gpt-6.2-sol", {"effort": "high", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-sol-xhigh", "gpt-6.2-sol", {"effort": "xhigh", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.2-sol-max", "gpt-6.2-sol", {"effort": "max", "summary": "auto"}, "low", "chatgpt"),
     ("muse-spark-1.3", "muse-spark-1.3-contributor", {}, None, "meta"),
     ("muse-spark-1.3-xhigh", "muse-spark-1.3-contributor", {"effort": "xhigh"}, None, "meta"),
 )
@@ -131,7 +143,7 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertIs(get_model_spec("messages", " claude-fable-5.1 "), fable)
         self.assertEqual(fable.aliases, ())
         self.assertIsNone(get_model_spec("messages", "claude-fable-5-1"))  # Wire ID, not a selector.
-        # Builtins declare no aliases; check alias identity on an aliased copy.
+        # Fable has no built-in aliases; check alias identity on an aliased copy.
         aliased = model_catalog.ModelCatalog((replace(fable, aliases=("fable",)),))
         self.assertIs(aliased.get_model_spec("messages", " fable "),
                       aliased.get_model_spec("messages", "claude-fable-5.1"))
@@ -161,11 +173,13 @@ class ModelCatalogTests(unittest.TestCase):
             "output_config": {"effort": "max"},
         })
 
-        self.assertEqual(len(list_model_specs()), 31)
+        self.assertEqual(len(list_model_specs()), 43)
         for base_name, preset_name in (("codex-gpt-5.6-sol", "codex-gpt-5.6-sol-medium"),
                                        ("codex-gpt-6-astra", "codex-gpt-6-astra-max"),
                                        ("codex-gpt-6.1-sol", "codex-gpt-6.1-sol-max"),
                                        ("codex-gpt-6.1-terra", "codex-gpt-6.1-terra-medium"),
+                                       ("codex-gpt-6.2-astra", "codex-gpt-6.2-astra-max"),
+                                       ("codex-gpt-6.2-sol", "codex-gpt-6.2-sol-high"),
                                        ("muse-spark-1.3", "muse-spark-1.3-xhigh")):
             base = get_model_spec("codex", base_name)
             preset = get_model_spec("codex", preset_name)
@@ -175,6 +189,57 @@ class ModelCatalogTests(unittest.TestCase):
             self.assertNotEqual(base.responses, preset.responses)
         with self.assertRaises(ValueError):
             get_model_spec("codex-responses", "codex-gpt-6-astra")
+
+    def test_gpt_6_2_aliases_and_single_agent_efforts_bind_and_encode_identically(self):
+        context = InteractionContext((Message("user", "Hello."),))
+        for family in ("astra", "sol"):
+            wire = f"gpt-6.2-{family}"
+            base = get_model_spec("codex", f"codex-{wire}")
+            for effort in (None, "low", "medium", "high", "xhigh", "max"):
+                suffix = "" if effort is None else f"-{effort}"
+                canonical, alias = f"codex-{wire}{suffix}", f"{wire}{suffix}"
+                spec = get_model_spec("codex", canonical)
+                with self.subTest(family=family, effort=effort):
+                    self.assertIs(get_model_spec("codex", f" {alias} "), spec)
+                    self.assertEqual(spec.aliases, (alias,))
+                    self.assertIs(spec.endpoint, base.endpoint)
+                    self.assertIs(spec.limits, base.limits)
+                    self.assertEqual(spec.responses.reasoning_effort, effort)
+                    self.assertIn("codex/models, 2026-11-17", spec.source)
+                payloads = []
+                for selector in (canonical, alias):
+                    with self.subTest(selector=selector):
+                        binding = model_catalog.BUILTIN_MODEL_CATALOG.bind(name=selector)
+                        self.assertIs(binding.spec, spec)
+                        self.assertEqual(binding.endpoint.api, "codex")
+                        self.assertEqual(binding.endpoint.model, wire)
+                        self.assertEqual(binding.endpoint.auth, "codex-login")
+                        self.assertEqual(binding.origin, "builtin")
+                        model = codex_model(model=selector, auth=CodexAuth("FAKE"),
+                                            identifier_factory=lambda: "fixed-turn")
+                        payload, _ = model._build_request_payload(context, (), None)
+                        self.assertEqual(payload["model"], wire)
+                        self.assertEqual(payload["reasoning"], {
+                            **({"effort": effort} if effort is not None else {}),
+                            "summary": "auto",
+                        })
+                        self.assertEqual(payload["text"], {"verbosity": "low"})
+                        payloads.append(payload)
+                self.assertEqual(payloads[0], payloads[1])
+
+    def test_gpt_6_2_does_not_advertise_unsupported_efforts_or_change_other_apis(self):
+        for family in ("astra", "sol"):
+            for prefix in ("", "codex-"):
+                for effort in ("none", "minimal", "ultra", "MAX"):
+                    selector = f"{prefix}gpt-6.2-{family}-{effort}"
+                    with self.subTest(selector=selector):
+                        self.assertIsNone(get_model_spec("codex", selector))
+                selector = f"{prefix}gpt-6.2-{family}"
+                for api in ("responses", "chat-completions", "messages", "claude-relay"):
+                    with self.subTest(selector=selector, api=api):
+                        binding = model_catalog.BUILTIN_MODEL_CATALOG.bind(api, selector)
+                        self.assertIsNone(binding.spec)
+                        self.assertEqual(binding.endpoint.model, selector)
 
     def test_fable_max_uses_output_effort(self):
         context = InteractionContext((Message("user", "Hello."),))
@@ -283,7 +348,7 @@ class ModelCatalogTests(unittest.TestCase):
                     continue
                 for name in (spec.name, *spec.aliases):
                     self.assertIsNone(get_model_spec(profile, name))
-        # Bare wire model IDs are not catalog selectors.
+        # Older bare wire model IDs remain uncatalogued (GPT-6.2 adds explicit aliases).
         for name in (None, "", "unknown", "CODEX-GPT-6-ASTRA", "codex-gpt-6-astra-low",
                      "codex-gpt-5.6-sol-high", "muse-spark-1.3-max",
                      "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol",
@@ -372,7 +437,7 @@ class ModelCatalogTests(unittest.TestCase):
                            "urllib.request.urlopen"):
                 stack.enter_context(mock.patch(target, side_effect=AssertionError("unexpected effect")))
             module_spec.loader.exec_module(module)
-            self.assertEqual(len(module.list_model_specs()), 31)
+            self.assertEqual(len(module.list_model_specs()), 43)
             self.assertEqual(
                 module.get_model_spec("codex", "muse-spark-1.3").endpoint.auth,
                 "env:META_API_KEY",
