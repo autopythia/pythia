@@ -1,7 +1,9 @@
 """The node server's settings: ``~/.pythia/node.ini``, read as the server starts, if
 it's there, whose ``[node]`` gives the defaults of its options, and whose ``[remote
-NAME]`` sections its remote nodes. ``--config FILE`` reads FILE in its place, and
-``--config none`` reads none; so does ``$PYTHIA_NODE_CONFIG``, without the option.
+NAME]`` sections its remote nodes; and whose ``[gateway]`` and ``[acme]`` say what the
+gateway's certificate is, and how ``python3 -m pythia.interaction.node.gateway.acme``
+gets it from an ACME CA (``gateway/acme/``). ``--config FILE`` reads FILE in its place,
+and ``--config none`` reads none; so does ``$PYTHIA_NODE_CONFIG``, without the option.
 
 A remote node is another machine with pythia, as pythia's ``install.py -e`` installs
 it, which ssh reaches from this one, logging in by a key or an agent, never by a
@@ -52,6 +54,36 @@ of:
   reach so, or one tried on this node, such as ``python3 -m pythia.interaction.node
   --stdio --registry DIR``.
 
+``[gateway]``'s key, for the node gateway's certificate (and later its listener);
+``[https]`` is accepted as its old spelling, but not alongside it:
+
+- ``names = NAME ...``: the certificate's names, 1 to 10, separated by spaces or lines.
+  Each is in lowercase, of two labels or more and 253 characters at most, each label 1 to
+  63 of letters, digits and '-', from a letter or a digit to one; an IDN by its ``xn--``
+  form; not a wildcard, an address, or a name with a final dot; none twice. None may have
+  a label that holds this machine's hostname, which stays out of DNS, as its addresses
+  do. Required.
+
+``[acme]``'s, for the CA that gives it, by DNS-01 challenges written through
+Cloudflare's DNS API:
+
+- ``directory = letsencrypt``, ``letsencrypt-staging``, or the URL of a CA's ACME
+  directory, by ``https://`` (by ``http://`` only on 127.0.0.1, for tests). Required.
+- ``agree = yes``: agrees to the CA's terms, those that its directory names when the
+  account is made, which needs it.
+- ``cloudflare = FILE``: the file of a Cloudflare API token that can read each name's
+  zone and edit its DNS records, on one line; a file that only you can read. Required.
+- ``contact = mailto:ADDRESS ...``: the account's contacts; else none.
+- ``profile = NAME``: a profile that the directory lists, such as Let's Encrypt's
+  ``classic``, ``tlsserver`` or ``shortlived``; else the CA's own.
+- ``ca_file = FILE``: the roots that HTTPS to the CA and to Cloudflare trusts, as PEM;
+  else the system's.
+- ``state = DIR``: where the account, the certificate and their keys are kept; else
+  ``~/.pythia/node/acme``.
+
+The gateway schema and its validation live in ``gateway/config.py``. Neither section
+is required to run a local node; the ACME command requires both.
+
 A value may go on over lines that start with a space. A file that isn't as this says
 stops the server, which says where.
 """
@@ -67,11 +99,12 @@ from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from .._config_file import read_config_bytes
 from .contexts import shown_path
+from .gateway import config as gateway_config
+from ._settings import OFF, Invalid, here as _here, known as _known, listed as _listed
 from .remote import NAME, PYTHIA, PYTHON, TIMEOUT, Way, ssh_command
 
 # What names the settings' file in place of ~/.pythia/node.ini, or none.
 ENV = "PYTHIA_NODE_CONFIG"
-OFF = "none"
 MAX_BYTES = 64 * 1024
 NODE_KEYS = ("registry", "store", "port", "style")
 REMOTE_KEYS = ("host", "user", "port", "identity", "options", "pythia", "python",
@@ -83,10 +116,6 @@ _SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?\Z")
 _SSH_WORD = re.compile(r"[^\s-]\S*\Z")
 
 
-class Invalid(ValueError):
-    """Why the settings can't be read: where, and what's wrong there."""
-
-
 class Settings(NamedTuple):
     """What the settings say, None for what they don't, and the file they're from."""
 
@@ -96,6 +125,8 @@ class Settings(NamedTuple):
     port: Optional[int] = None
     style: Optional[str] = None
     remotes: Tuple[Way, ...] = ()
+    gateway: Optional[gateway_config.Gateway] = None
+    acme: Optional[gateway_config.Acme] = None
 
 
 def default_path() -> Path:
@@ -129,9 +160,11 @@ def read(option: Optional[str] = None) -> Settings:
     return parse(text, shown)._replace(path=path)
 
 
-def parse(text: str, source: str = "node.ini", home: Optional[Path] = None) -> Settings:
+def parse(text: str, source: str = "node.ini", home: Optional[Path] = None,
+          hostname: Optional[str] = None) -> Settings:
     """The settings that ``text`` says, ``source`` being where it's from, as an error
-    says, and ``home`` the home directory. Raises Invalid."""
+    says, ``home`` the home directory, and ``hostname`` this machine's (by default, as
+    the system says it), which no name in ``[gateway]`` may hold. Raises Invalid."""
     home = Path.home() if home is None else home
     parser = configparser.ConfigParser(
         interpolation=None, strict=True, delimiters=("=",), comment_prefixes=("#", ";"),
@@ -143,6 +176,8 @@ def parse(text: str, source: str = "node.ini", home: Optional[Path] = None) -> S
         raise Invalid(f"{source}: {_syntax(exc, text.splitlines())}") from None
     node: Optional[dict] = None
     remotes: Dict[str, Way] = {}
+    gateway: Optional[gateway_config.Gateway] = None
+    acme: Optional[gateway_config.Acme] = None
     for section in parser.sections():
         values = {key: parser.get(section, key) for key in parser.options(section)}
         where, words = f"{source}: [{section}]", section.split()
@@ -158,10 +193,18 @@ def parse(text: str, source: str = "node.ini", home: Optional[Path] = None) -> S
             if name in remotes:
                 raise Invalid(f"{where}: remote {name} comes twice")
             remotes[name] = _remote(name, values, where, home)
+        elif words in (["gateway"], ["https"]):
+            if gateway is not None:
+                raise Invalid(f"{where}: [gateway] (or its [https] alias) comes twice")
+            gateway = gateway_config.gateway(values, where, hostname)
+        elif words == ["acme"]:
+            if acme is not None:
+                raise Invalid(f"{where}: [acme] comes twice")
+            acme = gateway_config.acme(values, where, home)
         else:
-            raise Invalid(f"{where} isn't a section of node.ini: give [node], or "
-                          "[remote NAME]")
-    return Settings(remotes=tuple(remotes.values()), **(node or {}))
+            raise Invalid(f"{where} isn't a section of node.ini: give [node], [remote NAME], "
+                          "[gateway] ([https] is an alias) or [acme]")
+    return Settings(remotes=tuple(remotes.values()), gateway=gateway, acme=acme, **(node or {}))
 
 
 def _syntax(exc: configparser.Error, lines: Sequence[str]) -> str:
@@ -226,32 +269,6 @@ def _remote(name: str, values: Dict[str, str], where: str, home: Path) -> Way:
     return Way(name, ssh_command(host, user=user, port=port, identity=identity,
                                  options=options, pythia=pythia, python=python,
                                  registry=registry), timeout)
-
-
-def _known(values: Dict[str, str], keys: Sequence[str], where: str) -> None:
-    for key in values:
-        if key not in keys:
-            raise Invalid(f"{where} has no {key}: its keys are {_listed(keys)}")
-
-
-def _listed(names: Sequence[str]) -> str:
-    """``a``, ``a and b``, or ``a, b and c``."""
-    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-
-
-def _here(value: str, where: str, home: Path, *, off: bool = False) -> str:
-    """A path on this node, from ``home`` if it's relative; or none, if it may be."""
-    if off and value == OFF:
-        return OFF
-    if not value or "\n" in value:
-        raise Invalid(f"{where}: give a path, on one line{', or none' if off else ''}")
-    if value == "~" or value.startswith("~/"):
-        return str(home / value[2:])
-    try:
-        path = Path(value).expanduser()
-    except RuntimeError:  # ~user, of no such user
-        raise Invalid(f"{where}: {value!r} names no home directory") from None
-    return str(path if path.is_absolute() else home / path)
 
 
 def _there(value: str, where: str, *, empty: bool = False) -> str:

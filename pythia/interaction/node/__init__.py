@@ -15,6 +15,9 @@ reaches this node by ssh (``stdio.py``); and, for each remote node that its
 settings, ``~/.pythia/node.ini``, name, with its ssh details (``config.py``),
 or that ``--remote HOST`` names, it shows the pages of its root contexts too,
 at ``/TOKEN/n/HOST/``, as such a node server there answers them
-(``remote.py``). It began as wui, a server for a directory of saves, and it
+(``remote.py``). ``python3 -m pythia.interaction.node.gateway.acme`` gets the node gateway's
+certificate, which its settings' ``[gateway]`` and ``[acme]`` say, from an ACME CA
+such as Let's Encrypt, by DNS-01 challenges written through Cloudflare's DNS
+API (``gateway/acme/``). It began as wui, a server for a directory of saves, and it
 uses only the standard library.
 """

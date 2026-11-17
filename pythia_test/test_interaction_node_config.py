@@ -110,18 +110,16 @@ timeout = 5
         name = "isn't a node's name: letters, digits, '.', '_' and '-', from a letter or a digit"
         keys = ("its keys are host, user, port, identity, options, pythia, python, registry, "
                 "timeout and command")
+        sections = "give [node], [remote NAME], [gateway] ([https] is an alias) or [acme]"
         for text, why in (
                 ("port = 1\n", "line 1: 'port = 1' comes before any [section]"),
                 ("[node]\nhost\n", "line 2: 'host' isn't a [section], or a key = value"),
                 ("[node]\n[node]\n", "line 2: [node] comes twice"),
                 ("[node]\n[ node ]\n", "[ node ]: [node] comes twice"),
                 ("[node]\nport = 1\nport = 2\n", "line 3: [node] has port twice"),
-                ("[nodes]\n", "[nodes] isn't a section of node.ini: give [node], or "
-                              "[remote NAME]"),
-                ("[DEFAULT]\nport = 1\n", "[DEFAULT] isn't a section of node.ini: give "
-                                          "[node], or [remote NAME]"),
-                ("[remote a b]\n", "[remote a b] isn't a section of node.ini: give [node], "
-                                   "or [remote NAME]"),
+                ("[nodes]\n", f"[nodes] isn't a section of node.ini: {sections}"),
+                ("[DEFAULT]\nport = 1\n", f"[DEFAULT] isn't a section of node.ini: {sections}"),
+                ("[remote a b]\n", f"[remote a b] isn't a section of node.ini: {sections}"),
                 ("[remote -a]\n", f"[remote -a]: '-a' {name}"),
                 ("[remote a@b]\n", f"[remote a@b]: 'a@b' {name}"),
                 ("[remote a]\n[remote  a]\n", "[remote  a]: remote a comes twice"),

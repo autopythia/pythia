@@ -550,7 +550,8 @@ class Response:
     """A page: its status and body, and a redirect's location or other headers; and its
     content security policy, or None for the server's, which allows no script. A body
     of bytes, ``raw``, such as an image's, goes as it is, in place of ``body``; a node
-    on its standard streams sends ``body`` alone (stdio.py)."""
+    on its standard streams sends bytes as base64 when binary support is negotiated
+    (stdio.py), or refuses a binary page for an older client."""
 
     def __init__(self, status: int, body: str = "", *, content_type: str = "text/html",
                  location: Optional[str] = None,

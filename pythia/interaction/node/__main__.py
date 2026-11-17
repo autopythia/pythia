@@ -14,7 +14,9 @@ give its options' defaults, which the options override (``config.py``).
 """
 
 import argparse
+import pwd
 import shutil
+import signal
 import sys
 from pathlib import Path
 from typing import Dict, Optional, Sequence
@@ -23,7 +25,7 @@ from .._cli_editor import safe_text
 from ..registry import abbreviate, registry_path, save_prefix_of
 from .contexts import Roots, shown_path
 from .pages import _KEY, absent_note, when
-from . import config, remote, stdio
+from . import config, remote, stdio, unix
 from .server import ADDRESS, App, Server
 from .store import Store
 from .styles import DEFAULT_STYLE, Styles
@@ -52,6 +54,9 @@ and runs a node server on, with pythia where its install.py -e links it:
   timeout = SECONDS    how long a request waits for it (default: {remote.TIMEOUT:g})
   command = ...        the command that reaches it, in the place of all but timeout
 
+Its [gateway] and [acme] sections are the node gateway's certificate's, which
+python3 -m pythia.interaction.node.gateway.acme gets from an ACME CA.
+
 pythia/interaction/node/config.py says more."""
 
 
@@ -71,6 +76,16 @@ def port_number(text: str) -> int:
     if not 0 <= port <= 65535:
         raise argparse.ArgumentTypeError(f"{text!r} isn't a port: give 0 to 65535")
     return port
+
+
+def account_uid(text: str) -> int:
+    """An --allow-user's account, by its name or its UID, as its UID."""
+    if text.isdigit():
+        return int(text)
+    try:
+        return pwd.getpwnam(text).pw_uid
+    except KeyError:
+        raise argparse.ArgumentTypeError(f"there's no account {text!r}") from None
 
 
 # Where the glui view keeps what it keeps, unless --store says otherwise.
@@ -95,6 +110,14 @@ def build_parser() -> argparse.ArgumentParser:
     way.add_argument("--stdio", action="store_true", help=(
         "serve on standard input and output, as lines of JSON, for a node server elsewhere "
         "that reaches this node by ssh, with no port and no token"))
+    way.add_argument("--socket", metavar="PATH", default=None, help=(
+        "serve the same lines of JSON on a Unix socket at PATH, for a server on this "
+        "machine, such as the gateway, with the settings' remotes, to this account's "
+        "processes and those of --allow-user's, by the UID that the kernel gives"))
+    parser.add_argument("--allow-user", metavar="USER", type=account_uid, action="append",
+                        default=[], help=(
+        "with --socket, admit the processes of USER, an account's name or UID, too; give "
+        "it once for each account"))
     parser.add_argument("--style", metavar="NAME", default=None, help=(
         "the style that pages show in, unless their URL names another: log-dark, "
         "log-light, chat, or another in the server's css/. The menu at each page's top "
@@ -229,10 +252,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     store = None if kept == "none" else Store(stored)
     if args.stdio and args.remote:
         parser.error("argument --remote: not allowed with argument --stdio")
+    if args.allow_user and args.socket is None:
+        parser.error("argument --allow-user: allowed with argument --socket alone")
     if args.stdio:
         # A node reached so shows its own roots alone: its settings' remotes are for its
         # own server.
-        return stdio.serve(roots, store=store, style=style, styles=styles)
+        return stdio.serve(roots, store=store, style=style, styles=styles,
+                           said=roots.problem() or _counted(roots))
     names = [way.name for way in args.remote]
     twice = next((name for name in names if names.count(name) > 1), None)
     if twice is not None:
@@ -241,6 +267,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     # that --remote names.
     given = {way.name: way for way in args.remote}
     remotes = [given.pop(way.name, way) for way in settings.remotes] + list(given.values())
+    if args.socket is not None:
+        # A service's stop (SIGTERM) ends it as Ctrl-C does, taking its socket away.
+        previous = signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        try:
+            return unix.serve(Path(args.socket).expanduser().absolute(), roots,
+                              allowed=args.allow_user, store=store, style=style,
+                              styles=styles, remotes=remotes,
+                              said=roots.problem() or _counted(roots), say=_say)
+        except (unix.Refused, OSError) as exc:
+            _error(f"{str(exc).rstrip('.')}.")
+            return 1
+        except KeyboardInterrupt:
+            return 0
+        finally:
+            signal.signal(signal.SIGTERM, previous)
     port = next(each for each in (args.port, settings.port, DEFAULT_PORT) if each is not None)
     app = App(roots, style=style, styles=styles, store=store, remotes=remotes)
     try:
