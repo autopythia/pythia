@@ -32,6 +32,7 @@ from pythia.interaction import ModelLimits
 from pythia.interaction import ModelSpec
 from pythia.interaction import ModelTimeouts
 from pythia.interaction import ResponsesDefaults
+from pythia.interaction import ResponsesModel
 from pythia.interaction import SampleParamDefaults
 from pythia.interaction import SampleParams
 from pythia.interaction import StreamingResponsesEndpoint
@@ -173,7 +174,7 @@ class ModelCatalogTests(unittest.TestCase):
             "output_config": {"effort": "max"},
         })
 
-        self.assertEqual(len(list_model_specs()), 43)
+        self.assertEqual(len(list_model_specs()), 73)
         for base_name, preset_name in (("codex-gpt-5.6-sol", "codex-gpt-5.6-sol-medium"),
                                        ("codex-gpt-6-astra", "codex-gpt-6-astra-max"),
                                        ("codex-gpt-6.1-sol", "codex-gpt-6.1-sol-max"),
@@ -190,52 +191,61 @@ class ModelCatalogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             get_model_spec("codex-responses", "codex-gpt-6-astra")
 
-    def test_gpt_6_2_aliases_and_single_agent_efforts_bind_and_encode_identically(self):
-        context = InteractionContext((Message("user", "Hello."),))
-        for family in ("astra", "sol"):
-            wire = f"gpt-6.2-{family}"
-            base = get_model_spec("codex", f"codex-{wire}")
-            for effort in (None, "low", "medium", "high", "xhigh", "max"):
-                suffix = "" if effort is None else f"-{effort}"
-                canonical, alias = f"codex-{wire}{suffix}", f"{wire}{suffix}"
-                spec = get_model_spec("codex", canonical)
-                with self.subTest(family=family, effort=effort):
-                    self.assertIs(get_model_spec("codex", f" {alias} "), spec)
-                    self.assertEqual(spec.aliases, (alias,))
-                    self.assertIs(spec.endpoint, base.endpoint)
-                    self.assertIs(spec.limits, base.limits)
-                    self.assertEqual(spec.responses.reasoning_effort, effort)
-                    self.assertIn("codex/models, 2026-11-17", spec.source)
-                payloads = []
-                for selector in (canonical, alias):
+    def test_gpt_prefix_selects_the_route_and_suffix_sets_only_the_effort(self):
+        parser = cli._build_parser()
+        context = InteractionContext((Init("session"), Message("user", "Hello.")))
+        gpt = [row for row in _CODEX_PRESETS if row[-1] == "chatgpt"]
+        self.assertEqual([s.name for s in list_model_specs("responses")],
+                         [name.removeprefix("codex-") for name, *_ in gpt])
+        routes = (
+            ("codex-", "codex", CodexResponsesModel, model_catalog.CODEX_RESPONSES_API_URL,
+             "codex-login", "login-token"),
+            ("", "responses", ResponsesModel, model_catalog.OPENAI_RESPONSES_API_URL,
+             "env:OPENAI_API_KEY", "api-key"),
+        )
+        with mock.patch.dict("os.environ", {"OPENAI_API_KEY": "api-key"}, clear=True), mock.patch.object(
+            responses, "load_codex_auth", return_value=CodexAuth("login-token", "test-account"),
+        ):
+            for prefix, api, adapter, url, auth, token in routes:
+                for codex_name, wire, reasoning, verbosity, _ in gpt:
+                    selector = prefix + codex_name.removeprefix("codex-")
                     with self.subTest(selector=selector):
-                        binding = model_catalog.BUILTIN_MODEL_CATALOG.bind(name=selector)
-                        self.assertIs(binding.spec, spec)
-                        self.assertEqual(binding.endpoint.api, "codex")
-                        self.assertEqual(binding.endpoint.model, wire)
-                        self.assertEqual(binding.endpoint.auth, "codex-login")
-                        self.assertEqual(binding.origin, "builtin")
-                        model = codex_model(model=selector, auth=CodexAuth("FAKE"),
-                                            identifier_factory=lambda: "fixed-turn")
-                        payload, _ = model._build_request_payload(context, (), None)
+                        model = build_model(parser.parse_args(["--model", selector]))
+                        self.assertIsInstance(model, adapter)
+                        self.assertIs(model.binding.spec, get_model_spec(api, selector))
+                        self.assertIs(model.binding.spec.endpoint, get_model_spec(api, prefix + wire).endpoint)
+                        self.assertEqual(model.binding.limits, get_model_spec("codex", codex_name).limits)
+                        self.assertEqual(model.endpoint.url, url + "/responses")
+                        self.assertEqual(model.binding.endpoint.auth, auth)
+                        self.assertEqual(model.binding.supports_account_services, api == "codex")
+                        payload, state = model._build_request_payload(context, (), None)
+                        headers = model._build_headers(state)
+                        self.assertEqual(headers["Authorization"], f"Bearer {token}")
+                        self.assertEqual(headers.get("ChatGPT-Account-ID"),
+                                         "test-account" if api == "codex" else None)
+                        self.assertEqual("session_id" in headers, api == "codex")
                         self.assertEqual(payload["model"], wire)
-                        self.assertEqual(payload["reasoning"], {
-                            **({"effort": effort} if effort is not None else {}),
-                            "summary": "auto",
-                        })
-                        self.assertEqual(payload["text"], {"verbosity": "low"})
-                        payloads.append(payload)
-                self.assertEqual(payloads[0], payloads[1])
+                        self.assertEqual(payload.get("reasoning", {}), reasoning)
+                        self.assertEqual(payload.get("text"), {"verbosity": verbosity} if verbosity else None)
+
+    def test_gpt_6_2_without_prefix_requires_api_key_not_codex_login(self):
+        args = cli._build_parser().parse_args(["--model", "gpt-6.2-sol-low"])
+        with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(
+            responses, "load_codex_auth", side_effect=AssertionError("unexpected Codex login"),
+        ), self.assertRaisesRegex(ModelConfigurationError, "OPENAI_API_KEY"):
+            build_model(args)
 
     def test_gpt_6_2_does_not_advertise_unsupported_efforts_or_change_other_apis(self):
         for family in ("astra", "sol"):
-            for prefix in ("", "codex-"):
+            for prefix, owner in (("", "responses"), ("codex-", "codex")):
                 for effort in ("none", "minimal", "ultra", "MAX"):
                     selector = f"{prefix}gpt-6.2-{family}-{effort}"
                     with self.subTest(selector=selector):
-                        self.assertIsNone(get_model_spec("codex", selector))
+                        self.assertEqual(model_catalog.BUILTIN_MODEL_CATALOG.matches(selector), ())
                 selector = f"{prefix}gpt-6.2-{family}"
-                for api in ("responses", "chat-completions", "messages", "claude-relay"):
+                for api in ("codex", "responses", "chat-completions", "messages", "claude-relay"):
+                    if api == owner:
+                        continue
                     with self.subTest(selector=selector, api=api):
                         binding = model_catalog.BUILTIN_MODEL_CATALOG.bind(api, selector)
                         self.assertIsNone(binding.spec)
@@ -339,16 +349,15 @@ class ModelCatalogTests(unittest.TestCase):
             self.assertNotIn(field, payload)
 
     def test_unknown_models_and_other_profiles_do_not_inherit_presets(self):
-        self.assertEqual(list_model_specs("responses"), ())
         self.assertEqual(tuple(spec.name for spec in list_model_specs("chat-completions")),
                          ("inkling-2-small",))
-        for profile in ("responses", "chat-completions"):
+        for profile in ("codex", "responses", "chat-completions"):
             for spec in list_model_specs():
                 if spec.endpoint.api == profile:
                     continue
                 for name in (spec.name, *spec.aliases):
                     self.assertIsNone(get_model_spec(profile, name))
-        # Older bare wire model IDs remain uncatalogued (GPT-6.2 adds explicit aliases).
+        # The older bare wire model IDs still aren't Codex presets.
         for name in (None, "", "unknown", "CODEX-GPT-6-ASTRA", "codex-gpt-6-astra-low",
                      "codex-gpt-5.6-sol-high", "muse-spark-1.3-max",
                      "gpt-5.6-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-6.1-sol",
@@ -369,17 +378,18 @@ class ModelCatalogTests(unittest.TestCase):
             for name in (spec.name, *spec.aliases):
                 with self.subTest(name=name):
                     context = InteractionContext((Message("user", "Hello."),))
-                    model = codex_model(responses_endpoint(
-                        api_url="https://proxy.example.test/v1", model=name, bearer_token="FAKE",
-                    ))
-                    payload, state = model._build_request_payload(context, (), None)
-                    self.assertEqual(payload["model"], name)
-                    self.assertNotIn("reasoning", payload)
-                    self.assertNotIn("text", payload)
-                    self.assertIsNone(model.auto_compaction_context_tokens)
-                    self.assertIsNone(model.max_context_tokens)
-                    self.assertIsNone(model.max_output_tokens)
-                    self.assertNotIn("session_id", model._build_headers(state))
+                    if spec.endpoint.api != "responses":
+                        model = ResponsesModel(responses_endpoint(
+                            api_url="https://proxy.example.test/v1", model=name, bearer_token="FAKE",
+                        ))
+                        payload, state = model._build_request_payload(context, (), None)
+                        self.assertEqual(payload["model"], name)
+                        self.assertNotIn("reasoning", payload)
+                        self.assertNotIn("text", payload)
+                        self.assertIsNone(model.auto_compaction_context_tokens)
+                        self.assertIsNone(model.max_context_tokens)
+                        self.assertIsNone(model.max_output_tokens)
+                        self.assertNotIn("session_id", model._build_headers(state))
                     if spec.endpoint.api != "chat-completions":
                         chat = ChatCompletionsModel(chat_endpoint("http://localhost", model=name))
                         self.assertEqual(chat._build_request_payload(context, (), None)["model"], name)
@@ -437,7 +447,7 @@ class ModelCatalogTests(unittest.TestCase):
                            "urllib.request.urlopen"):
                 stack.enter_context(mock.patch(target, side_effect=AssertionError("unexpected effect")))
             module_spec.loader.exec_module(module)
-            self.assertEqual(len(module.list_model_specs()), 43)
+            self.assertEqual(len(module.list_model_specs()), 73)
             self.assertEqual(
                 module.get_model_spec("codex", "muse-spark-1.3").endpoint.auth,
                 "env:META_API_KEY",

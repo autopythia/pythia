@@ -911,6 +911,9 @@ class ModelSpec:
 _CHATGPT = EndpointSpec(
     "codex", CODEX_RESPONSES_API_URL + "/responses", auth="codex-login",
 )
+_OPENAI = EndpointSpec(
+    "responses", OPENAI_RESPONSES_API_URL + "/responses", auth="env:OPENAI_API_KEY",
+)
 _META = EndpointSpec(
     "codex", META_RESPONSES_API_URL + "/responses", auth="env:META_API_KEY",
 )
@@ -925,17 +928,14 @@ _TINKER = EndpointSpec(
 _PROFILE_DEFAULT_ENDPOINTS = MappingProxyType({
     "claude-relay": EndpointSpec("claude-relay", None, auth="runtime"),
     "codex": _CHATGPT,
-    "responses": EndpointSpec(
-        "responses", OPENAI_RESPONSES_API_URL + "/responses",
-        auth="env:OPENAI_API_KEY",
-    ),
+    "responses": _OPENAI,
     "messages": _ANTHROPIC,
     "chat-completions": EndpointSpec(
         "chat-completions", "http://127.0.0.1:8000/v1/chat/completions",
     ),
 })
 
-_CODEX_LIMITS = ModelLimits(
+_GPT_LIMITS = ModelLimits(
     auto_compaction_context_tokens=872_000,
     max_context_tokens=1_000_000,
     max_output_tokens=128_000,
@@ -946,52 +946,53 @@ _CLAUDE_LIMITS = ModelLimits(
     max_output_tokens=128_000,
 )
 _GPT6_RESPONSES = ResponsesDefaults(reasoning_summary="auto", text_verbosity="low")
+_GPT6_2_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _SUMMARIZED_THINKING = {"thinking": {"type": "adaptive", "display": "summarized"}}
 
-_SOL = ModelSpec(
+_CODEX_GPT5_6_SOL = ModelSpec(
     name="codex-gpt-5.6-sol",
     endpoint=replace(_CHATGPT, model="gpt-5.6-sol"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=ResponsesDefaults(),
     source=(
         "codex-latest-20260904/codex-rs/models-manager/models.json; "
         "Pythia auto-compaction/max-context policy override"
     ),
 )
-_ASTRA = ModelSpec(
+_CODEX_GPT6_ASTRA = ModelSpec(
     name="codex-gpt-6-astra",
     endpoint=replace(_CHATGPT, model="gpt-6-astra"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=_GPT6_RESPONSES,
     source=(
         "codex-latest-20260904/codex-rs/models-manager/models.json; "
         "Pythia auto-compaction/max-context policy override"
     ),
 )
-_GPT6_SOL = ModelSpec(
+_CODEX_GPT6_SOL = ModelSpec(
     name="codex-gpt-6-sol",
     endpoint=replace(_CHATGPT, model="gpt-6-sol"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=_GPT6_RESPONSES,
     source=(
         "codex-latest-20260927/codex-rs/models-manager/models.json; "
         "Pythia auto-compaction/max-context policy override"
     ),
 )
-_GPT6_LUNA = ModelSpec(
+_CODEX_GPT6_LUNA = ModelSpec(
     name="codex-gpt-6-luna",
     endpoint=replace(_CHATGPT, model="gpt-6-luna"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=_GPT6_RESPONSES,
     source=(
         "codex-latest-20260927/codex-rs/models-manager/models.json; "
         "Pythia auto-compaction/max-context policy override"
     ),
 )
-_GPT6_1_SOL = ModelSpec(
+_CODEX_GPT6_1_SOL = ModelSpec(
     name="codex-gpt-6.1-sol",
     endpoint=replace(_CHATGPT, model="gpt-6.1-sol"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=_GPT6_RESPONSES,
     source=(
         "https://github.com/openai/codex/blob/b1e72963c3b71a9265a551e54beff078384efed9/"
@@ -999,10 +1000,10 @@ _GPT6_1_SOL = ModelSpec(
         "Pythia auto-compaction/max-context policy override"
     ),
 )
-_GPT6_1_TERRA = ModelSpec(
+_CODEX_GPT6_1_TERRA = ModelSpec(
     name="codex-gpt-6.1-terra",
     endpoint=replace(_CHATGPT, model="gpt-6.1-terra"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=_GPT6_RESPONSES,
     source=(
         "OpenAI model list and a ChatGPT Codex request, 2026-11-01; not yet in "
@@ -1010,25 +1011,103 @@ _GPT6_1_TERRA = ModelSpec(
         "Pythia auto-compaction/max-context policy override"
     ),
 )
-_GPT6_2_ASTRA = ModelSpec(
+_CODEX_GPT6_2_ASTRA = ModelSpec(
     name="codex-gpt-6.2-astra",
-    aliases=("gpt-6.2-astra",),
     endpoint=replace(_CHATGPT, model="gpt-6.2-astra"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=_GPT6_RESPONSES,
     source=(
         "https://chatgpt.com/backend-api/codex/models, 2026-11-17; "
         "Pythia context/output policy override"
     ),
 )
-_GPT6_2_SOL = ModelSpec(
+_CODEX_GPT6_2_SOL = ModelSpec(
     name="codex-gpt-6.2-sol",
-    aliases=("gpt-6.2-sol",),
     endpoint=replace(_CHATGPT, model="gpt-6.2-sol"),
-    limits=_CODEX_LIMITS,
+    limits=_GPT_LIMITS,
     responses=_GPT6_RESPONSES,
     source=(
         "https://chatgpt.com/backend-api/codex/models, 2026-11-17; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT5_6_SOL = ModelSpec(
+    name="gpt-5.6-sol",
+    endpoint=replace(_OPENAI, model="gpt-5.6-sol"),
+    limits=_GPT_LIMITS,
+    responses=ResponsesDefaults(),
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-5.6-sol; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_ASTRA = ModelSpec(
+    name="gpt-6-astra",
+    endpoint=replace(_OPENAI, model="gpt-6-astra"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6-astra; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_SOL = ModelSpec(
+    name="gpt-6-sol",
+    endpoint=replace(_OPENAI, model="gpt-6-sol"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6-sol; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_LUNA = ModelSpec(
+    name="gpt-6-luna",
+    endpoint=replace(_OPENAI, model="gpt-6-luna"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6-luna; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_1_SOL = ModelSpec(
+    name="gpt-6.1-sol",
+    endpoint=replace(_OPENAI, model="gpt-6.1-sol"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6.1-sol; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_1_TERRA = ModelSpec(
+    name="gpt-6.1-terra",
+    endpoint=replace(_OPENAI, model="gpt-6.1-terra"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6.1-terra; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_2_ASTRA = ModelSpec(
+    name="gpt-6.2-astra",
+    endpoint=replace(_OPENAI, model="gpt-6.2-astra"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6.2-astra; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_2_SOL = ModelSpec(
+    name="gpt-6.2-sol",
+    endpoint=replace(_OPENAI, model="gpt-6.2-sol"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6.2-sol; "
         "Pythia context/output policy override"
     ),
 )
@@ -1120,15 +1199,23 @@ def _messages_efforts(base: ModelSpec, *efforts: str) -> Tuple[ModelSpec, ...]:
 
 
 _MODEL_SPECS = (
-    *_efforts(_SOL, "medium", "max"),
-    *_efforts(_ASTRA, "medium", "max"),
+    *_efforts(_CODEX_GPT5_6_SOL, "medium", "max"),
+    *_efforts(_CODEX_GPT6_ASTRA, "medium", "max"),
+    *_efforts(_CODEX_GPT6_SOL, "medium", "max"),
+    *_efforts(_CODEX_GPT6_LUNA, "medium", "max"),
+    *_efforts(_CODEX_GPT6_1_SOL, "medium", "max"),
+    *_efforts(_CODEX_GPT6_1_TERRA, "medium", "max"),
+    *_efforts(_CODEX_GPT6_2_ASTRA, *_GPT6_2_EFFORTS),
+    *_efforts(_CODEX_GPT6_2_SOL, *_GPT6_2_EFFORTS),
+    *_efforts(_SPARK, "xhigh"),
+    *_efforts(_GPT5_6_SOL, "medium", "max"),
+    *_efforts(_GPT6_ASTRA, "medium", "max"),
     *_efforts(_GPT6_SOL, "medium", "max"),
     *_efforts(_GPT6_LUNA, "medium", "max"),
     *_efforts(_GPT6_1_SOL, "medium", "max"),
     *_efforts(_GPT6_1_TERRA, "medium", "max"),
-    *_efforts(_GPT6_2_ASTRA, "low", "medium", "high", "xhigh", "max"),
-    *_efforts(_GPT6_2_SOL, "low", "medium", "high", "xhigh", "max"),
-    *_efforts(_SPARK, "xhigh"),
+    *_efforts(_GPT6_2_ASTRA, *_GPT6_2_EFFORTS),
+    *_efforts(_GPT6_2_SOL, *_GPT6_2_EFFORTS),
     *_messages_efforts(_FABLE_5_1, "max"),
     *_messages_efforts(_FABLE_5_2, "max"),
     *_messages_efforts(_OPUS, "max"),
