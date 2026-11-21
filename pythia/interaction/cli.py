@@ -289,12 +289,15 @@ class _Submission:
 
     ``steers`` is false for ``/task <text>``: a running turn never takes it as
     a steer, so it becomes the next query, and text typed after it queues
-    behind it (a steer never overtakes input queued before it).
+    behind it (a steer never overtakes input queued before it). ``was_steer``
+    records actual acceptance as a steer, not just eligibility: if the turn
+    ends first, its undelivered steers start one follow-up together.
     """
 
     text: str
     message: Message
     steers: bool = True
+    was_steer: bool = False
 
 
 def _steer_item(submission: _Submission) -> DisplayItem:
@@ -1052,12 +1055,13 @@ class _UIState:
         if _queued_input(self) >= _MAX_PENDING_QUERIES:
             self.notice("Query queue is full; the draft has not been submitted.")
             return
-        self.pending.append(submission)
+        steered = submission.steers and self.turn_active and all(_steers(e) for e in self.pending)
+        self.pending.append(replace(submission, was_steer=True) if steered else submission)
         # A steer shows its queue item now, and its [user] message when the
         # running turn takes it. Text that waits as the next query, or starts
         # a turn at once, shows only its [user] message, as its turn starts.
         # The status line counts what waits (steers=N, queued=N).
-        if _steer_count(self) == _queued_input(self):
+        if steered:
             self.displays.append(_steer_item(submission))
         if self.editor.text == draft:
             self.editor = Editor()
@@ -1071,7 +1075,6 @@ class _UIState:
         if not submission.steers and self.phase not in {"idle", "failed", "auth needed"}:
             self.notice("Queued as the next query; it waits for the current turn to end.")
         if flush is not None:
-            steered = _steer_count(self) == _queued_input(self)
             if not steered:
                 # Older input is queued ahead of it, or no turn is running.
                 self.notice("No running turn can take a steer now; queued as the next query.")
@@ -2008,7 +2011,7 @@ def _kept_after_failure(entry, *, cancelled: bool, runs: bool = True) -> bool:
     effect when it was typed. After a failure that the user's /cancel settled
     (``cancelled``: RetryState.CANCELLED), everything else stays too, since
     the user chose that ending and queued what comes next: steers wait as
-    queued queries, behind their /steer records, as at any turn's end. After
+    one follow-up, behind their /steer records, as at any turn's end. After
     any other failure, queued commands stay (/compact, /login: the usual ways
     to recover), but queued text goes, since it may presume the turn's
     outcome. icron's due wake-ups are queued again (_queue_wake). When nothing
@@ -2109,6 +2112,31 @@ def _take_interrupt(state: _UIState) -> _Interrupt:
     return _Interrupt(tuple(records), tuple(messages))
 
 
+def _take_query(state: _UIState, first: _Submission, *, model_ready: bool) -> Tuple[str, UserInteraction]:
+    """Between turns: one queued query, including the rest of its late steers.
+
+    A turn starts taking steers only if no older input is pending, so adjacent
+    accepted steers necessarily belong to the same turn. Leave other queries
+    alone, including plain text accepted between turns or behind a /task.
+    A wake *between* two steers keeps its position and can still be withdrawn.
+    """
+    batch = [first]
+    end = 0
+    if first.was_steer:
+        for index, entry in enumerate(state.pending, 1):
+            if isinstance(entry, _Submission) and entry.was_steer:
+                end = index
+            elif not isinstance(entry, _WakeIntent):
+                break
+    for _ in range(end):
+        entry = state.pending.popleft()
+        if isinstance(entry, _WakeIntent):
+            entry = _wake_submission(state, model_ready)
+        if entry is not None:
+            batch.append(entry)
+    return ("\n\n".join(s.text for s in batch), UserInteraction(tuple(s.message for s in batch)))
+
+
 # Records of the user's commands (doc/cli-slash-commands-plan.md): a
 # UserToolCall and its UserToolResult, never model input. Their calls name a
 # command without its bangs, and a command that takes bangs records their
@@ -2133,8 +2161,7 @@ def _steer_record(entry: _RecordEntry, *, delivered: bool) -> tuple:
     when the turn ended before it took them."""
     steers = f"{entry.flushed} steer{'s' if entry.flushed != 1 else ''}"
     return _record(entry.call, f"Delivered {steers} before the next sample." if delivered
-                   else ("Not delivered as steers: the turn ended first, so they wait as "
-                         "queued queries."))
+                   else "Not delivered as steers: the turn ended first; queued for a follow-up.")
 
 
 def _recorded(intent: UserToolIntent) -> bool:
@@ -2224,7 +2251,7 @@ async def _log_records(context, state, writer, records, *, display=None) -> None
 
 async def _write_leading_records(context, state, writer) -> None:
     """Log the record entries at the front of the queue (_RecordEntry): a
-    turn ended before it took them (its steers wait as queued queries now),
+    turn ended before it took them (its steers wait as a follow-up now),
     or they came between turns."""
     entries = []
     while state.pending and isinstance(state.pending[0], _RecordEntry):
@@ -2404,6 +2431,14 @@ def _queue_wake(state: _UIState) -> None:
     state.icron_auth_noticed = False
     state.pending.append(_WakeIntent())
     state.changed.set()
+
+
+def _wake_submission(state: _UIState, model_ready: bool) -> Optional[_Submission]:
+    wake = state.icron.take_wakes() if model_ready and state.icron is not None else None
+    if wake is None:  # withdrawn, or still waiting for a model
+        return None
+    text = wake.text()
+    return _Submission(text, Message("user", text))
 
 
 def _waits_for_icron(state: _UIState) -> bool:
@@ -2653,7 +2688,8 @@ def _reboot_state(state: _UIState, config: InteractionConfig, queued=None) -> di
     for entry in (state.pending if queued is None else queued):
         if isinstance(entry, _Submission):
             queue.append({"kind": "text", "text": entry.text, "steers": entry.steers,
-                          "message": interaction_item_to_dict(entry.message)})
+                          "message": interaction_item_to_dict(entry.message),
+                          **({"was_steer": True} if entry.was_steer else {})})
         elif isinstance(entry, UserToolIntent):
             queue.append({"kind": "command", "name": entry.name,
                           "arguments_json": entry.arguments_json})
@@ -2698,7 +2734,9 @@ def _parse_reboot_state(data) -> _Rebooted:
             if not (isinstance(entry["text"], str) and isinstance(message, Message)
                     and message.role == "user"):
                 raise ValueError("invalid queued text")
-            queued.append(_Submission(entry["text"], message, entry["steers"] is True))
+            steers = entry["steers"] is True
+            queued.append(_Submission(entry["text"], message, steers,
+                                      was_steer=steers and entry.get("was_steer") is True))
         elif kind == "command":
             if not (isinstance(entry["name"], str) and isinstance(entry["arguments_json"], str)):
                 raise ValueError("invalid queued command")
@@ -3663,12 +3701,13 @@ async def _drive_interaction_body(
                 if isinstance(query, _WakeIntent):
                     # Between turns, icron's due wake-ups start one, as text
                     # the user typed would.
-                    wakeup = (state.icron.take_wakes()
-                              if state.icron is not None and model is not None else None)
-                    if wakeup is None:
-                        continue  # withdrawn since it was queued, or no model: they stay due
-                    text = wakeup.text()
-                    query, wake_turn = _Submission(text, Message("user", text)), True
+                    query = _wake_submission(state, model is not None)
+                    if query is None:
+                        continue
+                    wake_turn = True
+                if isinstance(query, _Submission):
+                    # Claim the whole follow-up before yielding to the input loop.
+                    turn_text, query = _take_query(state, query, model_ready=model is not None)
                 if isinstance(query, _RetryIntent):
                     # Recheck on the owner: an earlier queued query may have
                     # superseded the failure since Enter accepted this ticket.
@@ -3743,7 +3782,7 @@ async def _drive_interaction_body(
                         state.set_phase("auth needed" if state.auth_required else "idle")
                         continue
                     if model is None:
-                        state.editor = Editor(query.text, len(query.text))
+                        state.editor = Editor(turn_text, len(turn_text))
                         state.notice(f"{state.auth_notice} Draft was not submitted.")
                         state.set_phase("auth needed")
                         continue
@@ -3752,9 +3791,8 @@ async def _drive_interaction_body(
             if state.closing:
                 return
             if query is not None:
-                if isinstance(query, _Submission):
-                    message = query.message  # read when Enter accepted it
-                    turn_text = query.text
+                if isinstance(query, UserInteraction):
+                    user = query  # messages (including attachments) as accepted
                 else:  # the startup prompt
                     try:
                         message = _query_message(query, args, attachment_cwd, config)
@@ -3768,7 +3806,7 @@ async def _drive_interaction_body(
                         state.set_phase("idle")
                         continue
                     turn_text = query
-                user = UserInteraction((message,))
+                    user = UserInteraction((message,))
                 await _append(context, user.context_items(), state, writer)
                 state.displays.extend(user.display_items())
             else:  # /retry, /continue, or a resumed save's new instructions
@@ -3790,7 +3828,7 @@ async def _drive_interaction_body(
             else:
                 result = None
             state.set_phase("auth needed" if state.auth_required else "idle")
-            # Steers that the turn didn't take wait as queued queries now; their
+            # Steers that the turn didn't take wait as one follow-up now; their
             # /steer records go where it ended.
             await _write_leading_records(context, state, writer)
             if state.reboot is not None:

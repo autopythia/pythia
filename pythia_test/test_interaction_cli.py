@@ -1582,7 +1582,7 @@ class CLIControllerTests(_ControllerTestCase):
             release.set()
         self.assertEqual(load_interaction_save(self.path).pending_tool_calls(), (call,))
 
-    async def test_a_steer_that_the_turn_ends_before_starts_the_next_query(self):
+    async def test_steers_that_miss_the_turn_start_one_follow_up_ahead_of_later_tasks(self):
         entered, release = threading.Event(), threading.Event()
 
         def first(context):
@@ -1595,16 +1595,20 @@ class CLIControllerTests(_ControllerTestCase):
         def frame(t, editor, status):
             nonlocal step
             if step == 0 and entered.is_set():
+                t.submit("first addition")
                 t.submit("/steer more context")  # no bangs: the final answer comes first
+                t.submit("/task next task")
+                t.submit("after the task")  # queued text, never accepted as a steer
                 step = 1
-            elif step == 1 and "steers=1" in status:
+            elif step == 1 and "steers=2" in status and "queued=2" in status:
                 release.set()
                 step = 2
             elif step == 2 and status == "idle" and any(
-                    i.text == "[assistant] second done" for i in t.items):
+                    i.text == "[assistant] last done" for i in t.items):
                 t.key("c-d")
 
-        model = _Model(self.path, first, _answer("second done"))
+        model = _Model(self.path, first, _answer("follow-up done"), _answer("task done"),
+                       _answer("last done"))
         terminal = _Terminal(frame)
         try:
             self.assertEqual(await self._run(model, terminal, ["--prompt", "hello"]), 0)
@@ -1613,20 +1617,28 @@ class CLIControllerTests(_ControllerTestCase):
         saved = load_interaction_save(self.path).items
         index = next(i for i, item in enumerate(saved) if isinstance(item, UserToolCall))
         call, result = saved[index:index + 2]
-        # Its record goes where the first turn ended; the steer starts the next query.
+        # Its record goes where the first turn ended; both accepted steers are
+        # in the very next model request, still separate messages, with ONE boundary.
         self.assertIsInstance(saved[index - 1], TurnSummary)
         self.assertEqual((call.call.name, call.call.arguments_json), ("steer", '{"urgency":0}'))
-        self.assertEqual(result.result.output, "Not delivered as steers: the turn ended first, "
-                                               "so they wait as queued queries.")
-        self.assertEqual(saved[index + 2:index + 4],
-                         (Message("user", "more context"), UserInteractionBoundary()))
+        self.assertEqual(result.result.output,
+                         "Not delivered as steers: the turn ended first; queued for a follow-up.")
+        batch = (Message("user", "first addition"), Message("user", "more context"),
+                 UserInteractionBoundary())
+        self.assertEqual(saved[index + 2:index + 5], batch)
+        self.assertEqual(len(model.calls), 4)
+        self.assertEqual(model.calls[1][0].items[-3:], batch)
+        for attempt, text in ((2, "next task"), (3, "after the task")):
+            self.assertEqual(model.calls[attempt][0].items[-2:],
+                             (Message("user", text), UserInteractionBoundary()))
         texts = [item.text for item in terminal.items]
         # Its queue item showed when typed; where the first turn ended, its
         # /steer record; its [user] message when it started the next query.
-        order = [texts.index("[user (steer)] more context"),
+        order = [texts.index("[user (steer)] first addition"),
+                 texts.index("[user (steer)] more context"),
                  texts.index("[assistant] first done"),
                  texts.index(f"[user-tool-call] steer ({call.call.call_id})"),
-                 texts.index("[user] more context")]
+                 texts.index("[user] first addition"), texts.index("[user] more context")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(texts.count("[user] more context"), 1)
         self.assertEqual(sum(t.startswith("[user-tool-ret]  steer") for t in texts), 1)

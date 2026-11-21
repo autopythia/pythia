@@ -18,7 +18,7 @@ from unittest import mock
 
 from pythia.interaction import CompactionMetadata, CompactionResult, ContextPrefix, Environment
 from pythia.interaction import Icron, Init, InteractionConfig, InteractionConfigSnapshot
-from pythia.interaction import InteractionContext, Message, ModelSample, ModelSampleBoundary
+from pythia.interaction import InteractionContext, MediaPart, Message, ModelSample, ModelSampleBoundary
 from pythia.interaction import SampleMetadata, TokenUsage, Tool, ToolCall, ToolOutcome, ToolResult
 from pythia.interaction import ToolSpec, Tools, TurnSummary, UserInteractionBoundary, UserToolCall
 from pythia.interaction import UserToolResult, cli, demo, load_interaction_save
@@ -283,6 +283,23 @@ class RebootStateTests(unittest.TestCase):
             cli._RetryIntent(),  # its ticket stays: /continue reads the log instead
         ))
         return state
+
+    def test_a_late_steer_batch_keeps_its_messages_and_does_not_take_later_input(self):
+        image = Message("user", (MediaPart("data:image/png;base64,AA=="),))
+        state = cli._UIState(ready=True, turn_active=True,
+                             read_query=lambda t: image if t == "@shot.png" else Message("user", t))
+        _submit(state, "@shot.png")
+        _submit(state, "look here")
+        state.turn_active = False
+        _submit(state, "a new query")  # also steerable text, but never a steer
+        state.reboot = cli._Reboot("/reboot")
+        data = cli._reboot_state(state, InteractionConfig())
+        restarted = cli._UIState()
+        restarted.pending.extend(cli._parse_reboot_state(json.loads(json.dumps(data))).queue)
+        text, user = cli._take_query(restarted, restarted.pending.popleft(), model_ready=True)
+        self.assertEqual(text, "@shot.png\n\nlook here")
+        self.assertEqual(user.context_items(), (image, Message("user", "look here"), UserInteractionBoundary()))
+        self.assertEqual([entry.text for entry in restarted.pending], ["a new query"])
 
     def test_the_state_carries_config_changes_the_draft_and_the_queue(self):
         config = InteractionConfig(InteractionConfigSnapshot(max_samples=3))

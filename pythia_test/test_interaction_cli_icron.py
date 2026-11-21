@@ -605,6 +605,27 @@ def _notices(state):
 
 
 class QueueTests(unittest.TestCase):
+    def test_a_wake_between_late_steers_keeps_its_place_in_the_follow_up(self):
+        for withdrawn in (False, True):
+            with self.subTest(withdrawn=withdrawn):
+                icron = Icron()
+                self.addCleanup(icron.close, 1.0)
+                state = cli._UIState(ready=True, turn_active=True, icron=icron)
+                _enter(state, "first")
+                icron.main.resume("Wake up.")
+                cli._queue_wake(state)
+                if withdrawn:
+                    icron.take_wakes()
+                _enter(state, "second")
+                state.turn_active = False
+                _, user = cli._take_query(state, state.pending.popleft(), model_ready=True)
+                self.assertFalse(state.pending)
+                self.assertEqual(user.items[0], Message("user", "first"))
+                self.assertEqual(user.items[-1], Message("user", "second"))
+                self.assertEqual(len(user.items), 2 if withdrawn else 3)
+                if not withdrawn:
+                    self.assertTrue(user.items[1].content_text.endswith("From the host:\nWake up."))
+
     def test_a_wake_up_marker_steers_with_the_steers_but_is_not_the_user_s_input(self):
         state = cli._UIState(ready=True, turn_active=True)
         state.set_phase("tool: probe")
