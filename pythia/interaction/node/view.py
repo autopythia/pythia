@@ -53,7 +53,8 @@ and its history, beside the wiki's tree, its recent changes and a search
 (``wikiview.py``). Each page of the view then names what a tab of the wiki's
 needs, and draws images from this server too; the server's store keeps the
 wiki's tabs, each with its page and its history (``wiki-tabs``). The index
-links to the wiki's start page.
+links to the wiki's start page. A log's formatted messages resolve their [[links]]
+from this node's wiki root, in each chunk's Message facts.
 """
 
 from __future__ import annotations
@@ -648,6 +649,8 @@ class View:
                 steps.extend(self.chunk(pages, context, *spans(context, len(index) - 1, False)))
         except OSError:
             return None
+        if self.wiki is not None:
+            self.wiki.link_messages(pages, steps)
         return steps
 
     def pin_facts(self, pages: Pages, context: Context) -> list:
@@ -790,6 +793,8 @@ class View:
                 fact = item(renderer, number, grown[0] + 1, record)
                 if fact is not None:
                     steps.append(["+", "Item", fact])
+        if self.wiki is not None:
+            self.wiki.link_messages(pages, steps)
         return _steps(steps)
 
     def pins(self, pages: Pages, cid: str) -> Response:

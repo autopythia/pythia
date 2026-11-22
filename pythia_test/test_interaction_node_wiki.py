@@ -100,6 +100,41 @@ class _WikiCase(unittest.TestCase):
         return [fields for _, rel, fields in steps if rel == name]
 
 
+class SessionLinkTests(_WikiCase):
+    def test_formatted_messages_get_their_nodes_wiki_targets_once_per_chunk(self):
+        base = f"{BASE}/n/other"
+        app = server.App(contexts.Roots(self.registry), base=base, wiki=self.wiki)
+        log = self.tmp / "a" / "feat-1._private" / "context.jsonl"
+        words = ("[[Plan|the plan]], ![[shot.png]], [[context:2#L3]], [[Absent]], "
+                 "`[[inline]]`, [site](https://example.org)\n```\n[[fenced]]\n```")
+        write_log(log, [init(KEY_A), message("user", "[[Plan]]"), BOUNDARY,
+                        message("assistant", words), message("assistant", "[[Notes/Plan]]")])
+
+        def messages(app, route):
+            response = app.respond("GET", f"{app.base}/lem/{route}", ["127.0.0.1"])
+            self.assertEqual(response.status, 200)
+            return self.facts(json.loads(response.body), "Message")
+
+        with mock.patch.object(self.wiki, "tree", wraps=self.wiki.tree) as tree:
+            user, first, second = messages(app, "facts/c/1")
+            tree.assert_called_once_with()
+        self.assertNotIn("links", user)  # shown verbatim
+        self.assertEqual(first["text"], words)
+        self.assertEqual(json.loads(first["links"]), {
+            "Plan": base + "/lem/w/Notes/Plan", "shot.png": base + "/w/Notes/shot.png",
+            "context:2#L3": base + "/lem/c/2#L3", "Absent": "there's no page or file 'Absent' in the wiki"})
+        self.assertEqual(json.loads(second["links"]), {"Notes/Plan": base + "/lem/w/Notes/Plan"})
+        self.assertEqual(messages(app, "rows/1/after/3"), [first, second])
+        for fact in messages(self.node(None), "facts/c/1"):
+            self.assertNotIn("links", fact)
+
+        write_log(log, [init(KEY_A), message("user", "[[Plan]]"), BOUNDARY,
+                        message("assistant", "Only `[[code]]`."), message("assistant", "No links.")])
+        with mock.patch.object(self.wiki, "tree", side_effect=AssertionError("needless wiki scan")):
+            for fact in messages(app, "facts/c/1"):
+                self.assertNotIn("links", fact)
+
+
 class PageTests(_WikiCase):
     def test_its_text_without_its_front_matter_and_its_links_resolved(self):
         steps = self.steps("lem/facts/w/")
@@ -472,7 +507,7 @@ WIKI_RUN = """
 # stand-in DOM, contexts.js and NODE, the page's attributes and the server's answers, by
 # URL: its tabs, as contexts.tabs shows them, the wiki's start page in a tab of its own,
 # as the page says; then, in it, a click on a link to a line of a context's log, which
-# opens the log's tab there; then the wiki's tab again, and a click on a link to another
+# opens the log's tab there; then a link in the log back to the wiki, and a link to another
 # page. Prints what went wrong, what the page asked for, the log's tab, and the wiki's
 # tab's page and its history, as JSON.
 WIKI_TABS_RUN = """
@@ -518,12 +553,13 @@ WIKI_TABS_RUN = """
     }
     return null;
   }
-  function click(href) {
-    var link = linkTo(holder, href);
+  function click(href, label) {
+    var link = linkTo(tabs.shown().root, href);
     if (link === null) {
       wrong.push("no link to " + href);
       return;
     }
+    if (label && link.textContent !== label) { wrong.push("link label: " + link.textContent); }
     doc.fire(link, "click");
     settle();
   }
@@ -549,8 +585,7 @@ WIKI_TABS_RUN = """
   settle();
   click(NODE.line);
   var log = tabs.shown().n;
-  tabs.show(-1);
-  settle();
+  click(NODE.start, "home from the log");
   click(NODE.plan);
   var wiki = tabs.shown();
   out("NODE " + JSON.stringify({ wrong: wrong, asked: asked, log: log, page: wiki.page,
@@ -583,6 +618,8 @@ class WikiInJavaScriptTests(_WikiCase):
             "wrong": [], "prose": 1, "entries": 2, "codes": 1, "found": 4, "rows": trees + 2})
 
     def test_a_tab_of_the_wiki_s_follows_its_links_at_the_server_s_addresses(self):
+        with (self.tmp / "b" / "feat-1._private" / "context.jsonl").open("a") as f:
+            f.write(json.dumps(message("assistant", "See [[Index|home from the log]].")) + "\n")
         tag = re.search(r"<html[^>]*>", self.get("lem/w/").body).group()
         page = {name: html.unescape(value)
                 for name, value in re.findall(r' data-([a-z]+)="([^"]*)"', tag)}
@@ -594,7 +631,7 @@ class WikiInJavaScriptTests(_WikiCase):
                 "strip": json.loads((compiled / "tabs.json").read_text()),
                 "answers": {f"{BASE}/{path}": json.loads(self.get(path).body)
                             for path in asked},
-                "line": f"{BASE}/lem/c/2#L3", "plan": f"{BASE}/lem/w/Notes/Plan"}
+                "line": f"{BASE}/lem/c/2#L3", "start": f"{BASE}/lem/w/Index", "plan": f"{BASE}/lem/w/Notes/Plan"}
         scripts = ("src/lem/lem.js", "src/glem/glem.js", "src/glui/glui.js",
                    "tools/stand_in_dom.js", "web/contexts.js")
         with tempfile.TemporaryDirectory() as tmp:

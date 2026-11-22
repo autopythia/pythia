@@ -108,7 +108,7 @@ AwayNow(c) :- Away(c, t), t /= ""
 -- A log, in order. Its turns, each with its label, such as `Turn 12 · 51
 -- items`, its title, the user's input, and the line where it starts. The
 -- stretches of it that came (Chunk), each from one line to another, and
--- the rows there: messages, user and assistant, each with its text whole;
+-- the rows there: messages with their text and, for formatted prose, its map of wiki links;
 -- compactions and wake-ups, each a row alone (Lone), whose item comes with
 -- it, its own run's, and shows in the log where its row is, as a run's
 -- items show in their run; and runs, the other items between two of those
@@ -119,7 +119,7 @@ AwayNow(c) :- Away(c, t), t /= ""
 -- and why the host couldn't send the rows before a line, or after one.
 input Turn(n: Int, label: Text, title: Text, line: Int) key n
 input Chunk(first: Int, last: Int) key first
-input Message(line: Int, turn: Int, tone: Tone, label: Text, text: Text) key line
+input Message(line: Int, turn: Int, tone: Tone, label: Text, text: Text, links: Text = "") key line
 input Run(line: Int, turn: Int, last: Int, text: Text) key line
 input Lone(line: Int, turn: Int) key line
 input RunLoaded(run: Int) key run
@@ -242,7 +242,7 @@ Above(t) :- Chunk(_, t), Chunk(_, u), u > t
 rel Last(line: Int) one
 Last(t) :- Chunk(_, t), not Above(t)
 rel RowAt(line: Int)
-RowAt(l) :- Message(l, _, _, _, _)
+RowAt(l) :- Message(line=l)
 RowAt(l) :- Run(l, _, _, _)
 RowAt(l) :- Lone(l, _)
 
@@ -325,10 +325,10 @@ Window(Top, title=t) :- Page(t, items, turnto, begin):
     Label(Before, text="couldn't load the earlier rows: " + why, tone=Error, order=-1) :- First(f), f > begin, EarlierFailed(f, why)
     for Turn(n, head, title, start):
       Entry(TurnMark(n), label=head, text="", mark=text(n), tone=Strong, to=turnto + text(n), order=start * 2 - 1) :- RowAt(start)
-    for Message(l, n, tone, label, said):
+    for Message(l, n, tone, label, said, links):
       Entry(Said(l), label=label, text="", mark=text(l), tone=tone, to=items + text(l), order=l * 2, star=True, starred=s) :- StarOf(l, s):
         Code(SaidText(l), text=said) :- not Formatted(l)
-        Prose(SaidText(l), text=said) :- Formatted(l)
+        Prose(SaidText(l), text=said, links=links) :- Formatted(l)
     for Run(l, n, last, what):
       Entry(RunBox(l), label=what, text="", mark=text(l), tone=Dim, fold=True, to=items + text(l), order=l * 2, open=o) :- RunOpen(l, o):
         Label(RunWait(l), text="loading", tone=Dim) :- Opened(l), not RunLoaded(run=l), not RunFailed(run=l)

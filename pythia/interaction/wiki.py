@@ -399,8 +399,8 @@ def _mask_spans(line: str) -> str:
     return "".join(chars)
 
 
-def parse_links(text: str) -> List[Link]:
-    """The links in a page's text, in order; none in its code."""
+def parse_links(text: str, *, wiki_only: bool = False) -> List[Link]:
+    """The links in text, in order; none in its code. With ``wiki_only``, only [[...]]."""
     masked = _masked(text)
     links: List[Link] = []
     for match in _WIKI_LINK.finditer(masked):
@@ -413,6 +413,8 @@ def parse_links(text: str) -> List[Link]:
         path, _, heading = target.partition("#")
         links.append(Link("wiki", embed, path.strip(), heading.strip(), label.strip(),
                           *match.span()))
+    if wiki_only:
+        return links
     taken = [(link.start, link.end) for link in links]
     for match in _MD_LINK.finditer(masked):
         if any(start < match.end() and match.start() < end for start, end in taken):
@@ -1227,11 +1229,24 @@ def _decoded(name: str, data: bytes) -> str:
         raise WikiError(f"page {name!r} isn't UTF-8 text; write it whole instead") from None
 
 
+def link_resolver(wiki: Wiki) -> Callable[[Link, str], Resolved]:
+    """Resolve links against one snapshot of the tree, taken on the first lookup."""
+    indexes = None
+
+    def resolve(link: Link, source: str) -> Resolved:
+        nonlocal indexes
+        if indexes is None:
+            indexes = wiki._indexes()
+        return wiki._resolved(link, source, *indexes)
+
+    return resolve
+
+
 def resolve_text(wiki: Wiki, text: str, source: str) -> List[Resolved]:
     """The links of ``text``, as if written in page ``source``, each resolved: for a
     page's text as a view shows it, without its front matter."""
-    pages, files = wiki._indexes()
-    return [wiki._resolved(link, source, pages, files) for link in parse_links(text)]
+    resolve = link_resolver(wiki)
+    return [resolve(link, source) for link in parse_links(text)]
 
 
 def revision_diff(wiki: Wiki, before: Optional[str], after: Optional[str],
@@ -1328,5 +1343,5 @@ __all__ = [
     "MAX_CHANGES", "MAX_PAGE_BYTES", "Match", "NoPage", "PAGE_SUFFIX", "Page", "Resolved",
     "START_PAGE", "TRASH", "WIKI_ENV", "WIKI_OFF", "Wiki", "WikiError", "check_name",
     "default_wiki_path", "file_type", "front_matter", "parse_links", "revision_of",
-    "link_key", "resolve_text", "revision_diff", "wiki_help", "wiki_path",
+    "link_key", "link_resolver", "resolve_text", "revision_diff", "wiki_help", "wiki_path",
 ]

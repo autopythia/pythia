@@ -31,13 +31,14 @@ import json
 import os
 import re
 import stat
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 from urllib.parse import quote
 
 from .._cli_editor import safe_text
 from ..display import _format_byte_count as byte_count
 from ..wiki import (MAX_CHANGES, NoPage, PAGE_SUFFIX, START_PAGE, Resolved, Wiki, WikiError,
-                    check_name, file_type, front_matter, link_key, resolve_text, revision_diff)
+                    check_name, file_type, front_matter, link_key, link_resolver, parse_links,
+                    resolve_text, revision_diff)
 from ..wiki_history import Change
 from .contexts import Context, shown_path
 from .pages import Pages, Response, h, when
@@ -148,8 +149,7 @@ class WikiView:
                     for key, value in matter.items() if value]
             steps.extend(["+", "Front", {"n": n, "text": safe_text(text)}]
                          for n, text in enumerate(said))
-            links = json.dumps(self.links(pages, body, page.name, roots), ensure_ascii=False,
-                               sort_keys=True, separators=(",", ":"))
+            links = self._link_map(pages, body, resolve_text(self.wiki, body, page.name), roots)
             if len(body) > TEXT_CUT:
                 body = (body[:TEXT_CUT] + "\n\n*The rest is cut here; [its plain page]"
                         f"(<{self.plain_url(pages, page.name)}>) has it whole.*")
@@ -167,16 +167,27 @@ class WikiView:
         steps.extend(self._recent(pages))
         return steps
 
-    def links(self, pages: Pages, text: str, source: str, roots: "_Roots") -> Dict[str, str]:
-        """The map of ``text``'s links, as written in page ``source``, that Prose takes
-        (``links``): each target as written, to a path of the server's, or to why it
-        goes nowhere."""
+    def _link_map(self, pages: Pages, text: str, links: Iterable[Resolved], roots: "_Roots") -> str:
+        """Prose's map: each target as written to a server path, or to why it goes nowhere."""
         found: Dict[str, str] = {}
-        for resolved in resolve_text(self.wiki, text, source):
+        for resolved in links:
             key = link_key(text, resolved.link)
             if key not in found:
                 found[key] = self._target(pages, resolved, roots)
-        return found
+        return json.dumps(found, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    def link_messages(self, pages: Pages, steps: list) -> None:
+        """Add [[...]] destinations to a log chunk's formatted prose. A session is not
+        a wiki page: start at the wiki root, not the CLI's working directory. Only scan
+        the tree if needed, once per chunk, outside the log index's lock."""
+        resolve, roots = link_resolver(self.wiki), _Roots(pages)
+        for _, kind, fields in steps:
+            if kind != "Message" or fields["tone"] != "Assistant" or "[[" not in fields["text"]:
+                continue
+            text = fields["text"]
+            links = parse_links(text, wiki_only=True)
+            if links:
+                fields["links"] = self._link_map(pages, text, (resolve(link, "") for link in links), roots)
 
     def _target(self, pages: Pages, resolved: Resolved, roots: "_Roots") -> str:
         link = resolved.link
