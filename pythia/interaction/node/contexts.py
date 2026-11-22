@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from .._cli_save import CONTEXT_NAME, PUBLIC_SUFFIX
-from .._save_lock import LOCK_NAME
+from .._save_lock import LOCK_NAME, last as last_owner
 from ..compaction import _SUMMARY_SUFFIX as SUMMARY_SUFFIX
 from ..registry import Entry, Registry, RegistryError, save_prefix_of
 from ..registry import key_of as _registry_key_of
@@ -423,7 +423,7 @@ class Context:
         self.public = prefix.with_name(prefix.name + PUBLIC_SUFFIX)  # the save log
         self.summary = prefix.with_name(prefix.name + SUMMARY_SUFFIX)  # which may not exist
         self.prefix_id: Optional[str] = None
-        self.model: Optional[str] = None
+        self.initial_model: Optional[str] = None
         self.index = Index(self.log)
         self._turns: Tuple = (None, None, [])
         self._title: Tuple = (None, 0, None)
@@ -445,7 +445,17 @@ class Context:
         prefix_id = record.get("prefix_id", record.get("session_id"))
         self.prefix_id = prefix_id if isinstance(prefix_id, str) else None
         model = record.get("model")
-        self.model = model if isinstance(model, str) else None
+        self.initial_model = model if isinstance(model, str) else None
+
+    @property
+    def model(self) -> Optional[str]:
+        """The current or last CLI's selector, which can change without a new log line.
+        Older saves have only the model from init."""
+        try:
+            owner = last_owner(self.private) or {}
+        except OSError:
+            owner = {}
+        return owner.get("model", self.initial_model) or None
 
     def names(self, entry: Entry) -> bool:
         """Whether a registry's entry names this very context: its key, at its path."""

@@ -1279,8 +1279,9 @@ class Pages:
                  ("key", h(context.key))]
         if context.prefix_id and context.prefix_id != context.key:
             facts.append(("prefix ID", h(context.prefix_id)))
-        if context.model:
-            facts.append(("model", h(context.model)))
+        model = context.model
+        if model:
+            facts.append(("model", h(model)))
         facts.append(("save", h(context.prefix)))
         facts.append(("glui view", self._a(self.view_url(context.id),
                                            "its log, in glui's widgets")))

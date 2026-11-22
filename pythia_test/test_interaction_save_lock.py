@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,8 @@ from unittest import mock
 from pythia.interaction import Environment, cli
 from pythia.interaction import _save_lock
 from pythia.interaction._save_lock import LOCK_NAME, adopt, describe, holder, last, take
+from pythia.interaction.node.contexts import Roots
+from pythia.interaction.node.server import App
 from pythia_test.test_interaction_cli import _Model, _Terminal, _answer
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -187,6 +191,47 @@ class InteractiveCliTests(unittest.IsolatedAsyncioTestCase):
                                         path, lock=lock), timeout=10)
         self.assertEqual(seen, [("sampling", False)])
         self.assertEqual(holder(private)["pid"], os.getpid())  # the caller lets it go
+
+
+class RestartModelTests(unittest.TestCase):
+    def test_a_new_launch_publishes_its_selector_without_changing_the_init(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, registry = Path(tmp) / "s.jsonl", Path(tmp) / "registry"
+            app = App(Roots(registry), "test-token", wiki=None)
+
+            def body(route):
+                response = app.respond("GET", "/test-token/" + route, ["127.0.0.1"])
+                self.assertEqual(response.status, 200)
+                return response.body
+
+            def indexed():
+                return [f["model"] for _, rel, f in json.loads(body("lem/facts/")) if rel == "Context"]
+
+            for name in ("gpt-6.2-sol-low", "gpt-6.2-sol-high"):
+                seen = []
+
+                def answer(context):  # before the new model has produced any output
+                    seen.extend(indexed())
+                    return _answer()
+
+                args = ["--headless", "--no-user-model-catalog", "--enable-default-tools=False",
+                        "--registry", str(registry), "--save", str(path), "--model", name,
+                        "--prompt", "hello"]
+                with mock.patch.object(cli, "_build_model", return_value=_Model(path, answer)), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(cli.main(args), 0, err.getvalue())
+                self.assertEqual(seen, [name])
+                self.assertEqual(indexed(), [name])  # last holder, after exit
+                self.assertIn(f"<td>{name}</td>", body(""))
+                self.assertIn(f"<dt>model</dt><dd>{name}</dd>", body("c/1"))
+            private = Path(tmp) / "s._private"
+            with (private / "context.jsonl").open() as log:
+                self.assertEqual(json.loads(log.readline())["model"], "gpt-6.2-sol-low")
+            for line in ('{"phase":"idle"}', '{"model":123}', 'not json'):
+                (private / LOCK_NAME).write_text(line)
+                self.assertEqual(indexed(), ["gpt-6.2-sol-low"])  # old or unreadable metadata
+            (private / LOCK_NAME).write_text('{"model":""}')  # explicitly using the server default
+            self.assertEqual(indexed(), [""])
 
 
 if __name__ == "__main__":

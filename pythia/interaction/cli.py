@@ -4744,7 +4744,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             model = None
         cwd = Path(args.cwd).expanduser().resolve()
         if lock is not None:
-            lock.note(cwd=str(cwd))
+            lock.note(cwd=str(cwd), model=args.model or initial_model_name(model) or "")
         if _icron_enabled(args):
             icron = Icron()
             _add_wiki(icron, args)

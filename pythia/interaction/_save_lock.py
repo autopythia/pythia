@@ -6,7 +6,8 @@ held means that a CLI runs on the save, and one that's free, that none does,
 though one may have crashed there. A reboot keeps it, as the restarted CLI
 inherits its descriptor (``adopt``). The file holds a line of JSON that names
 the holder: the program, its PID, the node, the kernel's boot ID, and when it
-took the lock (``describe``); where it works (``cwd``); and what the CLI is
+took the lock (``describe``); where it works (``cwd``), the model selected on
+this launch (``model``; empty for the server default), and what the CLI is
 doing, as it changes, its ``phase``, whether an automatic retry is under way
 (``retrying``), and since when its user is away (``afk``), or 0, which the
 CLI rewrites in place (``SaveLock.note``). The line stays once the lock is let
@@ -54,7 +55,7 @@ _MAX_LINE = 4096
 _LINE_BYTES = 512
 # A holder's fields, each with its kind.
 _FIELDS = {"program": str, "pid": int, "node": str, "boot": str, "since": float,
-           "phase": str, "retrying": bool, "cwd": str, "afk": float}
+           "phase": str, "retrying": bool, "cwd": str, "afk": float, "model": str}
 _FLAGS = os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
 _BUSY = (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK)
 
