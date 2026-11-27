@@ -29,6 +29,8 @@ from pythia.interaction._model_binding_debug import (
 )
 from pythia.interaction._cli_save import full_log_path
 from pythia.interaction.chat_completions import ChatCompletionsEndpoint, ChatCompletionsModel
+from pythia.interaction.gemini_interactions import GeminiInteractionsEndpoint, GeminiInteractionsModel
+from pythia.interaction.gemini_legacy import GeminiLegacyEndpoint, GeminiLegacyModel
 from pythia.interaction.messages import (
     MessagesEndpoint, MessagesModel, MessagesPromptCaching, MessagesServerCompaction,
 )
@@ -953,6 +955,14 @@ class BoundRequestTests(unittest.TestCase):
             "codex": codex_payload,
             "responses": codex_payload,
         }
+        for api, endpoint_type, model_type in (
+                ("gemini-interactions", GeminiInteractionsEndpoint, GeminiInteractionsModel),
+                ("gemini-legacy", GeminiLegacyEndpoint, GeminiLegacyModel)):
+            gemini = model_type(endpoint_type(
+                binding=BUILTIN_MODEL_CATALOG.bind(api, "gemini-4-hydrogen", endpoint_auth="supplied"),
+                api_key="key",
+            ))
+            written[api] = gemini._build_request_payload(full, (tool,), SampleParams(seed=1, **sampling))
         # Guard against a vacuous check: optional fields must be present.
         self.assertLessEqual({"system", "cache_control", "context_management"},
                              written["messages"].keys())
@@ -966,6 +976,14 @@ class BoundRequestTests(unittest.TestCase):
         # the same name replaces whole (RESPONSES_DEFAULT_FIELDS); the adapter owns the rest.
         for api in ("codex", "responses"):
             extensions[api] = set(model_catalog.RESPONSES_DEFAULT_FIELDS)
+        # Gemini's generation config merges an extension's into the typed fields, and an
+        # extension's safety settings replace the adapter's least-restrictive defaults.
+        self.assertLessEqual({"system_instruction", "generation_config", "safety_settings", "store"},
+                             written["gemini-interactions"].keys())
+        self.assertLessEqual({"systemInstruction", "generationConfig", "safetySettings", "store"},
+                             written["gemini-legacy"].keys())
+        extensions["gemini-interactions"] = {"generation_config", "safety_settings"}
+        extensions["gemini-legacy"] = {"generationConfig", "safetySettings"}
         for api, payload in written.items():
             for key in payload.keys() - extensions.get(api, set()):
                 with self.subTest(api=api, key=key), self.assertRaises(ValueError):

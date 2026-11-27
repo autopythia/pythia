@@ -22,12 +22,14 @@ from ._prompt import add_prompt_arguments
 from .compaction import normalize_compaction_mode
 from .model import SampleParams
 from .model_config import COMPACTION_MODE_HELP
+from .model_config import ENDPOINT_API_CHOICES
 from .model_config import _boolean_argument
 from .model_config import add_renamed_options
 from .model_config import compaction_mode_argument
 from .model_config import add_catalog_arguments, add_endpoint_arguments, prepare_namespace
 from .model_catalog import DISPLAY_ASSISTANT_VALUES
 from .model_catalog import BUILTIN_MODEL_CATALOG, freeze_extra_sample_params, thaw_json
+from .model_catalog import canonical_profile
 from .runtime_config import InteractionConfig
 from .runtime_config import RENAMED_CONFIG_KEYS
 from .timeouts import DEFAULT_REQUEST_TIMEOUT_SECONDS
@@ -80,7 +82,8 @@ _SHARED = ("cwd", "max_samples", "timeouts_request_seconds", "enable_workspace",
 assert _KEYS == frozenset(_IDENTITY + _ROUTE + _MODEL_SPECIFIC + _SHARED)
 # Where a role's model came from, for display; FOLLOWS_MAIN roles save none.
 FOLLOWS_MAIN = "same as main"
-_APIS = {"chat-completions", "messages", "codex", "responses", "claude-relay"}
+# The endpoint APIs a role may name; "gemini" is gemini-interactions.
+_APIS = frozenset(ENDPOINT_API_CHOICES)
 _PROVIDER_FIELDS = ("model", "endpoint_url", "endpoint_model", "endpoint_auth",
                     "codex_home", "codex_auth_file")
 _PATHS = ("cwd", "codex_home", "codex_auth_file")
@@ -128,6 +131,9 @@ def _identity(settings, catalog):
         matches = catalog.matches(name) if isinstance(name, str) else ()
         api = (matches[0].endpoint.api if len(matches) == 1
                else (None if matches else "chat-completions"))
+    elif api in _APIS:
+        # An alias names the same API as its profile: "gemini" is no route change.
+        api = canonical_profile(api)
     if api in _APIS and isinstance(name, str):
         spec = catalog.get_model_spec(api, name)
         name = spec.name if spec is not None else name.strip()
@@ -469,7 +475,7 @@ def _validate(settings, catalog):
     if api != "chat-completions" and args.model is None:
         if api == "claude-relay":
             raise ValueError("A native CLI model ID is required for Claude Relay.")
-        raise ValueError("A model is required for Messages, Codex, and Responses.")
+        raise ValueError("A model is required for every API but Chat Completions.")
     name = settings["name"]
     if (not isinstance(name, str) or not name.strip() or len(name) > 64 or
             any(ord(c) < 32 or ord(c) == 127 for c in name)):

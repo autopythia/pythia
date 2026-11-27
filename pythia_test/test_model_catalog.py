@@ -174,7 +174,7 @@ class ModelCatalogTests(unittest.TestCase):
             "output_config": {"effort": "max"},
         })
 
-        self.assertEqual(len(list_model_specs()), 73)
+        self.assertEqual(len(list_model_specs()), 79)
         for base_name, preset_name in (("codex-gpt-5.6-sol", "codex-gpt-5.6-sol-medium"),
                                        ("codex-gpt-6-astra", "codex-gpt-6-astra-max"),
                                        ("codex-gpt-6.1-sol", "codex-gpt-6.1-sol-max"),
@@ -348,6 +348,37 @@ class ModelCatalogTests(unittest.TestCase):
         for field in ("max_tokens", "max_completion_tokens", "reasoning_effort", "temperature", "top_p"):
             self.assertNotIn(field, payload)
 
+    def test_gemini_4_presets_are_interactions_presets_with_summaries_and_their_highest_level(self):
+        limits = ModelLimits(
+            auto_compaction_context_tokens=983_040, max_context_tokens=1_048_576,
+            max_output_tokens=65_536,
+        )
+        # Hydrogen and Neon go up to xhigh; Carbon, up to high. None takes max.
+        for name, highest in (("gemini-4-hydrogen", "xhigh"), ("gemini-4-neon", "xhigh"),
+                              ("gemini-4-carbon", "high")):
+            base = get_model_spec("gemini-interactions", name)
+            top = get_model_spec("gemini-interactions", f"{name}-{highest}")
+            self.assertEqual(base.endpoint, EndpointSpec(
+                "gemini-interactions", model_catalog.GEMINI_INTERACTIONS_API_URL,
+                model=name, auth="env:GEMINI_API_KEY",
+            ))
+            self.assertIs(top.endpoint, base.endpoint)
+            self.assertEqual(base.limits, limits)
+            self.assertIs(top.limits, base.limits)
+            self.assertEqual(top.aliases, ())
+            self.assertTrue(base.source)
+            # The model's default level, and its highest.
+            self.assertEqual(model_catalog.thaw_json(base.extra_sample_params),
+                             {"generation_config": {"thinking_summaries": "auto"}})
+            self.assertEqual(model_catalog.thaw_json(top.extra_sample_params), {
+                "generation_config": {"thinking_summaries": "auto", "thinking_level": highest},
+            })
+            # "gemini" names the same profile, and the name alone selects it.
+            self.assertIs(get_model_spec("gemini", name), base)
+            self.assertIs(interaction.BUILTIN_MODEL_CATALOG.bind(None, f" {name}-{highest} ").spec, top)
+        # No preset is a generateContent one: a name selects one API.
+        self.assertEqual(list_model_specs("gemini-legacy"), ())
+
     def test_unknown_models_and_other_profiles_do_not_inherit_presets(self):
         self.assertEqual(tuple(spec.name for spec in list_model_specs("chat-completions")),
                          ("inkling-2-small",))
@@ -447,7 +478,7 @@ class ModelCatalogTests(unittest.TestCase):
                            "urllib.request.urlopen"):
                 stack.enter_context(mock.patch(target, side_effect=AssertionError("unexpected effect")))
             module_spec.loader.exec_module(module)
-            self.assertEqual(len(module.list_model_specs()), 73)
+            self.assertEqual(len(module.list_model_specs()), 79)
             self.assertEqual(
                 module.get_model_spec("codex", "muse-spark-1.3").endpoint.auth,
                 "env:META_API_KEY",

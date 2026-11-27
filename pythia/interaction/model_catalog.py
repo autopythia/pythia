@@ -37,10 +37,22 @@ CODEX_RESPONSES_API_URL = "https://chatgpt.com/backend-api/codex"
 META_RESPONSES_API_URL = "https://api.meta.ai/v1"
 ANTHROPIC_MESSAGES_API_URL = "https://api.anthropic.com"
 TINKER_CHAT_COMPLETIONS_API_URL = "https://tinker.thinkingmachines.dev/services/tinker-prod/oai/api/v1"
+# The Gemini API's base, version included, for its legacy generateContent
+# method. A gemini-legacy endpoint's URL is such a base, the one exception to
+# the complete POST URL: the model and the method are in the path, which the
+# adapter appends (/models/<model>:generateContent).
+GEMINI_LEGACY_API_URL = "https://generativelanguage.googleapis.com/v1beta"
+# The Gemini Interactions API's POST URL, on its stable version; the model
+# goes in the body.
+GEMINI_INTERACTIONS_API_URL = "https://generativelanguage.googleapis.com/v1/interactions"
 # Shared protocol constraint for catalog validation and Messages request policy.
 MESSAGES_MIN_COMPACTION_TRIGGER_TOKENS = 50_000
 
-_PROFILES = frozenset(("codex", "responses", "messages", "chat-completions", "claude-relay"))
+_PROFILES = frozenset(("codex", "responses", "messages", "chat-completions", "claude-relay",
+                       "gemini-legacy", "gemini-interactions"))
+# Other names for a profile: each is read as the profile it names, which is
+# the one that bindings, catalogs, and saves record.
+_PROFILE_ALIASES = MappingProxyType({"gemini": "gemini-interactions"})
 
 # Extensions are not a second path for typed policy or adapter-owned structure.
 _RESERVED_EXTRA_SAMPLE_PARAMS = frozenset((
@@ -84,6 +96,24 @@ TOKEN_TRACE_FIELDS = frozenset((
     "return_token_ids", "logprobs", "top_logprobs", "return_tokens_as_token_ids",
     "prompt_logprobs", "skip_reading_prefix_cache", "prompt_token_ids", "token_ids",
 ))
+# Gemini legacy owns the request's contents, system instruction, tool config,
+# cached content and storage, in both of the JSON spellings that Google
+# accepts (names compare lowercased). An extension may add to
+# generationConfig, which the adapter merges, but only in that spelling.
+_GEMINI_LEGACY_RESERVED_EXTRA_SAMPLE_PARAMS = frozenset((
+    "contents", "systeminstruction", "system_instruction", "toolconfig", "tool_config",
+    "cachedcontent", "cached_content", "generation_config", "store",
+))
+# Gemini Interactions owns the request's system instruction and storage, and
+# makes stateless, foreground requests: no server-side history, background
+# runs, long-decode continuations, agents, or response formats. An extension
+# may add to generation_config, which the adapter merges; safety_settings
+# replaces the adapter's.
+_GEMINI_INTERACTIONS_RESERVED_EXTRA_SAMPLE_PARAMS = frozenset((
+    "system_instruction", "store", "background", "previous_interaction_id",
+    "continuation_token", "agent", "agent_config", "environment", "response_format",
+    "response_modalities", "webhook_config",
+))
 _PROFILE_RESERVED_EXTRA_SAMPLE_PARAMS = MappingProxyType({
     "chat-completions": (_RESERVED_EXTRA_SAMPLE_PARAMS | _CHAT_COMPLETIONS_RESERVED_EXTRA_SAMPLE_PARAMS
                          | TOKEN_TRACE_FIELDS),
@@ -91,6 +121,9 @@ _PROFILE_RESERVED_EXTRA_SAMPLE_PARAMS = MappingProxyType({
     "responses": _RESERVED_EXTRA_SAMPLE_PARAMS | _RESPONSES_RESERVED_EXTRA_SAMPLE_PARAMS,
     "codex": _RESERVED_EXTRA_SAMPLE_PARAMS | _RESPONSES_RESERVED_EXTRA_SAMPLE_PARAMS,
     "claude-relay": _RESERVED_EXTRA_SAMPLE_PARAMS,
+    "gemini-legacy": _RESERVED_EXTRA_SAMPLE_PARAMS | _GEMINI_LEGACY_RESERVED_EXTRA_SAMPLE_PARAMS,
+    "gemini-interactions": (_RESERVED_EXTRA_SAMPLE_PARAMS
+                            | _GEMINI_INTERACTIONS_RESERVED_EXTRA_SAMPLE_PARAMS),
 })
 MAX_EXTRA_SAMPLE_PARAMS_BYTES = 65_536
 # Every configurable timeout is at most this long, so an accepted value is
@@ -330,9 +363,17 @@ def validate_endpoint_url(value):
 
 
 def _normalize_profile(profile: str) -> str:
+    if isinstance(profile, str):
+        profile = _PROFILE_ALIASES.get(profile, profile)
     if not isinstance(profile, str) or profile not in _PROFILES:
         raise ValueError("unknown model catalog profile")
     return profile
+
+
+def canonical_profile(profile: str) -> str:
+    """A profile's canonical name, an alias's included (``gemini`` is
+    ``gemini-interactions``); ValueError for an unknown profile."""
+    return _normalize_profile(profile)
 
 
 def _require_identifier(value: object, field_name: str) -> None:
@@ -486,7 +527,9 @@ class ModelTimeouts:
 SAMPLE_PARAM_DEFAULT_FIELDS = ("temperature", "top_p")
 # The APIs whose adapters send them. Codex rejects them, and Claude Relay
 # cannot pass them to its native client.
-_SAMPLE_PARAM_APIS = frozenset(("chat-completions", "messages", "responses"))
+_SAMPLE_PARAM_APIS = frozenset((
+    "chat-completions", "messages", "responses", "gemini-interactions", "gemini-legacy",
+))
 
 
 @dataclass(frozen=True)
@@ -925,6 +968,9 @@ _TINKER = EndpointSpec(
     "chat-completions", TINKER_CHAT_COMPLETIONS_API_URL + "/chat/completions",
     auth="env:TINKER_API_KEY",
 )
+_GEMINI_INTERACTIONS = EndpointSpec(
+    "gemini-interactions", GEMINI_INTERACTIONS_API_URL, auth="env:GEMINI_API_KEY",
+)
 _PROFILE_DEFAULT_ENDPOINTS = MappingProxyType({
     "claude-relay": EndpointSpec("claude-relay", None, auth="runtime"),
     "codex": _CHATGPT,
@@ -933,6 +979,8 @@ _PROFILE_DEFAULT_ENDPOINTS = MappingProxyType({
     "chat-completions": EndpointSpec(
         "chat-completions", "http://127.0.0.1:8000/v1/chat/completions",
     ),
+    "gemini-legacy": EndpointSpec("gemini-legacy", GEMINI_LEGACY_API_URL, auth="env:GEMINI_API_KEY"),
+    "gemini-interactions": _GEMINI_INTERACTIONS,
 })
 
 _GPT_LIMITS = ModelLimits(
@@ -948,6 +996,19 @@ _CLAUDE_LIMITS = ModelLimits(
 _GPT6_RESPONSES = ResponsesDefaults(reasoning_summary="auto", text_verbosity="low")
 _GPT6_2_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _SUMMARIZED_THINKING = {"thinking": {"type": "adaptive", "display": "summarized"}}
+# Gemini 4 shares one 1,048,576-token window between input, thinking, and
+# output, and a synchronous request produces at most 65,536 tokens: the
+# threshold leaves that much headroom, as Claude's leaves its 128,000. (A
+# non-streaming request, as Pythia's are, produces at most 32,768 on Carbon.)
+_GEMINI_4_LIMITS = ModelLimits(
+    auto_compaction_context_tokens=983_040,
+    max_context_tokens=1_048_576,
+    max_output_tokens=65_536,
+)
+# Thought summaries, which Gemini sends only when asked (none by default).
+# The thinking level is left unset, for the model's default: high on Hydrogen
+# and Neon, medium on Carbon.
+_GEMINI_THOUGHT_SUMMARIES = {"generation_config": {"thinking_summaries": "auto"}}
 
 _CODEX_GPT5_6_SOL = ModelSpec(
     name="codex-gpt-5.6-sol",
@@ -1181,6 +1242,39 @@ _INKLING_2_SMALL = ModelSpec(
         "ceiling is unknown; Pythia auto-compaction/max-context policy"
     ),
 )
+_GEMINI_4_HYDROGEN = ModelSpec(
+    name="gemini-4-hydrogen",
+    endpoint=replace(_GEMINI_INTERACTIONS, model="gemini-4-hydrogen"),
+    limits=_GEMINI_4_LIMITS,
+    source=(
+        "https://aistudio.google.com/docs/models/gemini-4-hydrogen.md; "
+        "https://aistudio.google.com/docs/thinking.md; Interactions API requests, "
+        "2026-11-27; Pythia auto-compaction policy"
+    ),
+    extra_sample_params=_GEMINI_THOUGHT_SUMMARIES,
+)
+_GEMINI_4_NEON = ModelSpec(
+    name="gemini-4-neon",
+    endpoint=replace(_GEMINI_INTERACTIONS, model="gemini-4-neon"),
+    limits=_GEMINI_4_LIMITS,
+    source=(
+        "https://aistudio.google.com/docs/models/gemini-4-neon.md; "
+        "https://aistudio.google.com/docs/thinking.md; Interactions API requests, "
+        "2026-11-27; Pythia auto-compaction policy"
+    ),
+    extra_sample_params=_GEMINI_THOUGHT_SUMMARIES,
+)
+_GEMINI_4_CARBON = ModelSpec(
+    name="gemini-4-carbon",
+    endpoint=replace(_GEMINI_INTERACTIONS, model="gemini-4-carbon"),
+    limits=_GEMINI_4_LIMITS,
+    source=(
+        "https://aistudio.google.com/docs/models/gemini-4-carbon.md; "
+        "https://aistudio.google.com/docs/thinking.md; Interactions API requests, "
+        "2026-11-27; Pythia auto-compaction policy"
+    ),
+    extra_sample_params=_GEMINI_THOUGHT_SUMMARIES,
+)
 
 
 def _efforts(base: ModelSpec, *efforts: str) -> Tuple[ModelSpec, ...]:
@@ -1196,6 +1290,20 @@ def _messages_efforts(base: ModelSpec, *efforts: str) -> Tuple[ModelSpec, ...]:
         base, name=f"{base.name}-{effort}", aliases=(),
         extra_sample_params={**base.extra_sample_params, "output_config": {"effort": effort}},
     ) for effort in efforts))
+
+
+def _gemini_levels(base: ModelSpec, *levels: str) -> Tuple[ModelSpec, ...]:
+    """The base, at the model's default thinking level, and one preset per
+    ``generation_config.thinking_level``. Hydrogen and Neon take low, medium,
+    high (their default), and xhigh, their highest; Carbon takes low, medium
+    (its default), and high, its highest. None takes max, nor minimal
+    (probed 2026-11-27)."""
+    config = base.extra_sample_params.get("generation_config", {})
+    return (base, *(replace(
+        base, name=f"{base.name}-{level}", aliases=(),
+        extra_sample_params={**base.extra_sample_params,
+                             "generation_config": {**config, "thinking_level": level}},
+    ) for level in levels))
 
 
 _MODEL_SPECS = (
@@ -1222,6 +1330,9 @@ _MODEL_SPECS = (
     *_messages_efforts(_SONNET, "max"),
     *_messages_efforts(_HAIKU, "max"),
     _INKLING_2_SMALL,
+    *_gemini_levels(_GEMINI_4_HYDROGEN, "xhigh"),
+    *_gemini_levels(_GEMINI_4_NEON, "xhigh"),
+    *_gemini_levels(_GEMINI_4_CARBON, "high"),
 )
 
 
@@ -1524,6 +1635,8 @@ def list_model_specs(profile: Optional[str] = None) -> Tuple[ModelSpec, ...]:
 __all__ = [
     "ANTHROPIC_MESSAGES_API_URL",
     "CODEX_RESPONSES_API_URL",
+    "GEMINI_INTERACTIONS_API_URL",
+    "GEMINI_LEGACY_API_URL",
     "META_RESPONSES_API_URL",
     "OPENAI_RESPONSES_API_URL",
     "TINKER_CHAT_COMPLETIONS_API_URL",
@@ -1545,6 +1658,7 @@ __all__ = [
     "ResponsesDefaults",
     "SAMPLE_PARAM_DEFAULT_FIELDS",
     "SampleParamDefaults",
+    "canonical_profile",
     "get_model_spec",
     "list_model_specs",
 ]

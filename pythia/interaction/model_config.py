@@ -50,6 +50,15 @@ from .timeouts import DEFAULT_CLAUDE_RELAY_STARTUP_TIMEOUT_SECONDS
 from .timeouts import DEFAULT_CLAUDE_RELAY_STOP_TIMEOUT_SECONDS
 from .timeouts import DEFAULT_REQUEST_TIMEOUT_SECONDS
 
+# The APIs that the frontends build models for, by canonical profile name.
+FRONTEND_APIS = (
+    "chat-completions", "messages", "codex", "responses", "claude-relay",
+    "gemini-interactions", "gemini-legacy",
+)
+# What --endpoint-api accepts: those, and "gemini", which names
+# gemini-interactions (model_catalog._PROFILE_ALIASES).
+ENDPOINT_API_CHOICES = (*FRONTEND_APIS, "gemini")
+
 
 DEFAULT_SAVE_PATH = Path("interaction.jsonl")
 # The CLI's --save names a save prefix (see _cli_save): interaction.jsonl and
@@ -250,7 +259,7 @@ def supports_account_services(args: argparse.Namespace) -> bool:
 def prepare_namespace(args, catalog=None):
     """Resolve without changing raw launch/saved input or rereading a catalog."""
     api = getattr(args, "model_api", None)
-    if api is not None and api not in {"chat-completions", "messages", "codex", "responses", "claude-relay"}:
+    if api is not None and api not in ENDPOINT_API_CHOICES:
         raise ValueError(f"unsupported model API: {api!r}")
     binding = binding_from_namespace(args, catalog)
     endpoint = binding.endpoint
@@ -260,7 +269,7 @@ def prepare_namespace(args, catalog=None):
             "A custom Codex destination requires explicit --endpoint-api codex; "
             "use --endpoint-api chat-completions for a local chat model."
         )
-    if binding.api not in {"chat-completions", "messages", "codex", "responses", "claude-relay"}:
+    if binding.api not in FRONTEND_APIS:
         raise ValueError(f"The frontend does not support the {binding.api} API.")
     if not getattr(args, "_endpoint_prepared", False):
         if getattr(args, "codex_home", None) is not None or getattr(args, "codex_auth_file", None) is not None:
@@ -376,8 +385,9 @@ def add_catalog_arguments(parser, *, suppress_extra_sample_params=False):
 def add_endpoint_arguments(parser, *, auto=False):
     default = argparse.SUPPRESS if auto else None
     parser.add_argument("--endpoint-api", dest="model_api",
-                        choices=("chat-completions", "messages", "codex", "responses", "claude-relay"),
-                        default=default, help="endpoint API; omitted infers a unique catalog selection")
+                        choices=ENDPOINT_API_CHOICES,
+                        default=default, help=("endpoint API (gemini is gemini-interactions); "
+                                               "omitted infers a unique catalog selection"))
     parser.add_argument("--endpoint-url", default=default, help="complete model POST URL")
     parser.add_argument("--endpoint-model", default=default, help="wire model ID (not a catalog selector)")
     parser.add_argument("--endpoint-auth", default=default, help="none, env:NAME, codex-login, supplied, or runtime (claude-relay)")
@@ -623,6 +633,28 @@ def build_model(
             request_timeout_seconds=request_timeout_seconds,
             opener=opener,
         )
+
+    if args.model_api in ("gemini-interactions", "gemini-legacy"):
+        if args.codex_home is not None or args.codex_auth_file is not None:
+            raise ValueError(
+                "Endpoint auth paths require --endpoint-api codex"
+            )
+        if args.model is None or not args.model.strip():
+            raise ValueError(
+                f"--model is required with --endpoint-api {args.model_api}"
+            )
+        if args.model_api == "gemini-interactions":
+            from .gemini_interactions import GeminiInteractionsEndpoint as endpoint_type
+            from .gemini_interactions import GeminiInteractionsModel as model_type
+        else:
+            from .gemini_legacy import GeminiLegacyEndpoint as endpoint_type
+            from .gemini_legacy import GeminiLegacyModel as model_type
+        endpoint = endpoint_type(
+            binding=binding,
+            api_key=_endpoint_api_key(args, binding),
+            request_timeout_seconds=request_timeout_seconds,
+        )
+        return model_type(endpoint, opener=opener)
 
     raise ValueError(f"unsupported model API: {args.model_api!r}")
 

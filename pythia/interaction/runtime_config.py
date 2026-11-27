@@ -1069,6 +1069,8 @@ class InteractionConfig:
         ``compaction_pi_keep_recent_tokens`` included.
         """
         from .chat_completions import ChatCompletionsModel
+        from .gemini_interactions import GeminiInteractionsModel
+        from .gemini_legacy import GeminiLegacyModel
         from .messages import MessagesModel
         from .responses import _ResponsesModelBase
 
@@ -1107,6 +1109,9 @@ class InteractionConfig:
         elif isinstance(model, ChatCompletionsModel):
             endpoint = model.endpoint
             profile = "chat-completions"
+        elif isinstance(model, (GeminiInteractionsModel, GeminiLegacyModel)):
+            endpoint = model.endpoint
+            profile = model.binding.api
         else:
             binding = getattr(model, "binding", None)
             catalog = _model_compaction_defaults(model)

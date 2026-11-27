@@ -58,6 +58,10 @@ from .environment import Tool
 from .environment import ToolHandler
 from .environment import ToolOutcome
 from .environment import ToolSpec
+from .gemini_interactions import GeminiInteractionsEndpoint
+from .gemini_interactions import GeminiInteractionsModel
+from .gemini_legacy import GeminiLegacyEndpoint
+from .gemini_legacy import GeminiLegacyModel
 from .items import CompactionMetadata
 from .items import ContentPart
 from .items import ContextPrefix
@@ -149,6 +153,8 @@ from .model_catalog import ModelCatalog, ModelBinding, BUILTIN_MODEL_CATALOG
 from .model_catalog import EndpointSpec
 from .model_catalog import ANTHROPIC_MESSAGES_API_URL
 from .model_catalog import CODEX_RESPONSES_API_URL
+from .model_catalog import GEMINI_INTERACTIONS_API_URL
+from .model_catalog import GEMINI_LEGACY_API_URL
 from .model_catalog import META_RESPONSES_API_URL
 from .model_catalog import OPENAI_RESPONSES_API_URL
 from .model_catalog import TINKER_CHAT_COMPLETIONS_API_URL
@@ -156,6 +162,7 @@ from .model_catalog_config import LATEST_MODEL_CATALOG_VERSION
 from .model_catalog_config import load_model_catalog, parse_model_catalog
 from .model_catalog import ResponsesDefaults
 from .model_catalog import SampleParamDefaults
+from .model_catalog import canonical_profile
 from .model_catalog import get_model_spec
 from .model_catalog import list_model_specs
 from .responses import CodexResponsesModel
@@ -272,6 +279,12 @@ __all__ = [
     "Message",
     "MESSAGES_COMPACTION_BETA",
     "META_RESPONSES_API_URL",
+    "GEMINI_INTERACTIONS_API_URL",
+    "GEMINI_LEGACY_API_URL",
+    "GeminiInteractionsEndpoint",
+    "GeminiInteractionsModel",
+    "GeminiLegacyEndpoint",
+    "GeminiLegacyModel",
     "MessagesEndpoint",
     "MessagesModel",
     "MessagesPromptCaching",
@@ -359,6 +372,7 @@ __all__ = [
     "create_update_plan_tool",
     "create_write_stdin_tool",
     "estimate_context_tokens",
+    "canonical_profile",
     "get_model_spec",
     "is_coldstart_pointer",
     "is_compaction_summary",
