@@ -1654,7 +1654,8 @@ var contexts = (function () {
   function show(kept, store, wikiKept, wikiStore) {
     var html = document.documentElement;
     // A page with `data-tab` shows tabs (tabs()), with the strip and the bar
-    // on a line of their own at the top; else one page, the bar over it.
+    // on a line of their own at the top, the bar at its right however many
+    // rows the tabs take (contexts.css); else one page, the bar over it.
     var tabbing = html.getAttribute("data-tab") !== null;
     var bar = document.createElement("nav");
     // The bar's settings, in a menu that its button, a trigram, unfolds
@@ -1696,6 +1697,7 @@ var contexts = (function () {
     if (tabbing) {
       top = document.createElement("div");
       top.setAttribute("class", "contexts-strip");
+      stripRoot.setAttribute("class", "contexts-tabs");
       top.appendChild(stripRoot);
       top.appendChild(bar);
       document.body.appendChild(top);

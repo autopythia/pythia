@@ -1,9 +1,10 @@
 /* web/contexts.css: what pythia's contexts' pages (contexts.js) add to
    glui's looks: their bar, at the top right, a button, faint until the
-   pointer comes, that unfolds its menus and a line of status, and what went
-   wrong, beside it, in the theme's colors; a page's title, which stays at
-   the top as it scrolls, and a log's buttons to its start and end; a log's
-   panel, beside it; a page of tabs; and how a page scrolls as rows come. */
+   pointer comes, that unfolds its menus and a line of status, which scroll
+   in a window too short for them, and what went wrong, beside it, in the
+   theme's colors; a page's title, which stays at the top as it scrolls, and
+   a log's buttons to its start and end; a log's panel, beside it; a page of
+   tabs; and how a page scrolls as rows come. */
 .contexts-bar{position:fixed;top:.5rem;right:.75rem;z-index:20;display:flex;align-items:center;gap:.6em;
 font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--glui-text-dim)}
 .contexts-menus{position:relative}
@@ -14,7 +15,7 @@ border:1px solid transparent;border-radius:.35rem;opacity:.5}
 background:var(--glui-popup-back);border-color:var(--glui-popup-line)}
 .contexts-menu{position:absolute;top:calc(100% + .3rem);right:0;display:flex;flex-direction:column;gap:.45em;
 min-width:12rem;padding:.6rem .8rem;background:var(--glui-popup-back);border:1px solid var(--glui-popup-line);
-border-radius:.5rem;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+border-radius:.5rem;box-shadow:0 4px 14px rgba(0,0,0,.3);max-height:calc(100vh - 5rem);overflow-y:auto}
 .contexts-menu label{display:flex;align-items:center;justify-content:space-between;gap:1em;white-space:nowrap}
 .contexts-bar select{font:inherit}
 .contexts-status:empty{display:none}
@@ -94,15 +95,23 @@ overflow:hidden;overflow-wrap:anywhere;padding-top:.15em;padding-bottom:.15em}
    tabs and the bar, on a line at the top, which stays as the page scrolls,
    in the stage's color, reach the window's edges, the same on every tab,
    its tabs as far in as the native look's pages are; the strip's HUD in
-   that line; each tab's title right below it, with no room between them
+   that line, in the room that the bar leaves it (contexts-tabs), its tabs
+   wrapping onto more rows as they need, the last at the line's bottom; the
+   bar never on a row of its own, but at the line's top right, beside the
+   first row of tabs however many there are, so that it stays put, and its
+   menu, which unfolds leftward from its right edge, stays on the screen;
+   each tab's title right below the line, with no room between them
    (above); a log's panel below it; and a row that goes to the top of the
    screen, below it too, as tall as contexts.js says it is
-   (--contexts-strip). */
+   (--contexts-strip). NB: a tab is no narrower than its title's longest
+   word, so in a very narrow window, one whose word is wider than the room
+   beside the bar still runs under the bar; that's left as it is. */
 .contexts-tabbed body{margin:0}
-.contexts-strip{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;align-items:flex-end;
-justify-content:space-between;gap:.4rem .75rem;padding:.35rem var(--glui-margin) 0;background:var(--glui-stage)}
+.contexts-strip{position:sticky;top:0;z-index:20;display:flex;align-items:flex-end;gap:.75rem;
+padding:.35rem var(--glui-margin) 0;background:var(--glui-stage)}
+.contexts-tabs{flex:auto;min-width:0}
 .contexts-strip .g-hud{position:static;max-width:none}
-.contexts-tabbed .contexts-bar{position:static;margin-bottom:.3rem}
+.contexts-tabbed .contexts-bar{position:static;flex:none;align-self:flex-start;margin-bottom:.3rem}
 .contexts-tabbed .g-window{margin-top:0;padding-top:0}
 .contexts-tabbed .g-hud.g-top-right,.contexts-tabbed .contexts-edge{top:calc(var(--contexts-strip,2.9rem) + .5rem)}
 @media print{.contexts-strip{display:none}}
