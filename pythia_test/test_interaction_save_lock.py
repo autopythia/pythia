@@ -222,8 +222,8 @@ class RestartModelTests(unittest.TestCase):
                     self.assertEqual(cli.main(args), 0, err.getvalue())
                 self.assertEqual(seen, [name])
                 self.assertEqual(indexed(), [name])  # last holder, after exit
-                self.assertIn(f"<td>{name}</td>", body(""))
-                self.assertIn(f"<dt>model</dt><dd>{name}</dd>", body("c/1"))
+                self.assertIn(f"<td>{name}</td>", body("legacy/"))
+                self.assertIn(f"<dt>model</dt><dd>{name}</dd>", body("legacy/c/1"))
             private = Path(tmp) / "s._private"
             with (private / "context.jsonl").open() as log:
                 self.assertEqual(json.loads(log.readline())["model"], "gpt-6.2-sol-low")

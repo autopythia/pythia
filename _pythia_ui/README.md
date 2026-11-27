@@ -319,8 +319,10 @@ make web-serve     # then http://127.0.0.1:8000/web/demo.html, and test.html
 
 `lem/contexts.lem` shows pythia's contexts in glui's widgets: the index of the
 root contexts, and one context's log, a page each. Its host is the glui view
-of pythia's node server (`pythia/interaction/node/view.py` in pythia), at
-`/TOKEN/lem/`. It sends a page's facts: `Context` for each context, with the
+of pythia's node server (`pythia/interaction/node/view.py` in pythia), whose
+pages are the server's, at `/TOKEN/` (its plain pages are under
+`/TOKEN/legacy/`), and which serves what they ask for under `/TOKEN/lem/`.
+It sends a page's facts: `Context` for each context, with the
 label that it's given, if any, which the index shows in a column of its own,
 and a `Tagged` for each of its tags; with them, its tags as one text, and the
 URL that keeps them, by which its row has a ✎, which opens a row under it,

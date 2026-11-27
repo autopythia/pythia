@@ -122,8 +122,9 @@ class SessionTests(NodeTest):
             for name, data in (("shot.png", b"\x89PNG\r\n\x1a\n" + b"\0" * 24),
                                ("data.bin", bytes(range(256)))):
                 (wiki.root / name).write_bytes(data)
-            requests = [get(1, "/w/shot.png"), get(2, "/w/data.bin"), get(3, "/")]
-            requests.append({**get(4, "/w/shot.png"), "method": "HEAD"})
+            requests = [get(1, "/legacy/w/shot.png"), get(2, "/legacy/w/data.bin"),
+                        get(3, "/")]
+            requests.append({**get(4, "/legacy/w/shot.png"), "method": "HEAD"})
             requests.append({"id": 5})  # an error is still a negotiated text response
             first = {"node": 1, "base": BASE, "binary": True}
             output = io.BytesIO()

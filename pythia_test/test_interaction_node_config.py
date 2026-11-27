@@ -339,9 +339,8 @@ class ServedTests(unittest.TestCase):
             url = re.fullmatch(r"node: (http://127\.0\.0\.1:[0-9]+/[A-Za-z0-9_-]{43}/)\n",
                                printed[2])
             self.assertIsNotNone(url, printed[2])
-            self.assertEqual(printed[4], f"node: remote node sim: {url[1]}n/sim/, and in "
-                                         f"glui's view: {url[1]}n/sim/lem/\n")
-            with urllib.request.urlopen(url[1] + "n/sim/lem/", timeout=20) as response:
+            self.assertEqual(printed[4], f"node: remote node sim: {url[1]}n/sim/\n")
+            with urllib.request.urlopen(url[1] + "n/sim/", timeout=20) as response:
                 self.assertEqual(response.headers["Content-Security-Policy"], view.PAGE_CSP)
             process.send_signal(signal.SIGINT)
             self.assertEqual(process.wait(timeout=60), 0)

@@ -355,11 +355,14 @@ class Listing(NamedTuple):
 
     def roots(self) -> List[dict]:
         """Its roots, as its index gives them, in its order, each once: the fields of each
-        Context that's of their types, and links to a page of its own."""
+        Context that's of their types, and links to a page of its own: its log in its view,
+        at ``c/N`` past its base, or at ``lem/c/N`` on a node from before the view took
+        the plain pages' place."""
         roots: Dict[str, dict] = {}
+        logs = (f"{self.remote.base}/c/", f"{self.remote.base}/lem/c/")
         for fields in sorted(self._facts("Context", ROOT, ROOT_TOO),
                              key=lambda each: each["rank"]):
-            if fields["to"].startswith(f"{self.remote.base}/lem/c/"):
+            if fields["to"].startswith(logs):
                 roots.setdefault(fields["id"], fields)
         return list(roots.values())
 

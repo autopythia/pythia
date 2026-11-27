@@ -24,7 +24,7 @@ from typing import Dict, Optional, Sequence
 from .._cli_editor import safe_text
 from ..registry import abbreviate, registry_path, save_prefix_of
 from .contexts import Roots, shown_path
-from .pages import _KEY, absent_note, when
+from .pages import _KEY, LEGACY, absent_note, when
 from . import config, remote, stdio, unix
 from .server import ADDRESS, App, Server
 from .store import Store
@@ -306,11 +306,9 @@ def _serve(server: Server, roots: Roots, settings: Optional[Path] = None) -> int
         if files.missing():
             _say(f"glui's view can't be shown: it needs files that aren't in "
                  f"{shown_path(files.directory)}/: {', '.join(files.missing())}")
-        else:
-            _say(f"in glui's view: {server.url}lem/")
+        _say(f"plain pages: {server.url}{LEGACY}/")
         for name in server.app.remotes:
-            _say(f"remote node {name}: {server.url}n/{name}/, and in glui's view: "
-                 f"{server.url}n/{name}/lem/")
+            _say(f"remote node {name}: {server.url}n/{name}/")
         port = server.server_port
         _say(f"from another machine: ssh -L {port}:{ADDRESS}:{port} HOST")
         try:

@@ -1,11 +1,15 @@
-"""The glui view: the node's root contexts, in glui's widgets, in a browser.
+"""The glui view: the node's root contexts, in glui's widgets, in a browser; the node
+server's pages, at ``/TOKEN/``, which took the place of its plain pages (``pages.py``),
+under ``/TOKEN/legacy/`` since.
 
-Its two pages, ``/TOKEN/lem/`` for the roots and ``/TOKEN/lem/c/N`` for root
+Its two pages, ``/TOKEN/`` for the roots and ``/TOKEN/c/N`` for root
 N's log, each load glui's scripts and stylesheets, and the program that shows
 them, ``lem/contexts.lem`` compiled, from ``_pythia_ui/`` beside the package
 (``Files``), at ``/TOKEN/lem/files/NAME``. Each also names what a page with
 tabs needs: the index's facts, where a root's tab finds its log's URLs,
-``/TOKEN/lem/tab/N``, and, for a log, the tab that it opens. A page's facts
+``/TOKEN/lem/tab/N``, and, for a log, the tab that it opens. What the pages ask for
+is under ``/TOKEN/lem/``, where the pages themselves were before, whose addresses
+there lead to theirs now (``moved``). A page's facts
 come as JSON steps (``_pythia_ui/src/lem/host.rs``), from
 ``/TOKEN/lem/facts/`` and ``/TOKEN/lem/facts/c/N``: for a log, its turns, each
 with the line where it starts, and its last rows. A log's rows are its
@@ -45,14 +49,15 @@ The view's pages have a content security policy of their own, which runs
 the server's scripts, styles and fetches, and nothing else; its facts,
 bodies and files allow nothing.
 
-With the node's wiki, ``/TOKEN/lem/w/PATH`` is a page of the view that opens
+With the node's wiki, ``/TOKEN/w/PATH`` is a page of the view that opens
 wiki page PATH in a tab of the wiki's, or shows the tab that has it, which a
 program of its own shows, ``lem/wiki.lem``, from its facts at
 ``/TOKEN/lem/facts/w/PATH``, each page with its links resolved, its backlinks
 and its history, beside the wiki's tree, its recent changes and a search
 (``wikiview.py``). Each page of the view then names what a tab of the wiki's
 needs, and draws images from this server too; the server's store keeps the
-wiki's tabs, each with its page and its history (``wiki-tabs``). The index
+wiki's tabs, each with its page and its history (``wiki-tabs``); its attachments
+are the plain pages' (``WikiView.file_url``). The index
 links to the wiki's start page. A log's formatted messages resolve their [[links]]
 from this node's wiki root, in each chunk's Message facts.
 """
@@ -152,6 +157,15 @@ def woke(record: dict) -> bool:
     its header and the time."""
     return (record.get("type") == "message" and record.get("role") == "user"
             and content_text(message_content(record)).startswith(_WAKE))
+
+
+def moved(rest: str) -> bool:
+    """Whether ``rest``, a path past ``/TOKEN/lem/``, is the address that one of the view's
+    pages had there (``View.page``), before they took the plain pages' place: the roots',
+    "", a log's, ``c/N``, or a page of the wiki's, ``w/PATH``; which the server sends on to
+    the same path past the token."""
+    what, _, name = rest.partition("/")
+    return not rest or (what == "c" and bool(name)) or what == "w"
 
 
 class Files:
@@ -330,8 +344,9 @@ def summary(context: Context, first: int, last: int) -> str:
 
 
 class View:
-    """The view's routes, past ``/TOKEN/lem/``, on the server's pages (``pages.Pages``);
-    and, with ``wiki``, the wiki's (``wikiview.py``)."""
+    """The view's pages, past the token (``page``), and what they ask for, past
+    ``/TOKEN/lem/`` (``respond``), on the server's pages (``pages.Pages``); and, with
+    ``wiki``, the wiki's (``wikiview.py``)."""
 
     def __init__(self, files: Optional[Files] = None, store: Optional[Store] = None,
                  wiki: Optional[Wiki] = None) -> None:
@@ -339,17 +354,27 @@ class View:
         self.store = store
         self.wiki = None if wiki is None else WikiView(wiki)
 
-    def respond(self, pages: Pages, rest: str) -> Response:
-        """``rest``, the path past ``/TOKEN/lem/``, percent-decoded."""
+    def page(self, pages: Pages, rest: str) -> Optional[Response]:
+        """The view's page whose path past the token is ``rest``, percent-decoded: the
+        roots', for ""; root N's log, ``c/N``; and, with the node's wiki, a page of the
+        wiki's, ``w/PATH``. None for any other path."""
         what, _, name = rest.partition("/")
         if not rest:
             return self._page(pages, "root contexts", f"{pages.base}/lem/facts/")
         if what == "c" and name:
             return self._log_page(pages, name)
+        if what == "w":
+            return self._wiki(pages, what, name)
+        return None
+
+    def respond(self, pages: Pages, rest: str) -> Response:
+        """What the view's pages ask for, ``rest`` being its path past ``/TOKEN/lem/``,
+        percent-decoded: facts, rows, runs, bodies, files and the like."""
+        what, _, name = rest.partition("/")
         if what == "facts" and not name:
             return _steps(self.index_facts(pages))
-        if what in ("w", "wfound", "wdiff") or (what == "facts" and (name == "w"
-                                                                     or name.startswith("w/"))):
+        if what in ("wfound", "wdiff") or (what == "facts" and (name == "w"
+                                                                or name.startswith("w/"))):
             return self._wiki(pages, what, name)
         if what == "facts" and name.startswith("c/"):
             facts = self.log_facts(pages, name[2:])
@@ -437,16 +462,18 @@ class View:
         if missing:
             return pages.not_found(f"The glui view needs files that aren't in "
                                    f"{shown_path(self.files.directory)}/: "
-                                   f"{', '.join(missing)}.")
+                                   f"{', '.join(missing)}; the plain pages, at "
+                                   f"{pages.plain}/, need none.")
         files = f"{pages.base}/lem/files/"
-        lem = f"{h(pages.base)}/lem/"
+        home = f"{h(pages.base)}/"
+        lem = f"{home}lem/"
         data = (f' data-facts="{h(facts)}" data-store="{lem}store/session"'
                 f' data-index="{lem}facts/" data-tab="{lem}tab/{{id}}"'
-                f' data-log="{lem}c/{{id}}" data-home="{lem}"'
+                f' data-log="{home}c/{{id}}" data-home="{home}"'
                 + ("" if opens is None else f' data-open="{h(opens)}"'))
         csp = PAGE_CSP
         if self.wiki is not None:
-            data += (f' data-wiki="{lem}w/{{path}}" data-wfacts="{lem}facts/w/{{path}}"'
+            data += (f' data-wiki="{home}w/{{path}}" data-wfacts="{lem}facts/w/{{path}}"'
                      f' data-wfound="{lem}wfound/={{text}}" data-wdiff="{lem}wdiff/{{id}}"'
                      f' data-wtabs="{lem}store/wiki-tabs"')
             csp = WIKI_CSP
@@ -459,7 +486,7 @@ class View:
             "" if grow is None else f' data-grow="{h(grow)}"') + (
             "" if stars is None else f' data-stars="{h(stars)}"') + (
             "" if pins is None else f' data-pins="{h(pins)}"')
-        plain = f"{pages.base}/" if plain is None else plain
+        plain = f"{pages.plain}/" if plain is None else plain
         return Response(200, (
             f"<!doctype html>\n<html lang=en{data}>\n<head>\n<meta charset=utf-8>\n"
             '<meta name=viewport content="width=device-width, initial-scale=1">\n'
@@ -477,7 +504,7 @@ class View:
         if context is None:
             entry = pages.roots.entry(cid)
             if entry is not None and entry.first is not None:  # another number of a root
-                return Response(303, location=f"{pages.base}/lem/c/{entry.first}")
+                return Response(303, location=f"{pages.base}/c/{entry.first}")
             return pages.context(cid, {})  # why there's no such root here
         urls = self._log_urls(pages, context)
         rows = urls["before"].replace("/before/", "/{way}/")
@@ -502,7 +529,7 @@ class View:
                 "run": f"{lem}/run/{number}/{{run}}", "body": f"{lem}/body/{number}/{{line}}",
                 "grow": f"{lem}/grow/{number}/{generation}/{{lines}}",
                 "stars": f"{lem}/stars/{number}", "pins": f"{lem}/pins/{number}",
-                "plain": f"{pages.base}/c/{number}"}
+                "plain": f"{pages.plain}/c/{number}"}
 
     def tab(self, pages: Pages, cid: str) -> Response:
         """Root ``cid``'s tab, for a page of the view with tabs: its number, its title, and
@@ -530,10 +557,10 @@ class View:
                 problems[context.id] = str(exc)
         title = roots.problem() or f"Root contexts in {shown_path(roots.path)}/"
         steps: list = [["+", "Page", {"title": safe_text(title)}],
-                       ["+", "Nav", {"n": 0, "text": "Plain pages", "to": f"{pages.base}/"}]]
+                       ["+", "Nav", {"n": 0, "text": "Plain pages", "to": f"{pages.plain}/"}]]
         absent = len(roots.entries()) - len(found)
         if absent > 0:  # listed on the plain pages, with why
-            steps.append(["+", "Nav", {"n": 1, "to": f"{pages.base}/", "text": (
+            steps.append(["+", "Nav", {"n": 1, "to": f"{pages.plain}/", "text": (
                 "1 isn't where it's registered" if absent == 1
                 else f"{absent} aren't where they're registered")}])
         if self.wiki is not None:
@@ -560,7 +587,7 @@ class View:
                 "lines": 0 if problem else len(context),
                 "size": "?" if problem else byte_count(context.index.size),
                 "changed": "?" if problem else when(context.index.changed),
-                "rank": rank, "to": f"{pages.base}/lem/c/{quote(context.id)}",
+                "rank": rank, "to": f"{pages.base}/c/{quote(context.id)}",
                 "label": safe_text(given["label"]), "tags": " ".join(given["tags"]),
                 "keep": "" if self.store is None else
                 f"{pages.base}/lem/roots/{quote(context.id)}"}])
@@ -580,7 +607,10 @@ class View:
         index gives them (``remote.listings``), by ids of their own, as ``NAME/ID``, and what
         each is doing; what isn't a root of its, linking through it, isn't shown. A root has
         the label that its node gives it, but neither its tags nor a way to keep them, here,
-        until where they're kept is settled (decision 11 of the contexts view's plan)."""
+        until where they're kept is settled (decision 11 of the contexts view's plan). The
+        node's row links to its view at ``lem/``, which is its view's index on a node of any
+        version: one from before the view took the plain pages' place shows it there, and
+        one since sends it on to its place."""
         node = listing.remote
         roots, busy, gone = listing.roots(), listing.doing(), listing.away()
         host = (node.hello or {}).get("host")
@@ -635,16 +665,17 @@ class View:
             with index.lock:
                 steps: list = [
                     ["+", "Page", {"title": safe_text(self._title(context)),
-                                   "items": f"{pages.base}/c/{number}?line=",
-                                   "turns": f"{pages.base}/c/{number}?turn=",
+                                   "items": f"{pages.plain}/c/{number}?line=",
+                                   "turns": f"{pages.plain}/c/{number}?turn=",
                                    "first": 1, "id": safe_text(context.label)}],
                     *self.activity_facts(context),
                     *self.workdir_facts(context),
                     ["+", "Length", {"lines": len(index)}],
                     *(["+", "Stars", {"line": line}] for line in self._stars(context)),
                     *self.pin_facts(pages, context),
-                    ["+", "Nav", {"n": 0, "text": "Root contexts", "to": f"{pages.base}/lem/"}],
-                    ["+", "Nav", {"n": 1, "text": "Plain pages", "to": f"{pages.base}/c/{number}"}]]
+                    ["+", "Nav", {"n": 0, "text": "Root contexts", "to": f"{pages.base}/"}],
+                    ["+", "Nav", {"n": 1, "text": "Plain pages",
+                                  "to": f"{pages.plain}/c/{number}"}]]
                 steps.extend(self.turn_facts(context, 0))
                 steps.extend(self.chunk(pages, context, *spans(context, len(index) - 1, False)))
         except OSError:

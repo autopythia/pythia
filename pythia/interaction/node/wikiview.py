@@ -3,17 +3,20 @@ the glui view (``lem/wiki.lem``), each with its links resolved, its backlinks an
 history, beside the wiki's tree, its recent changes and a search; each page's plain
 form, for a browser without script; and its attachments.
 
-Its routes, past the token (``view.py``, ``server.py``):
+Its routes, past the token (``view.py``, ``server.py``), where ``lem/w/PATH`` leads to
+``w/PATH``, as a page of the view's did before the view took the plain pages' place:
 
-- ``lem/w/PATH``: a page of the view that opens wiki page PATH, or the start page,
+- ``w/PATH``: a page of the view that opens wiki page PATH, or the start page,
   Index, for none, in a tab of the wiki's (``view.py``, W1d); its facts, as JSON steps,
   at ``lem/facts/w/PATH``; a search's, at
   ``lem/wfound/=TEXT``, after a ``=`` so that no text is a path's ``.`` or ``..``; and
   the diff of a change, at ``lem/wdiff/BEFORE-AFTER``, its revisions, ``none`` for no
   page.
-- ``w/PATH``: page PATH's plain page, its text as written; else attachment PATH, an
-  image, by its first bytes, as one, SVG under a policy that runs nothing, and any
-  other file to download; and, for none, the wiki's pages, listed.
+- ``legacy/w/PATH``, with the other plain pages (``pages.py``): page PATH's plain page,
+  its text as written; else attachment PATH, an image, by its first bytes, as one, SVG
+  under a policy that runs nothing, and any other file to download; and, for none, the
+  wiki's pages, listed. The view's pages link to attachments there too (``file_url``):
+  a click on a link to ``w/PATH`` would open a tab of the wiki's.
 
 A page's links resolve here, where both the wiki's tree and the node's roots are known
 (Prose's ``links``): to a page of the view, an attachment, or a root's log; to a line
@@ -104,18 +107,24 @@ class WikiView:
     @staticmethod
     def view_url(pages: Pages, name: str = START_PAGE) -> str:
         """The view's page of page ``name``, the start page unless it's given."""
-        return f"{pages.base}/lem/w/{_quoted(name)}"
+        return f"{pages.base}/w/{_quoted(name)}"
 
     @staticmethod
     def log_url(pages: Pages, context: Context, mark: str = "") -> str:
         """The view's page of root ``context``'s log; at ``mark``, if it's given, ``L12``
         for a line or ``turn-3`` for a turn, which the log's tab goes to, as a jump does."""
-        return f"{pages.base}/lem/c/{_quoted(context.id)}" + (f"#{mark}" if mark else "")
+        return f"{pages.base}/c/{_quoted(context.id)}" + (f"#{mark}" if mark else "")
 
     @staticmethod
     def plain_url(pages: Pages, path: str = "") -> str:
-        """Page ``path``'s plain page, or attachment ``path``; the wiki's list, for ""."""
-        return f"{pages.base}/w/{_quoted(path)}"
+        """Page ``path``'s plain page; the wiki's list, for ""."""
+        return f"{pages.plain}/w/{_quoted(path)}"
+
+    @staticmethod
+    def file_url(pages: Pages, path: str) -> str:
+        """Attachment ``path``, which the plain pages' route sends (``plain``), for the
+        view's pages and the plain pages alike."""
+        return f"{pages.plain}/w/{_quoted(path)}"
 
     # The view's facts.
 
@@ -125,7 +134,7 @@ class WikiView:
         whom it changed, its backlinks and its history; or why it's not there; and the
         tree, which marks it, and the wiki's recent changes."""
         roots = _Roots(pages)
-        steps: list = [["+", "Nav", {"n": 0, "text": "Contexts", "to": f"{pages.base}/lem/"}]]
+        steps: list = [["+", "Nav", {"n": 0, "text": "Contexts", "to": f"{pages.base}/"}]]
         name = path.strip("/") or START_PAGE
         page = None
         try:
@@ -206,7 +215,7 @@ class WikiView:
         if resolved.page is not None:
             return self.view_url(pages, resolved.page)
         if resolved.file is not None:
-            return self.plain_url(pages, resolved.file)
+            return self.file_url(pages, resolved.file)
         if not link.target:
             return "the link names nothing"
         return f"there's no page or file {link.target!r} in the wiki"
@@ -260,7 +269,7 @@ class WikiView:
                 "path": safe_text(path), "parent": safe_text("/".join(parts[:-1])),
                 "rank": len(steps), "pad": INDENT * (len(parts) - 1),
                 "text": safe_text(entry.name.rsplit("/", 1)[-1]), "folder": False,
-                "to": self.view_url(pages, entry.name) if page else self.plain_url(pages, path),
+                "to": self.view_url(pages, entry.name) if page else self.file_url(pages, path),
                 "tip": f"{byte_count(entry.size)}, changed {when(entry.changed)}"}])
         if here is not None:
             steps.append(["+", "Here", {"path": safe_text(here + PAGE_SUFFIX)}])
@@ -336,8 +345,11 @@ class WikiView:
         return self._attachment(pages, path)
 
     def _listing(self, pages: Pages) -> Response:
+        def url(entry) -> str:  # a page's plain page, or an attachment
+            return (self.plain_url if entry.kind == "page" else self.file_url)(pages, entry.name)
+
         rows = "".join(
-            f'<li><a href="{h(self.plain_url(pages, entry.name))}">{h(entry.name)}</a>'
+            f'<li><a href="{h(url(entry))}">{h(entry.name)}</a>'
             f" <span class=note>{h(entry.kind)}, {h(byte_count(entry.size))}</span></li>\n"
             for entry in self.wiki.tree())
         return pages.document("wiki", [("contexts", pages.url()), ("wiki", None)], (

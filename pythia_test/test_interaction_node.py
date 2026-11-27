@@ -48,6 +48,7 @@ from pythia.interaction.registry import Registry
 NODE = Path(contexts.__file__).resolve().parent  # the package under test
 CHECKOUT = NODE.parents[2]  # the pythia checkout that holds it
 TOKEN = "t0ken_" + "x" * 37
+PLAIN = f"/{TOKEN}/legacy"  # the plain pages, past the token
 KEY_A = "context_" + "a1" * 16  # local-0's
 KEY_B = "context_" + "b2" * 16  # old's: its log has session_ and these digits
 KEY_C = "context_" + "c3" * 16  # what b's path holds now
@@ -866,10 +867,10 @@ class RenderTests(WorkspaceTest):
                       "Context compacted using a coldstart pointer.", "[context prefix] 1 item",
                       "[compaction]", "protocol=coldstart input=0 output=0 total=0 cached=0 "
                       "elapsed=0.02s attempts=0",
-                      f'<a href="/{TOKEN}/c/1">saves/local-0.jsonl</a>',
-                      f'<a href="/{TOKEN}/c/1?lines=1-21">lines 1\u201321</a>',
-                      f'<a href="/{TOKEN}/c/1?summary">saves/local-0.summary.md</a>',
-                      f'<a href="/{TOKEN}/c/1?line=3">line 3</a>',
+                      f'<a href="{PLAIN}/c/1">saves/local-0.jsonl</a>',
+                      f'<a href="{PLAIN}/c/1?lines=1-21">lines 1\u201321</a>',
+                      f'<a href="{PLAIN}/c/1?summary">saves/local-0.summary.md</a>',
+                      f'<a href="{PLAIN}/c/1?line=3">line 3</a>',
                       "<span class=d-file>diff --git a/a.py b/a.py</span>"):
             self.assertIn(shown, body)
 
@@ -880,7 +881,7 @@ class RenderTests(WorkspaceTest):
                       "[user-tool-call] retry", "[user-tool-ret] retry [ok]",
                       "[tool-call] icron", html.escape("icron.schedule('Check CI.', after=600)"),
                       "… 36,000 more characters",
-                      f'<a href="/{TOKEN}/c/1?line=47">the whole item</a>'):
+                      f'<a href="{PLAIN}/c/1?line=47">the whole item</a>'):
             self.assertIn(shown, body)
         self.assertNotIn(LONG, body)
         line = self.page(LOCAL, line=47)
@@ -897,7 +898,7 @@ class RenderTests(WorkspaceTest):
 
     def test_a_result_names_its_tool_from_a_call_on_another_page(self):
         self.assertIn("[tool-ret] exec_command [ok]", self.page(LOCAL, lines="47-47"))
-        self.assertIn(f'<a class=ln href="/{TOKEN}/c/1?line=47">47</a>',
+        self.assertIn(f'<a class=ln href="{PLAIN}/c/1?line=47">47</a>',
                       self.page(LOCAL, lines="47"))
 
     def test_older_logs(self):
@@ -922,10 +923,10 @@ class RenderTests(WorkspaceTest):
                       "The start: lines 1–2", "[init]", "[tools]</span> exec_command",
                       "<h2>4 turns</h2>", "Fix the bug &lt;script&gt;", ">/compact<",
                       ">Next step.<", ">/config · Look at this.<",
-                      f'href="/{TOKEN}/c/1?lines=22-33"', "2.4K in · 160 out", "1m 15s",
+                      f'href="{PLAIN}/c/1?lines=22-33"', "2.4K in · 160 out", "1m 15s",
                       str(saves / "local-0.summary.md"), "trace.events.jsonl",
-                      f'action="/{TOKEN}/c/1"',
-                      f'<dt>glui view</dt><dd><a href="/{TOKEN}/lem/c/1">its log, in glui&#x27;s '
+                      f'action="{PLAIN}/c/1"',
+                      f'<dt>glui view</dt><dd><a href="/{TOKEN}/c/1">its log, in glui&#x27;s '
                       "widgets</a></dd>"):
             self.assertIn(shown, body)
         old = self.page(OLD)
@@ -940,25 +941,25 @@ class RenderTests(WorkspaceTest):
             second = self.page(LOCAL, turn=3, page=2)
             line = self.page(LOCAL, line=44)
         self.assertIn("page 1 of 4: lines 34–38", first)
-        self.assertIn(f'href="/{TOKEN}/c/1?turn=3&amp;page=2"', first)
+        self.assertIn(f'href="{PLAIN}/c/1?turn=3&amp;page=2"', first)
         self.assertIn("page 2 of 4: lines 39–43", second)
-        self.assertIn(f'href="/{TOKEN}/c/1?turn=3&amp;page=3#L44"', line)
+        self.assertIn(f'href="{PLAIN}/c/1?turn=3&amp;page=3#L44"', line)
 
     def test_the_summary_links_the_lines_it_covers(self):
         body = self.page(LOCAL, summary="")
-        self.assertIn(f'<a href="/{TOKEN}/c/1?lines=1-21">lines 1\u201321</a>', body)
+        self.assertIn(f'<a href="{PLAIN}/c/1?lines=1-21">lines 1\u201321</a>', body)
 
     def test_the_contexts_page(self):
         body = self.pages().contexts().body
         for shown in (f"<h1>Root contexts in {contexts.shown_path(self.ws.registry)}/</h1>",
                       "<p class=dim>6 root contexts, the last changed first. The 3 that "
                       "aren&#x27;t where they&#x27;re registered come last.</p>",
-                      f'<tr><td class=r>1</td><td class=nw><a href="/{TOKEN}/c/1">local-0</a>',
-                      f'<a href="/{TOKEN}/c/3">proj</a>', f'title="{KEY_A}">context_a1a1</span>',
+                      f'<tr><td class=r>1</td><td class=nw><a href="{PLAIN}/c/1">local-0</a>',
+                      f'<a href="{PLAIN}/c/3">proj</a>', f'title="{KEY_A}">context_a1a1</span>',
                       "model-e", "Old question.", "<span class=mono>context_f6f6</span>",
                       "Nothing is at its path any more", "Its path now holds another save.",
                       "Its full log can&#x27;t be read.",
-                      f'<p><a href="/{TOKEN}/lem/">In glui&#x27;s view</a></p>'):
+                      f'<p><a href="/{TOKEN}/">In glui&#x27;s view</a></p>'):
             self.assertIn(shown, body)
         self.assertNotIn("TOP SECRET", body)
         numbers = re.findall(r"<tr(?: class=dim)?><td class=r>([0-9]+)</td>", body)
@@ -977,9 +978,9 @@ class RenderTests(WorkspaceTest):
 
     def test_keys(self):
         found = self.pages()
-        self.assertEqual(found.key(KEY_E[:14]).location, f"/{TOKEN}/c/3")
-        self.assertEqual(found.key("session_" + KEY_B[8:20]).location, f"/{TOKEN}/c/2")
-        self.assertEqual(found.key(KEY_A).location, f"/{TOKEN}/c/1")
+        self.assertEqual(found.key(KEY_E[:14]).location, f"{PLAIN}/c/3")
+        self.assertEqual(found.key("session_" + KEY_B[8:20]).location, f"{PLAIN}/c/2")
+        self.assertEqual(found.key(KEY_A).location, f"{PLAIN}/c/1")
         for key, why in ((KEY_F[:12], "Nothing is at its path any more"),
                          (KEY_G[:12], "Its path now holds another save."),
                          (KEY_H[:12], "Its full log can&#x27;t be read.")):
@@ -1004,7 +1005,7 @@ class RenderTests(WorkspaceTest):
             shared = found.key("context_a1a1")
             self.assertEqual(shared.status, 200)
             self.assertIn("2 root contexts have a key that starts with context_a1a1", shared.body)
-            self.assertEqual(found.key("context_a1a1a").location, f"/{TOKEN}/c/1")
+            self.assertEqual(found.key("context_a1a1a").location, f"{PLAIN}/c/1")
             self.assertIn(f'title="{KEY_A}">context_a1a1a</span>', found.contexts().body)
 
     def test_roots_that_arent_shown_say_why(self):
@@ -1022,11 +1023,11 @@ class RenderTests(WorkspaceTest):
 
     def test_a_second_number_leads_to_its_root(self):
         found = self.pages()
-        self.assertEqual(found.context(SECOND, {}).location, f"/{TOKEN}/c/1")
+        self.assertEqual(found.context(SECOND, {}).location, f"{PLAIN}/c/1")
         self.assertEqual(found.context(SECOND, {"turn": "2", "page": "1"}).location,
-                         f"/{TOKEN}/c/1?turn=2&page=1")
+                         f"{PLAIN}/c/1?turn=2&page=1")
         self.assertEqual(found.view(style="chat").context(SECOND, {"line": "3"}).location,
-                         f"/{TOKEN}/c/1?line=3&style=chat")
+                         f"{PLAIN}/c/1?line=3&style=chat")
 
     def test_queries_that_name_nothing(self):
         found = self.pages()
@@ -1049,14 +1050,14 @@ class StyleTests(WorkspaceTest):
         return response.body
 
     def test_the_menu_links_this_page_in_each_style(self):
-        view = self.pages().view(style="chat", here=(f"/{TOKEN}/c/1", [("turn", "3")]))
+        view = self.pages().view(style="chat", here=(f"{PLAIN}/c/1", [("turn", "3")]))
         menu = MENU.search(view.context(LOCAL, {"turn": "3"}).body).group(0)
         self.assertIn('<summary title="How the pages look">style: Chat</summary>', menu)
-        self.assertIn(f'<li><a href="/{TOKEN}/c/1?turn=3">Log dark<span class=note>every '
+        self.assertIn(f'<li><a href="{PLAIN}/c/1?turn=3">Log dark<span class=note>every '
                       "item, as the log has it; dark colors</span></a></li>", menu)
-        self.assertIn(f'<li><a href="/{TOKEN}/c/1?turn=3&amp;style=log-light">'
+        self.assertIn(f'<li><a href="{PLAIN}/c/1?turn=3&amp;style=log-light">'
                       "Log light<span class=note>", menu)
-        self.assertIn(f'<li><a href="/{TOKEN}/c/1?turn=3&amp;style=chat" '
+        self.assertIn(f'<li><a href="{PLAIN}/c/1?turn=3&amp;style=chat" '
                       "aria-current=page>Chat<span class=note>", menu)
         self.assertEqual(menu.count("aria-current"), 1)
         for style in styles.BUILT_IN:
@@ -1089,7 +1090,7 @@ class StyleTests(WorkspaceTest):
                 self.assertGreaterEqual(len(links), 3)
                 for link in links:
                     self.assertTrue(link.startswith(f"/{TOKEN}/"), link)
-                    if link.startswith(f"/{TOKEN}/lem/"):
+                    if not link.startswith(f"{PLAIN}/"):
                         continue  # the glui view, whose looks are its own
                     self.assertEqual("style=" in link, kept, link)
                     if kept:
@@ -1100,8 +1101,8 @@ class StyleTests(WorkspaceTest):
                 self.assertNotIn("type=hidden", bodies[0])
             query = f"?style={style}" if kept else ""
             view = self.pages().view(style=style)
-            self.assertEqual(view.key(KEY_E[:14]).location, f"/{TOKEN}/c/3{query}")
-            self.assertEqual(view.context(SECOND, {}).location, f"/{TOKEN}/c/1{query}")
+            self.assertEqual(view.key(KEY_E[:14]).location, f"{PLAIN}/c/3{query}")
+            self.assertEqual(view.context(SECOND, {}).location, f"{PLAIN}/c/1{query}")
 
     def test_log_styles_render_the_same_pages(self):
         roots = self.pages().roots
@@ -1131,7 +1132,7 @@ class StyleTests(WorkspaceTest):
     def test_chat_folds_the_models_work(self):
         body = self.page(LOCAL, turn=1)
         self.assertIn('<details class="it tool t-tool_call" id="L6"><summary>'
-                      f'<a class=ln href="/{TOKEN}/c/1?line=6&amp;style=chat">6</a>'
+                      f'<a class=ln href="{PLAIN}/c/1?line=6&amp;style=chat">6</a>'
                       '<span class=lb title="t1">[tool-call] exec_command</span> '
                       "<span class=gist>ls</span></summary>", body)
         for line, label, line_gist in (
@@ -1150,7 +1151,7 @@ class StyleTests(WorkspaceTest):
         compact = self.page(LOCAL, turn=2)
         self.assertIn('<details class="it t-context_prefix" id="L24"><summary>', compact)
         self.assertIn("<span class=gist>This conversation was compacted.", compact)
-        self.assertIn(f'<a href="/{TOKEN}/c/1?lines=1-21&amp;style=chat">', compact)
+        self.assertIn(f'<a href="{PLAIN}/c/1?lines=1-21&amp;style=chat">', compact)
         self.assertIn("<span class=gist>diff --git a/a.py b/a.py … 3 lines</span>", compact)
         failures = self.page(LOCAL, turn=3)
         self.assertIn('<div class="it err t-model_failure" id="L36">', failures)
@@ -1326,10 +1327,10 @@ class StyleFileTests(unittest.TestCase):
         path.write_text("body{color:blue}\n")
         self.assertIn("body{color:blue}", self.pages("mine").contexts().body)
         app = server.App(contexts.Roots(self.registry), TOKEN, styles=self.styles)
-        self.assertEqual(app.respond("GET", f"/{TOKEN}/?style=mine", ["127.0.0.1"]).status, 200)
+        self.assertEqual(app.respond("GET", f"{PLAIN}/?style=mine", ["127.0.0.1"]).status, 200)
         path.unlink()
         self.assertIsNone(self.styles.get("mine"))
-        self.assertEqual(app.respond("GET", f"/{TOKEN}/?style=mine", ["127.0.0.1"]).status, 400)
+        self.assertEqual(app.respond("GET", f"{PLAIN}/?style=mine", ["127.0.0.1"]).status, 400)
 
     def test_a_stylesheet_that_would_end_its_element_isnt_used(self):
         (self.css / "evil.css").write_text("x{}</STYLE><script>alert(1)</script>\n")
@@ -1415,7 +1416,7 @@ class ViewTests(WorkspaceTest):
         return [fields for _, rel, fields in steps if rel == name]
 
     def test_the_pages_load_glui_and_name_their_facts(self):
-        index = self.get("lem/")
+        index = self.get("")
         self.assertEqual((index.status, index.content_type, index.csp),
                          (200, "text/html", view.PAGE_CSP))
         files = f"/{TOKEN}/lem/files/"
@@ -1427,14 +1428,14 @@ class ViewTests(WorkspaceTest):
         self.assertEqual(index.body.count("<script"), len(view.SCRIPTS))
         self.assertNotRegex(index.body, r"<style|style=|javascript:")
         tabs = (f'data-index="/{TOKEN}/lem/facts/" data-tab="/{TOKEN}/lem/tab/{{id}}" '
-                f'data-log="/{TOKEN}/lem/c/{{id}}" data-home="/{TOKEN}/lem/"')
+                f'data-log="/{TOKEN}/c/{{id}}" data-home="/{TOKEN}/"')
         for shown in (f'<html lang=en data-facts="/{TOKEN}/lem/facts/" '
                       f'data-store="/{TOKEN}/lem/store/session" {tabs}>',
                       "<title>root contexts · node</title>",
-                      f'<noscript><p>The glui view runs in JavaScript; <a href="/{TOKEN}/">the '
+                      f'<noscript><p>The glui view runs in JavaScript; <a href="{PLAIN}/">the '
                       "plain pages</a> need none.</p></noscript>"):
             self.assertIn(shown, index.body)
-        log = self.get("lem/c/1")
+        log = self.get("c/1")
         self.assertEqual((log.status, log.csp), (200, view.PAGE_CSP))
         for shown in (f'<html lang=en data-facts="/{TOKEN}/lem/facts/c/1" '
                       f'data-store="/{TOKEN}/lem/store/session" {tabs} data-open="1" '
@@ -1444,30 +1445,44 @@ class ViewTests(WorkspaceTest):
                       f'data-run="/{TOKEN}/lem/run/1/{{run}}" '
                       f'data-body="/{TOKEN}/lem/body/1/{{line}}" '
                       f'data-grow="/{TOKEN}/lem/grow/1/',
-                      "<title>local-0 (1) · node</title>", f'<a href="/{TOKEN}/c/1">the plain'):
+                      "<title>local-0 (1) · node</title>", f'<a href="{PLAIN}/c/1">the plain'):
             self.assertIn(shown, log.body)
         self.assertRegex(log.body, f'data-grow="/{TOKEN}/lem/grow/1/[1-9][0-9]*/{{lines}}" '
                                    f'data-stars="/{TOKEN}/lem/stars/1" '
                                    f'data-pins="/{TOKEN}/lem/pins/1">')
-        second = self.get(f"lem/c/{SECOND}")  # another number of 1's
-        self.assertEqual((second.status, second.location), (303, f"/{TOKEN}/lem/c/1"))
-        self.assertEqual((self.get("lem").status, self.get("lem").location),
-                         (308, f"/{TOKEN}/lem/"))
+        second = self.get(f"c/{SECOND}")  # another number of 1's
+        self.assertEqual((second.status, second.location), (303, f"/{TOKEN}/c/1"))
         for cid, why in ((REPLACED, "Its path now holds another save."),
                          (GONE, "Nothing is at its path any more"),
                          ("99", "There&#x27;s no root context 99 in")):
-            response = self.get(f"lem/c/{cid}")
+            response = self.get(f"c/{cid}")
             self.assertEqual(response.status, 404, cid)
             self.assertIn(why, response.body)
             self.assertNotIn("TOP SECRET", response.body)
+
+    def test_a_pages_address_under_lem_where_it_was_leads_to_its_place(self):
+        # The view's pages were under lem/ before they took the plain pages' place; what
+        # they ask for is there still.
+        for old, new in (("lem", ""), ("lem/", ""), ("lem/c/1", "c/1"),
+                         (f"lem/c/{SECOND}", f"c/{SECOND}"),
+                         ("lem/c/1?style=chat", "c/1?style=chat"), ("lem/w", "w"),
+                         ("lem/w/Notes/A%20page", "w/Notes/A%20page")):
+            response = self.get(old)
+            self.assertEqual((response.status, response.location), (308, f"/{TOKEN}/{new}"),
+                             old)
+        for asked in ("lem/facts/", "lem/facts/c/1", "lem/files/lem.js"):
+            self.assertEqual(self.get(asked).status, 200, asked)
+        self.assertEqual(self.get("lem/c/").status, 404)
+        legacy = self.get("legacy")
+        self.assertEqual((legacy.status, legacy.location), (308, f"{PLAIN}/"))
 
     def test_the_index(self):
         steps = self.steps("lem/facts/")
         self.assertEqual(self.facts(steps, "Page"), [
             {"title": f"Root contexts in {contexts.shown_path(self.ws.registry)}/"}])
         self.assertEqual(self.facts(steps, "Nav"), [
-            {"n": 0, "text": "Plain pages", "to": f"/{TOKEN}/"},
-            {"n": 1, "text": "3 aren't where they're registered", "to": f"/{TOKEN}/"}])
+            {"n": 0, "text": "Plain pages", "to": f"{PLAIN}/"},
+            {"n": 1, "text": "3 aren't where they're registered", "to": f"{PLAIN}/"}])
         found = {fact["id"]: fact for fact in self.facts(steps, "Context")}
         self.assertEqual(sorted(found), ["local-0 (1)", "old (2)", "proj (3)"])
         self.assertEqual(sorted(fact["rank"] for fact in found.values()), [0, 1, 2])
@@ -1479,13 +1494,13 @@ class ViewTests(WorkspaceTest):
                                  "title": 'Fix the bug <script>alert(1)</script> & "quoted"',
                                  "model": "model-a", "turns": 4, "lines": 63,
                                  "size": pages.byte_count(log.stat().st_size),
-                                 "to": f"/{TOKEN}/lem/c/1", "label": "", "tags": "",
+                                 "to": f"/{TOKEN}/c/1", "label": "", "tags": "",
                                  "keep": ""})  # no store, so no label nor tags to keep
         # The rest, by id: their order is their logs' last change, which may be the same.
         self.assertEqual(sorted((fact["id"], fact["title"], fact["model"], fact["to"])
                                 for fact in found.values()),
-                         [("old (2)", "Old question.", "", f"/{TOKEN}/lem/c/2"),
-                          ("proj (3)", "Elsewhere.", "model-e", f"/{TOKEN}/lem/c/3")])
+                         [("old (2)", "Old question.", "", f"/{TOKEN}/c/2"),
+                          ("proj (3)", "Elsewhere.", "model-e", f"/{TOKEN}/c/3")])
 
     def test_the_tags_in_use_by_name_with_how_many_roots_have_each(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1505,14 +1520,14 @@ class ViewTests(WorkspaceTest):
     def test_a_log(self):
         steps = self.steps("lem/facts/c/1")
         self.assertEqual(self.facts(steps, "Page"), [
-            {"title": "local-0 (1)", "items": f"/{TOKEN}/c/1?line=",
-             "turns": f"/{TOKEN}/c/1?turn=", "first": 1, "id": "local-0 (1)"}])
+            {"title": "local-0 (1)", "items": f"{PLAIN}/c/1?line=",
+             "turns": f"{PLAIN}/c/1?turn=", "first": 1, "id": "local-0 (1)"}])
         self.assertEqual([fields["id"] for fields in self.facts(steps, "Activity")],
                          ["local-0 (1)"])  # what it's doing, for its dot (ActivityTests)
         self.assertEqual(self.facts(steps, "Length"), [{"lines": 63}])
         self.assertEqual(self.facts(steps, "Nav"), [
-            {"n": 0, "text": "Root contexts", "to": f"/{TOKEN}/lem/"},
-            {"n": 1, "text": "Plain pages", "to": f"/{TOKEN}/c/1"}])
+            {"n": 0, "text": "Root contexts", "to": f"/{TOKEN}/"},
+            {"n": 1, "text": "Plain pages", "to": f"{PLAIN}/c/1"}])
         turns = self.facts(steps, "Turn")
         self.assertEqual([(fact["n"], fact["label"], fact["title"], fact["line"])
                           for fact in turns], [
@@ -1654,13 +1669,13 @@ class ViewTests(WorkspaceTest):
         tab = json.loads(response.body)
         # Each request here reads the registry anew, so a log's index, whose generation
         # names its growth, is new each time.
-        page = re.sub(r"/grow/1/[0-9]+/", "/grow/1/G/", self.get("lem/c/1").body)
+        page = re.sub(r"/grow/1/[0-9]+/", "/grow/1/G/", self.get("c/1").body)
         tab["grow"] = re.sub(r"/grow/1/[0-9]+/", "/grow/1/G/", tab["grow"])
         for name in ("facts", "before", "after", "around", "run", "body", "grow", "stars",
                      "pins"):
             self.assertIn(f'data-{name}="{html.escape(tab[name])}"', page, name)
         self.assertEqual((tab["id"], tab["title"], tab["plain"]),
-                         ("1", "local-0 (1)", f"/{TOKEN}/c/1"))
+                         ("1", "local-0 (1)", f"{PLAIN}/c/1"))
         self.assertEqual(sorted(tab), ["after", "around", "before", "body", "facts", "grow",
                                        "id", "pins", "plain", "run", "stars", "title"])
         for cid in ("99", "", "x", REPLACED):
@@ -1753,14 +1768,15 @@ class ViewTests(WorkspaceTest):
         with tempfile.TemporaryDirectory() as tmp:  # a checkout without most of them
             (Path(tmp) / "web").mkdir()
             shutil.copy(view.UI_DIRECTORY / "web" / "contexts.js", Path(tmp) / "web")
-            response = self.get("lem/", files=tmp)
+            response = self.get("", files=tmp)
             self.assertEqual(response.status, 404)
             self.assertIn("The glui view needs files that aren&#x27;t in", response.body)
+            self.assertIn(f"the plain pages, at {PLAIN}/, need none.", response.body)
             self.assertIn("src/lem/lem.js, src/glem/glem.js", response.body)
             self.assertNotIn("web/contexts.js", response.body)
             self.assertEqual(self.get("lem/files/contexts.js", files=tmp).status, 200)
             self.assertEqual(self.get("lem/files/lem.js", files=tmp).status, 404)
-            self.assertEqual(self.get("", files=tmp).status, 200)  # the plain pages don't mind
+            self.assertEqual(self.get("legacy/", files=tmp).status, 200)  # the plain pages don't mind
 
     def test_glui_s_pages_preview_the_policy(self):
         # Those that `make web-serve` serves in _pythia_ui/, but frame-ancestors, which
@@ -2016,7 +2032,7 @@ class GrowTests(unittest.TestCase):
     def grown(self):
         """The page's URL for what its log gained since it had a number of lines."""
         found = re.search(r'data-grow="/t0ken_x+/(lem/grow/1/[0-9]+/)\{lines\}"',
-                          self.get("lem/c/1").body)
+                          self.get("c/1").body)
         self.assertIsNotNone(found)
         return found.group(1)
 
@@ -2165,7 +2181,7 @@ class GrowTests(unittest.TestCase):
         self.assertEqual([fields["title"] for _, rel, fields in facts if rel == "Page"],
                          ["s (1) · the bug"])
         self.assertEqual(json.loads(get("lem/tab/1").body)["title"], "s (1) · the bug")
-        self.assertIn("<title>s (1) · the bug · node</title>", get("lem/c/1").body)
+        self.assertIn("<title>s (1) · the bug · node</title>", get("c/1").body)
         for path, body, status in (("lem/roots/9", b'{"label": "x", "tags": []}', 404),
                                    ("lem/roots/1", b'{"label": 1, "tags": []}', 400),
                                    ("lem/roots/1", b'{"label": "x", "tags": ["X"]}', 400),
@@ -2335,7 +2351,7 @@ class ActivityTests(unittest.TestCase):
         self.held().close()
         self.assertEqual(said(steps("lem/facts/")), [("s (1)", "Gray")])
         self.assertEqual(said(steps("lem/facts/c/1")), [("s (1)", "Gray")])
-        page = app.respond("GET", f"/{TOKEN}/lem/c/1", ["127.0.0.1"]).body
+        page = app.respond("GET", f"/{TOKEN}/c/1", ["127.0.0.1"]).body
         grow = re.search(r'data-grow="/t0ken_x+/(lem/grow/1/[0-9]+/)\{lines\}"', page).group(1)
         self.held(phase="sampling")  # a CLI runs on it now, though its log hasn't changed
         self.assertEqual(said(steps(grow + str(len(self.roots.get("1"))))), [("s (1)", "Green")])
@@ -2352,7 +2368,7 @@ class ActivityTests(unittest.TestCase):
         def said(path, relation):
             return [fields for _, rel, fields in steps(path) if rel == relation]
 
-        page = app.respond("GET", f"/{TOKEN}/lem/c/1", ["127.0.0.1"]).body
+        page = app.respond("GET", f"/{TOKEN}/c/1", ["127.0.0.1"]).body
         grow = re.search(r'data-grow="/t0ken_x+/(lem/grow/1/[0-9]+/)\{lines\}"', page).group(1)
         grow += str(len(self.roots.get("1")))
         # No CLI has said where it works, nor that its user is away.
@@ -2455,13 +2471,13 @@ class ServerTests(unittest.TestCase):
             status, headers, _ = self.get(f"/{TOKEN}/", method=method)
             self.assertEqual((status, headers.get("allow")), (405, "GET, HEAD"), method)
             self.assertEqual(self.get("/", method=method)[0], 404, method)
-        get = self.get(f"/{TOKEN}/c/1")
-        head = self.get(f"/{TOKEN}/c/1", method="HEAD")
+        get = self.get(f"{PLAIN}/c/1")
+        head = self.get(f"{PLAIN}/c/1", method="HEAD")
         self.assertEqual((head[0], head[2]), (200, b""))
         self.assertEqual(head[1]["content-length"], str(len(get[2])))
 
     def test_headers(self):
-        for path, status in ((f"/{TOKEN}/", 200), (f"/{TOKEN}/c/nothing", 404), ("/", 404)):
+        for path, status in ((f"{PLAIN}/", 200), (f"{PLAIN}/c/nothing", 404), ("/", 404)):
             got, headers, _ = self.get(path)
             self.assertEqual(got, status)
             self.assertEqual(headers["content-security-policy"], server.CSP)
@@ -2471,10 +2487,10 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(headers[name], value, path)
         self.assertTrue(server.CSP.startswith("default-src 'none';"))
         self.assertNotIn("script-src", server.CSP)  # so no script runs
-        self.assertEqual(self.get(f"/{TOKEN}/")[1]["content-type"], "text/html; charset=utf-8")
+        self.assertEqual(self.get(f"{PLAIN}/")[1]["content-type"], "text/html; charset=utf-8")
 
     def test_gzip_only_when_accepted(self):
-        path = f"/{TOKEN}/c/1?line=47"  # over 64 KiB
+        path = f"{PLAIN}/c/1?line=47"  # over 64 KiB
         _, plain_headers, plain_body = self.get(path)
         self.assertGreater(len(plain_body), server.GZIP_BYTES)
         self.assertNotIn("content-encoding", plain_headers)
@@ -2483,39 +2499,42 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(gzip.decompress(body), plain_body)
         _, headers, _ = self.get(path, headers=[("Accept-Encoding", "gzip;q=0")])
         self.assertNotIn("content-encoding", headers)
-        _, headers, _ = self.get(f"/{TOKEN}/c/2", headers=[("Accept-Encoding", "gzip")])
+        _, headers, _ = self.get(f"{PLAIN}/c/2", headers=[("Accept-Encoding", "gzip")])
         self.assertNotIn("content-encoding", headers)  # too short to bother
 
     def test_nothing_but_roots_is_read(self):
-        for path in (f"/{TOKEN}/c/..%2Fsecret", f"/{TOKEN}/c/../secret",
-                     f"/{TOKEN}/c/%2E%2E/secret", f"/{TOKEN}/c/..%2F..%2F..%2Fetc%2Fpasswd",
-                     f"/{TOKEN}/c/secret", f"/{TOKEN}/c/local-0", f"/{TOKEN}/c/saves%2Fsecret",
-                     f"/{TOKEN}/c/{REPLACED}", f"/{TOKEN}/c/{REPLACED}?turn=1",
-                     f"/{TOKEN}/c/{UNREADABLE}?line=2", f"/{TOKEN}/c/{GONE}",
-                     f"/{TOKEN}/k/{KEY_C[:12]}", f"/{TOKEN}/k/{KEY_D[:12]}"):
+        logs = ("c/..%2Fsecret", "c/../secret", "c/%2E%2E/secret",
+                "c/..%2F..%2F..%2Fetc%2Fpasswd", "c/secret", "c/local-0", "c/saves%2Fsecret",
+                f"c/{REPLACED}", f"c/{UNREADABLE}", f"c/{GONE}")
+        for path in (*(f"{base}/{log}" for log in logs for base in (f"/{TOKEN}", PLAIN)),
+                     f"{PLAIN}/c/{REPLACED}?turn=1", f"{PLAIN}/c/{UNREADABLE}?line=2",
+                     f"{PLAIN}/k/{KEY_C[:12]}", f"{PLAIN}/k/{KEY_D[:12]}"):
             status, _, body = self.get(path)
             self.assertEqual(status, 404, path)
             self.assertNotIn(b"TOP SECRET", body)
-        for path in (f"/{TOKEN}/x", f"/{TOKEN}/c/", f"/{TOKEN}/k/", f"/{TOKEN}/r/1"):
+        for path in (f"/{TOKEN}/x", f"/{TOKEN}/c/", f"/{TOKEN}/k/", f"/{TOKEN}/r/1",
+                     f"/{TOKEN}/k/{KEY_A[:12]}", f"{PLAIN}/x", f"{PLAIN}/c/", f"{PLAIN}/k/",
+                     f"{PLAIN}/r/1", f"{PLAIN}//"):
             self.assertEqual(self.get(path)[0], 404, path)
 
     def test_queries(self):
-        for path in (f"/{TOKEN}/?x=1", f"/{TOKEN}/c/1?turn=1&turn=2",
-                     f"/{TOKEN}/c/1?bogus=1", f"/{TOKEN}/k/{KEY_A[:12]}?line=2",
-                     f"/{TOKEN}/c/1?" + "&".join(f"a{n}=1" for n in range(20))):
+        for path in (f"{PLAIN}/?x=1", f"{PLAIN}/c/1?turn=1&turn=2",
+                     f"{PLAIN}/c/1?bogus=1", f"{PLAIN}/k/{KEY_A[:12]}?line=2",
+                     f"{PLAIN}/c/1?" + "&".join(f"a{n}=1" for n in range(20)),
+                     f"/{TOKEN}/?x=1", f"/{TOKEN}/c/1?turn=1", f"/{TOKEN}/c/1?line=3"):
             self.assertEqual(self.get(path)[0], 400, path)
-        self.assertEqual(self.get(f"/{TOKEN}/c/1?turn=2&page=1")[0], 200)
+        self.assertEqual(self.get(f"{PLAIN}/c/1?turn=2&page=1")[0], 200)
 
     def test_names_show_as_text(self):
-        _, _, body = self.get(f"/{TOKEN}/")
-        self.assertIn(f'<a href="/{TOKEN}/c/8">odd name?#%</a>', body.decode())
-        status, _, page = self.get(f"/{TOKEN}/c/8?turn=1")
+        _, _, body = self.get(f"{PLAIN}/")
+        self.assertIn(f'<a href="{PLAIN}/c/8">odd name?#%</a>', body.decode())
+        status, _, page = self.get(f"{PLAIN}/c/8?turn=1")
         self.assertEqual(status, 200)
         self.assertIn(b"<h1>odd name?#% (8): turn 1 of 1</h1>", page)
         if self.bad_name:
-            self.assertIn(f'<a href="/{TOKEN}/c/9">bad<span class=esc>\\udcff</span></a>',
+            self.assertIn(f'<a href="{PLAIN}/c/9">bad<span class=esc>\\udcff</span></a>',
                           body.decode())
-            status, _, page = self.get(f"/{TOKEN}/c/9?turn=1")
+            status, _, page = self.get(f"{PLAIN}/c/9?turn=1")
             self.assertEqual(status, 200)
             self.assertIn(b"Bad.", page)
 
@@ -2527,56 +2546,57 @@ class ServerTests(unittest.TestCase):
             if b"TOP SECRET" in body:
                 shown.append(path)
 
-        statuses = crawl(self.port, f"/{TOKEN}/", look=look)
+        statuses = crawl(self.port, f"{PLAIN}/", look=look)
         self.assertEqual({path: status for path, status in statuses.items()
                           if status not in (200, 303)}, {})
         self.assertGreater(len(statuses), 100)
         self.assertEqual(shown, [])
         for style in ("log-light", "chat"):  # through the menu
             self.assertTrue(any(f"style={style}" in path for path in statuses))
-        for turn_page in (f"/{TOKEN}/c/1?turn={number}" for number in range(5)):
+        for turn_page in (f"{PLAIN}/c/1?turn={number}" for number in range(5)):
             self.assertIn(turn_page, statuses)
         for cid in (OLD, PROJ, "8"):
-            self.assertIn(f"/{TOKEN}/c/{cid}", statuses)
+            self.assertIn(f"{PLAIN}/c/{cid}", statuses)
+            self.assertEqual(statuses[f"/{TOKEN}/c/{cid}"], 200)  # its log, in the view
         self.assertEqual(snapshot(self.ws.tmp), before)
 
     def test_a_page_in_a_style(self):
-        default = self.get(f"/{TOKEN}/c/1?turn=1")[2].decode()
+        default = self.get(f"{PLAIN}/c/1?turn=1")[2].decode()
         self.assertIn("style: Log dark</summary>", default)
         self.assertIn("color-scheme:only dark", default)
         for style in styles.BUILT_IN:
             first_line = (NODE / "css" / f"{style.name}.css").read_text().split("\n", 1)[0]
-            status, _, body = self.get(f"/{TOKEN}/c/1?turn=1&style={style.name}")
+            status, _, body = self.get(f"{PLAIN}/c/1?turn=1&style={style.name}")
             self.assertEqual(status, 200)
             self.assertIn(first_line, body.decode())
             self.assertIn(f"style: {style.label}</summary>", body.decode())
             if style.name != "log-dark":
                 self.assertNotIn(first_line, default)
-        for path in (f"/{TOKEN}/?style=nope", f"/{TOKEN}/?style=", f"/{TOKEN}/?style=base",
-                     f"/{TOKEN}/?style=log", f"/{TOKEN}/?style=chat&style=log-dark",
-                     f"/{TOKEN}/?style=%3Cscript%3E",
-                     f"/{TOKEN}/?style=CHAT", f"/{TOKEN}/?style=..%2Fbase",
-                     f"/{TOKEN}/c/1?turn=1&style=chat&bogus=1"):
+        for path in (f"{PLAIN}/?style=nope", f"{PLAIN}/?style=", f"{PLAIN}/?style=base",
+                     f"{PLAIN}/?style=log", f"{PLAIN}/?style=chat&style=log-dark",
+                     f"{PLAIN}/?style=%3Cscript%3E",
+                     f"{PLAIN}/?style=CHAT", f"{PLAIN}/?style=..%2Fbase",
+                     f"{PLAIN}/c/1?turn=1&style=chat&bogus=1"):
             status, _, body = self.get(path)
             self.assertEqual(status, 400, path)
             self.assertNotIn(b"<script>", body)
         for style in ("log-light", "chat"):
-            for path, location in ((f"/{TOKEN}/k/{KEY_B[:14]}?style={style}", "c/2"),
-                                   (f"/{TOKEN}/c/{SECOND}?style={style}", "c/1")):
+            for path, location in ((f"{PLAIN}/k/{KEY_B[:14]}?style={style}", "c/2"),
+                                   (f"{PLAIN}/c/{SECOND}?style={style}", "c/1")):
                 status, headers, _ = self.get(path)
                 self.assertEqual((status, headers["location"]),
-                                 (303, f"/{TOKEN}/{location}?style={style}"))
+                                 (303, f"{PLAIN}/{location}?style={style}"))
 
     def test_the_servers_own_style(self):
         for style in ("log-light", "chat"):
             app = server.App(contexts.Roots(self.ws.registry), TOKEN, style=style)
-            body = app.respond("GET", f"/{TOKEN}/c/1?turn=1", ["127.0.0.1"]).body
+            body = app.respond("GET", f"{PLAIN}/c/1?turn=1", ["127.0.0.1"]).body
             tag = "details" if style == "chat" else "div"
             self.assertIn(f'<{tag} class="it tool t-tool_call" id="L6">', body)
-            self.assertIn(f'<a href="/{TOKEN}/c/1?turn=1&amp;style=log-dark">Log dark', body)
+            self.assertIn(f'<a href="{PLAIN}/c/1?turn=1&amp;style=log-dark">Log dark', body)
             # Its links keep its style without naming it.
             self.assertNotIn("style=", outside(body))
-            overview = app.respond("GET", f"/{TOKEN}/c/1", ["127.0.0.1"]).body
+            overview = app.respond("GET", f"{PLAIN}/c/1", ["127.0.0.1"]).body
             self.assertNotIn("type=hidden", overview)
 
     def test_a_ninth_request_at_once_is_refused(self):
@@ -2606,9 +2626,9 @@ class ServerTests(unittest.TestCase):
 
     def test_each_route_has_its_policy_and_type(self):
         for path, csp, kind in (
-                (f"/{TOKEN}/", server.CSP, "text/html"), (f"/{TOKEN}/c/1", server.CSP, "text/html"),
-                (f"/{TOKEN}/lem/", view.PAGE_CSP, "text/html"),
-                (f"/{TOKEN}/lem/c/1", view.PAGE_CSP, "text/html"),
+                (f"{PLAIN}/", server.CSP, "text/html"), (f"{PLAIN}/c/1", server.CSP, "text/html"),
+                (f"/{TOKEN}/", view.PAGE_CSP, "text/html"),
+                (f"/{TOKEN}/c/1", view.PAGE_CSP, "text/html"),
                 (f"/{TOKEN}/lem/facts/", view.DATA_CSP, "application/json"),
                 (f"/{TOKEN}/lem/facts/c/1", view.DATA_CSP, "application/json"),
                 (f"/{TOKEN}/lem/body/1/10", view.DATA_CSP, "application/json"),
@@ -2627,8 +2647,8 @@ class ServerTests(unittest.TestCase):
                          "img-src data:; connect-src 'self'; base-uri 'none'; "
                          "form-action 'none'; frame-ancestors 'none'")
         self.assertEqual(view.DATA_CSP, "default-src 'none'; frame-ancestors 'none'")
-        self.assertEqual(self.get(f"/{TOKEN}/lem")[1]["location"], f"/{TOKEN}/lem/")
-        for path in (f"/{TOKEN}/lem/?x=1", f"/{TOKEN}/lem/facts/c/1?line=2"):
+        self.assertEqual(self.get(f"/{TOKEN}/lem")[1]["location"], f"/{TOKEN}/")
+        for path in (f"/{TOKEN}/?x=1", f"/{TOKEN}/lem/facts/c/1?line=2"):
             self.assertEqual(self.get(path)[0], 400, path)
         for path in ("/lem/", f"/{TOKEN[:-1]}/lem/", "/lem/files/lem.js", f"/x/{TOKEN}/lem/"):
             self.assertEqual(self.get(path)[0::2], (404, b"Not found.\n"), path)
@@ -2781,14 +2801,15 @@ class OptionTests(WorkspaceTest):
             self.assertIsNotNone(match, printed[1])
             port = int(match[2])
             self.assertNotEqual(port, 0)
-            self.assertEqual(printed[2], f"node: in glui's view: {match[1]}lem/\n")
+            self.assertEqual(printed[2], f"node: plain pages: {match[1]}legacy/\n")
             self.assertEqual(printed[3], f"node: from another machine: ssh -L {port}:127.0.0.1:"
                              f"{port} HOST\n")
             with urllib.request.urlopen(match[1], timeout=20) as response:
                 self.assertEqual(response.status, 200)
-                self.assertIn(b"local-0", response.read())
-            with urllib.request.urlopen(match[1] + "lem/", timeout=20) as response:
                 self.assertEqual(response.headers["Content-Security-Policy"], view.PAGE_CSP)
+            with urllib.request.urlopen(match[1] + "legacy/", timeout=20) as response:
+                self.assertEqual(response.status, 200)
+                self.assertIn(b"local-0", response.read())
             process.send_signal(signal.SIGINT)
             self.assertEqual(process.wait(timeout=60), 0)
         finally:
@@ -2859,7 +2880,7 @@ class LiveTests(unittest.TestCase):
         threading.Thread(target=live.serve_forever, daemon=True).start()
         try:
             started = time.monotonic()
-            statuses = crawl(live.server_port, f"/{TOKEN}/",
+            statuses = crawl(live.server_port, f"{PLAIN}/",
                              keep=lambda link: "line=" not in link and "lines=" not in link)
             program, problems = json.loads(PROGRAM.read_text()), {}
 

@@ -1,5 +1,6 @@
-"""The node server's pages: its root contexts, a context and its turns, runs
-of lines, and items.
+"""The node server's plain pages, under ``/TOKEN/legacy/`` since the glui view
+(``view.py``) took their place at ``/TOKEN/``: its root contexts, a context and
+its turns, runs of lines, and items.
 
 Every string from a log or the directory goes through ``h``: first, each
 character that pythia's terminal shows only as an escape (``safe_text``)
@@ -43,6 +44,8 @@ from .contexts import (BAD, Context, Roots, TurnRow, key_of, message_content, pa
                        shown_path)
 from .styles import DEFAULT_STYLE, FIELD, Style, Styles
 
+# Where the plain pages are, past the base: the glui view's pages took their place.
+LEGACY = "legacy"
 # A block longer than this many characters is cut, with a link to its line.
 CUT = 4000
 # A page shows at most this many lines: of a turn, or of a run of lines.
@@ -1025,9 +1028,11 @@ def hidden(kind: object) -> bool:
 
 
 class Pages:
-    """The node server's pages for its registry's roots. Every URL starts with the token,
-    or with ``base``, a path, if it's given, as a node on its standard streams has it
-    (``stdio.py``).
+    """The node server's plain pages for its registry's roots, without script, which the
+    glui view (``view.py``) took the place of, under ``legacy/`` (``LEGACY``). Every URL
+    starts with the token, or with ``base``, a path, if it's given, as a node on its
+    standard streams has it (``stdio.py``); the plain pages', with ``plain``, the base and
+    ``/legacy``.
 
     The pages come in ``style``, by default ``default``, the server's. A
     request gets its own copy (``view``), with its style, and ``here``: its
@@ -1040,10 +1045,11 @@ class Pages:
                  styles: Optional[Styles] = None, base: Optional[str] = None) -> None:
         self.roots = roots
         self.base = f"/{token}" if base is None else base
+        self.plain = f"{self.base}/{LEGACY}"
         self.styles = Styles() if styles is None else styles
         self.default = style
         self.style = style
-        self.here: Tuple[str, List[Tuple[str, str]]] = (f"{self.base}/", [])
+        self.here: Tuple[str, List[Tuple[str, str]]] = (f"{self.plain}/", [])
         self.listings: Callable[[], list] = list
 
     def view(self, *, style: Optional[str] = None,
@@ -1065,19 +1071,19 @@ class Pages:
         return f"{query}&{FIELD}={self.style}" if query else f"{FIELD}={self.style}"
 
     def url(self, cid: Optional[str] = None, query: str = "", fragment: str = "") -> str:
-        path = (f"{self.base}/" if cid is None else
-                f"{self.base}/c/{quote(cid.encode('utf-8', 'surrogateescape'), safe='/')}")
+        path = (f"{self.plain}/" if cid is None else
+                f"{self.plain}/c/{quote(cid.encode('utf-8', 'surrogateescape'), safe='/')}")
         query = self._styled(query)
         return path + (f"?{query}" if query else "") + (f"#{fragment}" if fragment else "")
 
     def key_url(self, key: str) -> str:
         query = self._styled("")
-        return f"{self.base}/k/{quote(key)}" + (f"?{query}" if query else "")
+        return f"{self.plain}/k/{quote(key)}" + (f"?{query}" if query else "")
 
     def view_url(self, cid: Optional[str] = None) -> str:
         """The glui view's page of the roots, or of root ``cid``'s log (view.py): without
         the page's style, since the view has looks of its own."""
-        return f"{self.base}/lem/" + ("" if cid is None else f"c/{quote(cid)}")
+        return f"{self.base}/" + ("" if cid is None else f"c/{quote(cid)}")
 
     def here_in(self, style: str) -> str:
         """This page's URL in ``style``."""
@@ -1187,7 +1193,10 @@ class Pages:
 
     def _remote(self, listing) -> str:
         """A remote node's roots, as its own index gives them (``remote.Listing``), each
-        linking to its page through this server; or why it gives none."""
+        linking to its page through this server; or why it gives none. The links are to
+        the node's own pages, past its base, as its version has them: its plain pages on a
+        node from before the glui view took their place, and its view's since; and to its
+        view at ``lem/``, which is its view on a node of any version (``view.moved``)."""
         node = listing.remote
         pages = self._a(f"{node.base}/", "Its pages")
         view = self._a(f"{node.base}/lem/", "in glui's view")

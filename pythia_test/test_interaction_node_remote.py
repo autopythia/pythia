@@ -99,7 +99,7 @@ class BaseTests(RemoteTest):
     def test_the_pages_are_behind_the_base_and_link_through_it(self):
         app = server.App(self.roots, base=BASE)
         self.assertEqual(app.path, BASE + "/")
-        for path in ("/", f"/c/{LOCAL}", "/lem/", f"/lem/c/{LOCAL}"):
+        for path in ("/", f"/c/{LOCAL}", "/legacy/", f"/legacy/c/{LOCAL}"):
             with self.subTest(path=path):
                 response = app.respond("GET", BASE + path, [HOST])
                 self.assertEqual(response.status, 200, response.body[:200])
@@ -108,6 +108,8 @@ class BaseTests(RemoteTest):
                 self.assertEqual([link for link in links if not link.startswith(BASE + "/")],
                                  [])
         self.assertEqual(app.respond("GET", BASE, [HOST]).location, BASE + "/")
+        for old, new in (("/lem/", "/"), (f"/lem/c/{LOCAL}", f"/c/{LOCAL}")):
+            self.assertEqual(app.respond("GET", BASE + old, [HOST]).location, BASE + new)
         for path in ("/t0ken/", "/t0ken/n/", "/t0ken/n/simx/", "/t0ken/n/sim2", "/sim/", "/"):
             with self.subTest(path=path):
                 self.assertEqual(app.respond("GET", path, [HOST]).status, 404)
@@ -116,7 +118,7 @@ class BaseTests(RemoteTest):
         app = server.App(self.roots, base=BASE)
         steps = json.loads(app.respond("GET", BASE + "/lem/facts/", [HOST]).body)
         links = [step[2]["to"] for step in steps if "to" in step[2]]
-        self.assertIn(f"{BASE}/lem/c/{LOCAL}", links)
+        self.assertIn(f"{BASE}/c/{LOCAL}", links)
         self.assertEqual([link for link in links if not link.startswith(BASE + "/")], [])
 
     def test_a_token_is_a_base_of_one_segment(self):
@@ -129,14 +131,14 @@ class BaseTests(RemoteTest):
 
 class StdioTests(RemoteTest):
     def test_it_says_hello_then_answers_each_request_in_order(self):
-        status, lines = talk(self.roots, HELLO, get(1, "/"), get(2, "/lem/facts/"),
+        status, lines = talk(self.roots, HELLO, get(1, "/legacy/"), get(2, "/lem/facts/"),
                              get(3, ""), get(4, "/nope"))
         self.assertEqual(status, 0)
         self.assertEqual(lines[0], {"node": 1, "host": mock.ANY,
                                     "roots": len(self.roots.entries())})
         self.assertEqual([(line["id"], line["status"]) for line in lines[1:]],
                          [(1, 200), (2, 200), (3, 308), (4, 404)])
-        self.assertIn(f'href="{BASE}/c/{LOCAL}"', lines[1]["body"])
+        self.assertIn(f'href="{BASE}/legacy/c/{LOCAL}"', lines[1]["body"])
         self.assertEqual(lines[2]["type"], "application/json")
         self.assertEqual(lines[2]["csp"], "default-src 'none'; frame-ancestors 'none'")
         self.assertEqual(lines[3]["location"], BASE + "/")
@@ -276,17 +278,21 @@ class RemoteTests(RemoteTest):
         app = self.app(("sim", node(self.ws.registry)))
         base = f"/{TOKEN}/n/sim/"
         index = self.get(app, "/n/sim/")
-        self.assertEqual((index.status, index.content_type, index.csp), (200, "text/html", None))
-        links = [link for link in HREF.findall(index.body) if link.startswith("/")]
-        self.assertIn(f"{base}c/{LOCAL}", links)
+        self.assertEqual((index.status, index.content_type, index.csp),
+                         (200, "text/html", view.PAGE_CSP))
+        self.assertIn(f'src="{base}lem/files/contexts.js"', index.body)
+        self.assertEqual((self.get(app, f"/n/sim/c/{LOCAL}").csp), view.PAGE_CSP)
+        plain = self.get(app, "/n/sim/legacy/")
+        self.assertEqual((plain.status, plain.content_type, plain.csp), (200, "text/html", None))
+        links = [link for link in HREF.findall(plain.body) if link.startswith("/")]
+        self.assertIn(f"{base}legacy/c/{LOCAL}", links)
         self.assertEqual([link for link in links if not link.startswith(base)], [])
-        page = self.get(app, "/n/sim/lem/")
-        self.assertEqual((page.status, page.csp), (200, view.PAGE_CSP))
-        self.assertIn(f'src="{base}lem/files/contexts.js"', page.body)
+        moved = self.get(app, "/n/sim/lem/")  # where its view's pages were, which leads there
+        self.assertEqual((moved.status, moved.location), (308, base))
         facts = self.get(app, f"/n/sim/lem/facts/c/{LOCAL}")
         self.assertEqual((facts.status, facts.content_type, facts.csp),
                          (200, "application/json", view.DATA_CSP))
-        self.assertEqual(self.get(app, "/n/sim/c/1?line=1").status, 200)
+        self.assertEqual(self.get(app, "/n/sim/legacy/c/1?line=1").status, 200)
         self.assertEqual(self.get(app, "/n/sim", "HEAD").location, base)
         self.assertEqual(self.get(app, "/n/nope/").status, 404)
         self.assertEqual(self.get(app, "/n/").status, 404)
@@ -397,6 +403,17 @@ class RemoteTests(RemoteTest):
             "/lem/c/9": {"status": 404, "type": "text/plain", "body": "", "csp": view.PAGE_CSP},
             "/lem/?x=1": {"status": 400, "type": "text/html", "body": "", "csp": view.PAGE_CSP},
             "/broken": {"status": "200", "type": "text/html", "body": ""},
+            # Where an older remote has its plain pages and a newer one its view's, a page
+            # is the view's if its own policy runs scripts, as only the view's do; and the
+            # plain pages' place since has plain pages alone, whatever they claim.
+            "/": {"status": 200, "type": "text/html", "body": "", "csp": view.PAGE_CSP},
+            "/c/1": {"status": 200, "type": "text/html", "body": ""},
+            "/c/2": {"status": 200, "type": "text/html", "body": "",
+                     "csp": "default-src 'none'; script-src 'self'"},
+            "/c/3": {"status": 404, "type": "text/html", "body": "", "csp": view.PAGE_CSP},
+            "/w/Index": {"status": 200, "type": "text/html", "body": "", "csp": view.WIKI_CSP},
+            "/legacy/c/1": {"status": 200, "type": "text/html", "body": "",
+                            "csp": view.PAGE_CSP},
         }
         app = self.app(("fake", python(FAKE, json.dumps(answers))))
         got = {path: self.get(app, f"/n/fake{path}") for path in answers}
@@ -413,6 +430,10 @@ class RemoteTests(RemoteTest):
             "/claims", "/lem/", "/lem/c/1", "/lem/facts/", "/lem/c/9", "/lem/?x=1")}, {
             "/claims": None, "/lem/": view.PAGE_CSP, "/lem/c/1": view.PAGE_CSP,
             "/lem/facts/": view.DATA_CSP, "/lem/c/9": view.DATA_CSP, "/lem/?x=1": None})
+        self.assertEqual({path: got[path].csp for path in (
+            "/", "/c/1", "/c/2", "/c/3", "/w/Index", "/legacy/c/1")}, {
+            "/": view.PAGE_CSP, "/c/1": None, "/c/2": view.PAGE_CSP, "/c/3": None,
+            "/w/Index": view.PAGE_CSP, "/legacy/c/1": None})
 
     def test_the_views_posts_go_to_the_remotes_store(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -471,9 +492,8 @@ class RemoteTests(RemoteTest):
             url = re.fullmatch(r"node: (http://127\.0\.0\.1:([0-9]+)/[A-Za-z0-9_-]{43}/)\n",
                                printed[1])
             self.assertIsNotNone(url, printed[1])
-            self.assertEqual(printed[3], f"node: remote node sim: {url[1]}n/sim/, and in glui's "
-                             f"view: {url[1]}n/sim/lem/\n")
-            with urllib.request.urlopen(url[1] + "n/sim/lem/", timeout=20) as response:
+            self.assertEqual(printed[3], f"node: remote node sim: {url[1]}n/sim/\n")
+            with urllib.request.urlopen(url[1] + "n/sim/", timeout=20) as response:
                 self.assertEqual(response.headers["Content-Security-Policy"], view.PAGE_CSP)
                 self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
             port = int(url[2])
@@ -559,7 +579,8 @@ class IndexTests(RemoteTest):
                                                                             "to": "/"}],
                   root("b (2)", 2), root("a (1)", 1), root("a (1)", 3),
                   root("turns", 4, turns="1"), root("away", 5, to="/elsewhere/lem/c/5"),
-                  root("more", 6, extra=1),
+                  root("more", 6, extra=1), root("newer", 10, to=f"{base}/c/10"),
+                  root("plain", 11, to=f"{base}/legacy/c/11"),
                   root("named", 8, label="given", tags="a b", keep=f"{base}/lem/roots/8"),
                   root("misnamed", 9, label=5), ["+", "Context", "x"], ["-", "Context", {}], 7,
                   ["+", "Activity", {"id": "a (1)", "hue": "Green", "why": "w"}],
@@ -583,9 +604,10 @@ class IndexTests(RemoteTest):
                                  ["Activity", "fake/a (1)", None, ""],
                                  ["Away", "fake/a (1)", None, ""],
                                  ["Context", "fake/b (2)", local + 2, "/lem/c/2"],
-                                 ["Context", "fake/named", local + 3, "/lem/c/8"]])
+                                 ["Context", "fake/named", local + 3, "/lem/c/8"],
+                                 ["Context", "fake/newer", local + 4, "/c/10"]])
         self.assertEqual([step[2].get("label") for step in steps if step[1] == "Context"
-                          and step[2]["id"].startswith("fake/")], [None, None, "given"])
+                          and step[2]["id"].startswith("fake/")], [None, None, "given", None])
         # Its label, as its node gives it, but neither its tags nor a way to keep them.
         self.assertEqual([sorted(set(step[2]) & {"tags", "keep"}) for step in steps
                           if step[1] == "Context" and step[2]["id"] == "fake/named"], [[]])
@@ -605,7 +627,7 @@ class IndexTests(RemoteTest):
 
     def test_the_plain_index_lists_each_remotes_roots(self):
         app = self.app(("sim", node(self.ws.registry)), ("gone", python("import sys; sys.exit(1)")))
-        body = app.respond("GET", f"/{TOKEN}/", [HOST]).body
+        body = app.respond("GET", f"/{TOKEN}/legacy/", [HOST]).body
         sim = body[body.index("<h2>Remote node sim</h2>"):body.index("<h2>Remote node gone")]
         self.assertIn(f'<a href="/{TOKEN}/n/sim/">Its pages</a> · '
                       f'<a href="/{TOKEN}/n/sim/lem/">in glui&#x27;s view</a>', sim)
@@ -615,8 +637,8 @@ class IndexTests(RemoteTest):
         self.assertIn("<h2>Remote node gone</h2>", body)
         self.assertIn("<p class=dim>The remote node gone can&#x27;t be reached: it ended, with "
                       "status 1: it said nothing.</p>", body)
-        self.assertEqual(server.App(self.roots, TOKEN).respond("GET", f"/{TOKEN}/", [HOST])
-                         .body.count("<h2>"), 0)
+        self.assertEqual(server.App(self.roots, TOKEN).respond("GET", f"/{TOKEN}/legacy/",
+                                                                [HOST]).body.count("<h2>"), 0)
 
 
 if __name__ == "__main__":

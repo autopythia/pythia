@@ -5,7 +5,15 @@ Every URL starts with the token, 32 random bytes made new for each run and
 compared in constant time; any other path is a plain 404. The Host header
 must name loopback (127.0.0.1, localhost or [::1]) at any port, so that a
 DNS-rebinding page can't name it while an SSH forward from another port
-still works. GET and HEAD are answered; and POST, which changes the glui
+still works.
+
+Its pages are the glui view's (``view.py``): the roots at ``/TOKEN/``, a root's log
+at ``/TOKEN/c/N``, and a page of the node's wiki at ``/TOKEN/w/PATH``. What they ask
+for is under ``/TOKEN/lem/``, where they were themselves before they took the place of
+the plain pages (``pages.py``), which are under ``/TOKEN/legacy/`` since; a page's
+address under ``/TOKEN/lem/`` leads to its place now (308).
+
+GET and HEAD are answered; and POST, which changes the glui
 view's store (``store.py``), alone: at ``/TOKEN/lem/store/NAME``, which
 replaces its settings, or the wiki's tabs, ``/TOKEN/lem/stars/N``, which
 sets or clears a star in root N's log, and ``/TOKEN/lem/roots/N``, which
@@ -13,9 +21,9 @@ sets root N's label and tags; from a page of the server's own origin (its
 Origin header), with the header that only the view's scripts send
 (``STORE_HEADER``), as JSON of a few KB at most. Every response has
 ``nosniff``, ``no-store`` and ``no-referrer``, and a CSP: the plain pages'
-allows no script; the glui view's pages, under ``/TOKEN/lem/``, run the
-server's own scripts and styles, and its facts, bodies and files allow
-nothing (``view.py``). At most 8 requests run at once, each socket with a
+allows no script; the glui view's pages run the server's own scripts and
+styles, and what they ask for, its facts, bodies and files, allows nothing
+(``view.py``). At most 8 requests run at once, each socket with a
 5 s timeout, as auto's board has them (``pythia/interaction/_auto_board.py``),
 and no request is logged.
 
@@ -24,19 +32,21 @@ holds (``styles.py``); a name that isn't one is a bad request.
 
 The node's wiki, as the CLI finds it (``$PYTHIA_WIKI``, else
 ``~/.pythia/wiki``; ``none`` turns it off), shows in the glui view's tabs, at
-``/TOKEN/lem/w/PATH``; and at ``/TOKEN/w/PATH``, a page's plain form, or an
+``/TOKEN/w/PATH``; and at ``/TOKEN/legacy/w/PATH``, a page's plain form, or an
 attachment, an image as one, under a policy that runs nothing, and any other
-file as a download (``wikiview.py``).
+file as a download, which the view's pages link to there too (``wikiview.py``).
 
 Behind ``/TOKEN/n/NAME/`` are the pages of remote node NAME (node.ini's
 ``[remote NAME]``, or ``--remote``; ``remote.py``), as it answers them, a site
 within this server's, with its own store: GET, HEAD and its view's POSTs go to
 it, which checks them as this server does. What it answers passes on only as
 this server's own pages would: as HTML, plain text or JSON, with none of its
-headers but Allow, under the content security policy that this server gives
-its own of that kind, whatever the remote's says, and with redirects within
-its own pages; and its view's scripts, styles and programs are this server's
-own, so that its pages run nothing that it sent.
+headers but Allow, with redirects within its own pages, and under the content
+security policy that this server gives its own of that kind, whatever the
+remote's says; but where a remote of an older version has its plain pages and a
+newer one its view's, at ``/TOKEN/n/NAME/``, ``c/N`` and ``w/PATH``, a page is
+its view's only if its own policy runs scripts. Its view's scripts, styles and
+programs are this server's own, so that its pages run nothing that it sent.
 """
 
 from __future__ import annotations
@@ -55,11 +65,11 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 from urllib.parse import parse_qsl, unquote_to_bytes, urlsplit
 
 from .contexts import Roots
-from .pages import BadRequest, Pages, Response
+from .pages import LEGACY, BadRequest, Pages, Response
 from .remote import Remote, Way, listings
 from .store import FILES, MAX_BYTES, REPLACED, Store
 from .styles import DEFAULT_STYLE, FIELD, NAME, Styles
-from .view import DATA_CSP, PAGE_CSP, View
+from .view import DATA_CSP, PAGE_CSP, View, moved
 from ..wiki import Wiki, wiki_path
 
 ADDRESS = "127.0.0.1"
@@ -122,6 +132,16 @@ def accepts_gzip(header: Optional[str]) -> bool:
 def _unquoted(text: str) -> str:
     """A path segment as a name: its bytes, percent-decoded, as os.listdir decodes names."""
     return unquote_to_bytes(text.encode("latin-1", "replace")).decode("utf-8", "surrogateescape")
+
+
+def runs_scripts(csp: Optional[str]) -> bool:
+    """Whether a content security policy runs scripts, as the glui view's pages' do
+    (``view.PAGE_CSP``), and as no plain page's does: it names their source."""
+    for directive in (csp or "").split(";"):
+        name, _, sources = directive.strip().partition(" ")
+        if name.lower() == "script-src" and sources.strip() not in ("", "'none'"):
+            return True
+    return False
 
 
 # An App's wiki when none is given: as $PYTHIA_WIKI says, else ~/.pythia/wiki.
@@ -219,8 +239,14 @@ class App:
             return Response(200, json.dumps(kept, sort_keys=True),
                             content_type="application/json", csp=DATA_CSP)
         route, slash, name = rest.partition("/")
-        if route == "lem" and not slash:
-            return Response(308, location=f"{self.path}lem/")
+        # The view's pages were under lem/ before they took the plain pages' place: an address
+        # there leads to theirs now, with its query, and its mark (#L12), which a browser
+        # keeps; what the pages ask for stays there.
+        if route == "lem" and (not slash or moved(name)):
+            return Response(308, location=self.path + name
+                            + (f"?{parts.query}" if parts.query else ""))
+        if route == LEGACY and not slash:
+            return Response(308, location=f"{self.path}{LEGACY}/")
         pages = self.pages.view(here=(parts.path, []))
         try:
             pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=MAX_FIELDS)
@@ -231,20 +257,33 @@ class App:
         try:
             pages = pages.view(style=self._style([value for key, value in pairs
                                                   if key == FIELD]))
-            params = self._params(fields, CONTEXT_FIELDS if route == "c" else ())
+            params = self._params(fields, CONTEXT_FIELDS if route == LEGACY
+                                  and name.partition("/")[0] == "c" else ())
         except BadRequest as exc:
             return pages.bad_request(str(exc))
+        if route == LEGACY:
+            return self._plain(pages, name, params)
+        name = _unquoted(name)
+        if route == "lem":
+            return self.view.respond(pages, name)
+        return (self.view.page(pages, route + slash + name)
+                or pages.not_found("The node server has no such page."))
+
+    def _plain(self, pages: Pages, rest: str, params: Dict[str, str]) -> Response:
+        """A plain page, ``rest`` being its path past ``/TOKEN/legacy/``: the roots', for
+        ""; context ``c/N``, as ``params`` say, its query's fields; the root whose key
+        starts so, ``k/KEY``; and a page of the wiki's, an attachment, or the wiki's list,
+        ``w/PATH``."""
+        route, _, name = rest.partition("/")
+        name = _unquoted(name)
         if not rest:
             return pages.contexts()
-        name = _unquoted(name)
         if route == "c" and name:
             return pages.context(name, params)
         if route == "k" and name:
             return pages.key(name)
         if route == "w":
             return self.view.wiki_plain(pages, name)
-        if route == "lem":
-            return self.view.respond(pages, name)
         return pages.not_found("The node server has no such page.")
 
     def _remote(self, method: str, target: str, rest: str, host: str,
@@ -269,12 +308,16 @@ class App:
         # whatever the remote's says, so that the pages of a remote of another version, whose
         # policy differs, show as this server's do: a page of the view runs this server's
         # scripts; the view's other answers run nothing; and the rest, as its plain pages.
-        if not path.startswith("lem/"):
-            csp = None
-        elif answer.content_type != "text/html":
+        # A page of the view is one under lem/, where a remote from before the view took the
+        # plain pages' place has them; or one at a place of theirs since, where such a remote
+        # has its plain pages instead, if its own policy runs scripts, as only the view's do.
+        if answer.content_type == "text/html":
+            viewed = path.startswith("lem/") or (moved(path) and runs_scripts(answer.csp))
+            csp = PAGE_CSP if answer.status == 200 and viewed else None
+        elif path.startswith("lem/"):
             csp = DATA_CSP
         else:
-            csp = PAGE_CSP if answer.status == 200 else None
+            csp = None
         return Response(answer.status, answer.body, content_type=answer.content_type,
                         location=answer.location,
                         headers=[header for header in answer.headers

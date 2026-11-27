@@ -121,9 +121,9 @@ class SessionLinkTests(_WikiCase):
         self.assertNotIn("links", user)  # shown verbatim
         self.assertEqual(first["text"], words)
         self.assertEqual(json.loads(first["links"]), {
-            "Plan": base + "/lem/w/Notes/Plan", "shot.png": base + "/w/Notes/shot.png",
-            "context:2#L3": base + "/lem/c/2#L3", "Absent": "there's no page or file 'Absent' in the wiki"})
-        self.assertEqual(json.loads(second["links"]), {"Notes/Plan": base + "/lem/w/Notes/Plan"})
+            "Plan": base + "/w/Notes/Plan", "shot.png": base + "/legacy/w/Notes/shot.png",
+            "context:2#L3": base + "/c/2#L3", "Absent": "there's no page or file 'Absent' in the wiki"})
+        self.assertEqual(json.loads(second["links"]), {"Notes/Plan": base + "/w/Notes/Plan"})
         self.assertEqual(messages(app, "rows/1/after/3"), [first, second])
         for fact in messages(self.node(None), "facts/c/1"):
             self.assertNotIn("links", fact)
@@ -142,34 +142,34 @@ class PageTests(_WikiCase):
         self.assertEqual((page["title"], page["name"]), ("Index · wiki", "Index"))
         self.assertEqual(page["text"], INDEX[INDEX.index("# Home"):])
         self.assertEqual(json.loads(page["links"]), {
-            "Plan": f"{BASE}/lem/w/Notes/Plan",
+            "Plan": f"{BASE}/w/Notes/Plan",
             "Nope": "there's no page or file 'Nope' in the wiki",
-            "context:feat-1 (2)#L3": f"{BASE}/lem/c/2#L3",  # by its label, at a line
-            "context:1": f"{BASE}/lem/c/1",  # by its number
-            "context:solo#turn-1": f"{BASE}/lem/c/3#turn-1",  # by its name, at a turn
-            "context:context_a1a1a1a1": f"{BASE}/lem/c/1",  # by its key's start
+            "context:feat-1 (2)#L3": f"{BASE}/c/2#L3",  # by its label, at a line
+            "context:1": f"{BASE}/c/1",  # by its number
+            "context:solo#turn-1": f"{BASE}/c/3#turn-1",  # by its name, at a turn
+            "context:context_a1a1a1a1": f"{BASE}/c/1",  # by its key's start
             "context:feat-1": "'feat-1' names 2 root contexts here: feat-1 (1), feat-1 (2)",
             "context:nobody": "no root context here is named 'nobody'",
             "context:sim/x": "'sim/x' names a remote node's context, which a link can't reach "
                              "yet",
             "context:solo#top": "#top isn't a place in solo (3)'s log: a link names a line as "
                                 "#L12, or a turn as #turn-3",
-            "shot.png": f"{BASE}/w/Notes/shot.png",
-            "Notes/Plan.md": f"{BASE}/lem/w/Notes/Plan",
+            "shot.png": f"{BASE}/legacy/w/Notes/shot.png",
+            "Notes/Plan.md": f"{BASE}/w/Notes/Plan",
         })  # and none in code
         self.assertEqual(self.facts(steps, "Front"), [{"n": 0, "text": "title: Home"},
                                                      {"n": 1, "text": "tags: a, b"}])
         self.assertEqual(self.facts(steps, "Back"),
-                         [{"n": 0, "name": "Notes/Plan", "to": f"{BASE}/lem/w/Notes/Plan"}])
+                         [{"n": 0, "name": "Notes/Plan", "to": f"{BASE}/w/Notes/Plan"}])
         self.assertEqual(self.facts(steps, "Nav"), [
-            {"n": 0, "text": "Contexts", "to": f"{BASE}/lem/"},
-            {"n": 1, "text": "Plain page", "to": f"{BASE}/w/Index"}])
+            {"n": 0, "text": "Contexts", "to": f"{BASE}/"},
+            {"n": 1, "text": "Plain page", "to": f"{BASE}/legacy/w/Index"}])
         self.assertEqual(self.facts(steps, "Missing"), [])
 
     def test_when_and_by_whom_it_changed_and_its_history_each_change_with_its_call(self):
         self.assertEqual(self.facts(self.steps("lem/facts/w/Index"), "Changed"), [
             {"text": f"changed {when(T[0])} by feat-1 (1)",
-             "call": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/lem/c/1#L4"}])
+             "call": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/c/1#L4"}])
         plan = self.steps("lem/facts/w/Notes/Plan")
         self.assertEqual(self.facts(plan, "Changed"),
                          [{"text": f"changed {when(T[2])} by the host", "call": "", "to": ""}])
@@ -178,7 +178,7 @@ class PageTests(_WikiCase):
             (1, f"{when(T[2])} write", f"by the host; {byte_count(len(PLAN_2))}"),
             (0, f"{when(T[1])} write", f"by feat-1 (1); {byte_count(len(PLAN_1))}")])
         self.assertEqual(self.facts(plan, "RevCall"), [
-            {"n": 0, "text": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/lem/c/1#L4"}])
+            {"n": 0, "text": "its call, line 4 of feat-1 (1)", "to": f"{BASE}/c/1#L4"}])
         before, after = revs[0]["id"].split("-")
         self.assertEqual(revs[1]["id"], f"none-{before}")
         self.assertEqual(self.facts(self.steps(f"lem/wdiff/{revs[0]['id']}"), "Diff"), [
@@ -199,10 +199,10 @@ class PageTests(_WikiCase):
         tree = self.facts(steps, "Tree")
         self.assertEqual([(row["path"], row["parent"], row["rank"], row["pad"], row["text"],
                            row["folder"], row["to"]) for row in tree], [
-            ("Index.md", "", 0, "", "Index", False, f"{BASE}/lem/w/Index"),
+            ("Index.md", "", 0, "", "Index", False, f"{BASE}/w/Index"),
             ("Notes", "", 1, "", "Notes", True, ""),
-            ("Notes/Plan.md", "Notes", 2, pad, "Plan", False, f"{BASE}/lem/w/Notes/Plan"),
-            ("Notes/shot.png", "Notes", 3, pad, "shot.png", False, f"{BASE}/w/Notes/shot.png")])
+            ("Notes/Plan.md", "Notes", 2, pad, "Plan", False, f"{BASE}/w/Notes/Plan"),
+            ("Notes/shot.png", "Notes", 3, pad, "shot.png", False, f"{BASE}/legacy/w/Notes/shot.png")])
         self.assertEqual(tree[3]["tip"][:len("32 B, changed ")], "32 B, changed ")
         self.assertEqual(tree[1]["tip"], "")
         self.assertEqual(self.facts(steps, "Here"), [{"path": "Notes/Plan.md"}])
@@ -210,16 +210,16 @@ class PageTests(_WikiCase):
         self.assertEqual(rows, [
             (0, f"{when(T[4])} delete Old, by the host", ""),
             (1, f"{when(T[3])} write Old, by the host", ""),  # gone
-            (2, f"{when(T[2])} write Notes/Plan, by the host", f"{BASE}/lem/w/Notes/Plan"),
-            (3, f"{when(T[1])} write Notes/Plan, by feat-1 (1)", f"{BASE}/lem/w/Notes/Plan"),
-            (4, f"{when(T[0])} write Index, by feat-1 (1)", f"{BASE}/lem/w/Index")])
+            (2, f"{when(T[2])} write Notes/Plan, by the host", f"{BASE}/w/Notes/Plan"),
+            (3, f"{when(T[1])} write Notes/Plan, by feat-1 (1)", f"{BASE}/w/Notes/Plan"),
+            (4, f"{when(T[0])} write Index, by feat-1 (1)", f"{BASE}/w/Index")])
         self.wiki.move("Notes/Plan", "Archive/Plan")
         recent = [(row["text"], row["to"]) for row in self.facts(self.steps("lem/facts/w/"),
                                                                    "Recent")]
         self.assertEqual(recent[:2], [
-            (f"{when(T[5])} edit Index, by the host", f"{BASE}/lem/w/Index"),  # its link
+            (f"{when(T[5])} edit Index, by the host", f"{BASE}/w/Index"),  # its link
             (f"{when(T[5])} move Notes/Plan → Archive/Plan, by the host",
-             f"{BASE}/lem/w/Archive/Plan")])
+             f"{BASE}/w/Archive/Plan")])
         moved = self.facts(self.steps("lem/facts/w/Archive/Plan"), "Rev")
         self.assertEqual([rev["label"].split()[-1] for rev in moved], ["move", "write", "write"])
         self.assertEqual(moved[0]["text"], "by the host, from Notes/Plan to Archive/Plan; "
@@ -244,10 +244,10 @@ class PageTests(_WikiCase):
 
     def test_the_view_s_page_opens_a_tab_of_the_wiki_s_and_each_page_names_what_one_needs(self):
         lem = f"{BASE}/lem/"
-        wiki = (f'data-wiki="{lem}w/{{path}}" data-wfacts="{lem}facts/w/{{path}}" '
+        wiki = (f'data-wiki="{BASE}/w/{{path}}" data-wfacts="{lem}facts/w/{{path}}" '
                 f'data-wfound="{lem}wfound/={{text}}" data-wdiff="{lem}wdiff/{{id}}" '
                 f'data-wtabs="{lem}store/wiki-tabs"')
-        response = self.get("lem/w/Notes/Plan.md/")  # a page's name, as a link may write it
+        response = self.get("w/Notes/Plan.md/")  # a page's name, as a link may write it
         self.assertEqual((response.status, response.csp), (200, view.WIKI_CSP))
         self.assertIn(" img-src 'self' data:;", view.WIKI_CSP)
         tag = re.search(r"<html[^>]*>", response.body).group()
@@ -255,14 +255,14 @@ class PageTests(_WikiCase):
                       f'data-index="{lem}facts/" data-tab="{lem}tab/{{id}}" ', tag)  # with tabs
         self.assertTrue(tag.endswith(f' {wiki} data-wopen="Notes/Plan">'), tag)
         self.assertIn("<title>Notes/Plan · wiki · node</title>", response.body)
-        self.assertIn(f'<a href="{BASE}/w/Notes/Plan">the plain pages</a>', response.body)
-        self.assertIn(' data-wopen="Index">', self.get("lem/w/").body)  # the start page
-        for path in ("lem/", "lem/c/1"):  # every page of the view, which may show the wiki's
+        self.assertIn(f'<a href="{BASE}/legacy/w/Notes/Plan">the plain pages</a>', response.body)
+        self.assertIn(' data-wopen="Index">', self.get("w/").body)  # the start page
+        for path in ("", "c/1"):  # every page of the view, which may show the wiki's
             page = self.get(path)
             self.assertEqual((page.status, page.csp), (200, view.WIKI_CSP))
             self.assertIn(f" {wiki}", page.body)
             self.assertNotIn("data-wopen", page.body)
-        bad = self.get("lem/w/a:b")
+        bad = self.get("w/a:b")
         self.assertEqual(bad.status, 404)
         self.assertIn("'a:b' isn't a page's name: it may not hold ':'", html.unescape(bad.body))
         program = self.get("lem/files/compiled/wiki.json")
@@ -275,10 +275,10 @@ class SearchAndDiffTests(_WikiCase):
         steps = self.steps("lem/wfound/=plan")
         found = [(row["n"], row["text"], row["to"]) for row in self.facts(steps, "Found")]
         self.assertEqual(found, [
-            (0, "Notes/Plan", f"{BASE}/lem/w/Notes/Plan"),
-            (1, f"Index:6: {lines[5]}", f"{BASE}/lem/w/Index"),
-            (2, f"Index:8: {lines[7]}", f"{BASE}/lem/w/Index"),
-            (3, "Notes/Plan:1: # Plan", f"{BASE}/lem/w/Notes/Plan")])
+            (0, "Notes/Plan", f"{BASE}/w/Notes/Plan"),
+            (1, f"Index:6: {lines[5]}", f"{BASE}/w/Index"),
+            (2, f"Index:8: {lines[7]}", f"{BASE}/w/Index"),
+            (3, "Notes/Plan:1: # Plan", f"{BASE}/w/Notes/Plan")])
         self.assertEqual(self.facts(steps, "FoundAll"), [{"query": "plan", "count": 4}])
         for path, query in (("lem/wfound/=a%2F..%20b", "a/.. b"), ("lem/wfound/=", ""),
                             ("lem/wfound/=..", "..")):
@@ -301,15 +301,15 @@ class SearchAndDiffTests(_WikiCase):
 class PlainTests(_WikiCase):
     def test_a_page_s_plain_page_and_the_wiki_s_list(self):
         self.wiki.write("Odd", "<script>alert(1)</script>\n")
-        response = self.get("w/Odd")
+        response = self.get("legacy/w/Odd")
         self.assertEqual((response.status, response.content_type, response.csp),
                          (200, "text/html", None))  # the plain pages' policy: no script
         self.assertIn("<pre>&lt;script&gt;alert(1)&lt;/script&gt;\n</pre>", response.body)
-        self.assertIn(f'<a href="{BASE}/lem/w/Odd">In the glui view</a>', response.body)
-        listing = self.get("w/").body
+        self.assertIn(f'<a href="{BASE}/w/Odd">In the glui view</a>', response.body)
+        listing = self.get("legacy/w/").body
         for path in ("Index", "Notes/Plan", "Notes/shot.png", "Odd"):
-            self.assertIn(f'<a href="{BASE}/w/{path}">{path}</a>', listing)
-        self.assertIn(f'<a href="{BASE}/lem/w/Index">in the glui view</a>', listing)
+            self.assertIn(f'<a href="{BASE}/legacy/w/{path}">{path}</a>', listing)
+        self.assertIn(f'<a href="{BASE}/w/Index">in the glui view</a>', listing)
 
     def test_an_attachment_by_its_first_bytes_under_a_policy_that_runs_nothing(self):
         root = self.wiki.root
@@ -319,16 +319,16 @@ class PlainTests(_WikiCase):
         (root / "Café notes.txt").write_text("hi")
         (self.tmp / "outside.png").write_bytes(PNG)
         (root / "out.png").symlink_to(self.tmp / "outside.png")
-        shot = self.get("w/Notes/shot.png")
+        shot = self.get("legacy/w/Notes/shot.png")
         self.assertEqual((shot.status, shot.content_type, shot.raw, shot.csp, shot.headers),
                          (200, "image/png", PNG, wikiview.FILE_CSP, ()))
-        svg = self.get("w/pic.svg")
+        svg = self.get("legacy/w/pic.svg")
         self.assertEqual((svg.content_type, svg.csp), ("image/svg+xml", wikiview.SVG_CSP))
         self.assertIn("; sandbox;", svg.csp)
         for name, quoted in (("fake.png", "fake.png"),
                              ("Café notes.txt", "Caf%C3%A9%20notes.txt")):
             with self.subTest(name=name):
-                response = self.get(f"w/{quoted}")
+                response = self.get(f"legacy/w/{quoted}")
                 self.assertEqual((response.status, response.content_type, response.csp),
                                  (200, "application/octet-stream", wikiview.FILE_CSP))
                 self.assertEqual(response.headers, (
@@ -338,11 +338,11 @@ class PlainTests(_WikiCase):
                           ("none.png", "There's no page or file 'none.png' in the wiki."),
                           (".history/x", "'.history/x' isn't a page's name")):
             with self.subTest(path=path):
-                response = self.get(f"w/{path}")
+                response = self.get(f"legacy/w/{path}")
                 self.assertEqual(response.status, 404)
                 self.assertIn(why, html.unescape(response.body))
         with mock.patch.object(wikiview, "MAX_FILE_BYTES", 10):
-            response = self.get("w/Notes/shot.png")
+            response = self.get("legacy/w/Notes/shot.png")
         self.assertEqual(response.status, 404)
         self.assertIn("'Notes/shot.png' is 32 B, more than the 10 B that the wiki sends.",
                       html.unescape(response.body))
@@ -354,15 +354,15 @@ class PlainTests(_WikiCase):
         threading.Thread(target=live.serve_forever, daemon=True).start()
         self.addCleanup(live.server_close)
         self.addCleanup(live.shutdown)
-        status, headers, body = request(live.server_port, f"{BASE}/w/big.png",
+        status, headers, body = request(live.server_port, f"{BASE}/legacy/w/big.png",
                                         headers=[("Accept-Encoding", "gzip")])
         self.assertEqual((status, body, headers["content-type"]), (200, big, "image/png"))
         self.assertNotIn("content-encoding", headers)
         self.assertEqual((headers["content-security-policy"], headers["x-content-type-options"]),
                          (wikiview.FILE_CSP, "nosniff"))
-        status, headers, body = request(live.server_port, f"{BASE}/w/big.png", method="HEAD")
+        status, headers, body = request(live.server_port, f"{BASE}/legacy/w/big.png", method="HEAD")
         self.assertEqual((status, headers["content-length"], body), (200, str(len(big)), b""))
-        status, headers, _ = request(live.server_port, f"{BASE}/w/Notes/Plan")
+        status, headers, _ = request(live.server_port, f"{BASE}/legacy/w/Notes/Plan")
         self.assertEqual((status, headers["content-type"]), (200, "text/html; charset=utf-8"))
 
 
@@ -427,7 +427,7 @@ class WikiTabsTests(unittest.TestCase):
 class NoWikiTests(_WikiCase):
     def test_a_node_without_a_wiki_says_so_and_finds_it_as_the_cli_does(self):
         bare = self.node(None)
-        page = self.get("lem/w/", bare)
+        page = self.get("w/", bare)
         self.assertEqual(page.status, 404)
         self.assertIn(view.NO_WIKI, html.unescape(page.body))
         for path in ("lem/facts/w/", "lem/wfound/=x", "lem/wdiff/none-none"):
@@ -435,15 +435,15 @@ class NoWikiTests(_WikiCase):
                 response = self.get(path, bare)
                 self.assertEqual((response.status, response.content_type, response.body),
                                  (404, "text/plain", view.NO_WIKI + "\n"))
-        self.assertEqual(self.get("w/Index", bare).status, 404)
+        self.assertEqual(self.get("legacy/w/Index", bare).status, 404)
 
         def navs(app):
             return [fields for _, rel, fields in json.loads(self.get("lem/facts/", app).body)
                     if rel == "Nav"]
 
-        self.assertIn({"n": 2, "text": "Wiki", "to": f"{BASE}/lem/w/Index"}, navs(self.app))
+        self.assertIn({"n": 2, "text": "Wiki", "to": f"{BASE}/w/Index"}, navs(self.app))
         self.assertNotIn("Wiki", [nav["text"] for nav in navs(bare)])
-        index = self.get("lem/", bare)  # no tab of the wiki's, nor its images
+        index = self.get("", bare)  # no tab of the wiki's, nor its images
         self.assertEqual((index.status, index.csp), (200, view.PAGE_CSP))
         self.assertNotIn("data-w", index.body)
         roots = contexts.Roots(self.registry)
@@ -620,7 +620,7 @@ class WikiInJavaScriptTests(_WikiCase):
     def test_a_tab_of_the_wiki_s_follows_its_links_at_the_server_s_addresses(self):
         with (self.tmp / "b" / "feat-1._private" / "context.jsonl").open("a") as f:
             f.write(json.dumps(message("assistant", "See [[Index|home from the log]].")) + "\n")
-        tag = re.search(r"<html[^>]*>", self.get("lem/w/").body).group()
+        tag = re.search(r"<html[^>]*>", self.get("w/").body).group()
         page = {name: html.unescape(value)
                 for name, value in re.findall(r' data-([a-z]+)="([^"]*)"', tag)}
         asked = ["lem/facts/", "lem/facts/w/Index", "lem/tab/2", "lem/facts/c/2",
@@ -631,7 +631,7 @@ class WikiInJavaScriptTests(_WikiCase):
                 "strip": json.loads((compiled / "tabs.json").read_text()),
                 "answers": {f"{BASE}/{path}": json.loads(self.get(path).body)
                             for path in asked},
-                "line": f"{BASE}/lem/c/2#L3", "start": f"{BASE}/lem/w/Index", "plan": f"{BASE}/lem/w/Notes/Plan"}
+                "line": f"{BASE}/c/2#L3", "start": f"{BASE}/w/Index", "plan": f"{BASE}/w/Notes/Plan"}
         scripts = ("src/lem/lem.js", "src/glem/glem.js", "src/glui/glui.js",
                    "tools/stand_in_dom.js", "web/contexts.js")
         with tempfile.TemporaryDirectory() as tmp:
