@@ -121,7 +121,7 @@ class SessionLinkTests(_WikiCase):
         self.assertNotIn("links", user)  # shown verbatim
         self.assertEqual(first["text"], words)
         self.assertEqual(json.loads(first["links"]), {
-            "Plan": base + "/w/Notes/Plan", "shot.png": base + "/legacy/w/Notes/shot.png",
+            "Plan": base + "/w/Notes/Plan", "shot.png": base + "/lem/wfile/Notes/shot.png",
             "context:2#L3": base + "/c/2#L3", "Absent": "there's no page or file 'Absent' in the wiki"})
         self.assertEqual(json.loads(second["links"]), {"Notes/Plan": base + "/w/Notes/Plan"})
         self.assertEqual(messages(app, "rows/1/after/3"), [first, second])
@@ -154,7 +154,7 @@ class PageTests(_WikiCase):
                              "yet",
             "context:solo#top": "#top isn't a place in solo (3)'s log: a link names a line as "
                                 "#L12, or a turn as #turn-3",
-            "shot.png": f"{BASE}/legacy/w/Notes/shot.png",
+            "shot.png": f"{BASE}/lem/wfile/Notes/shot.png",
             "Notes/Plan.md": f"{BASE}/w/Notes/Plan",
         })  # and none in code
         self.assertEqual(self.facts(steps, "Front"), [{"n": 0, "text": "title: Home"},
@@ -202,7 +202,7 @@ class PageTests(_WikiCase):
             ("Index.md", "", 0, "", "Index", False, f"{BASE}/w/Index"),
             ("Notes", "", 1, "", "Notes", True, ""),
             ("Notes/Plan.md", "Notes", 2, pad, "Plan", False, f"{BASE}/w/Notes/Plan"),
-            ("Notes/shot.png", "Notes", 3, pad, "shot.png", False, f"{BASE}/legacy/w/Notes/shot.png")])
+            ("Notes/shot.png", "Notes", 3, pad, "shot.png", False, f"{BASE}/lem/wfile/Notes/shot.png")])
         self.assertEqual(tree[3]["tip"][:len("32 B, changed ")], "32 B, changed ")
         self.assertEqual(tree[1]["tip"], "")
         self.assertEqual(self.facts(steps, "Here"), [{"path": "Notes/Plan.md"}])
@@ -307,8 +307,9 @@ class PlainTests(_WikiCase):
         self.assertIn("<pre>&lt;script&gt;alert(1)&lt;/script&gt;\n</pre>", response.body)
         self.assertIn(f'<a href="{BASE}/w/Odd">In the glui view</a>', response.body)
         listing = self.get("legacy/w/").body
-        for path in ("Index", "Notes/Plan", "Notes/shot.png", "Odd"):
+        for path in ("Index", "Notes/Plan", "Odd"):
             self.assertIn(f'<a href="{BASE}/legacy/w/{path}">{path}</a>', listing)
+        self.assertIn(f'<a href="{BASE}/lem/wfile/Notes/shot.png">Notes/shot.png</a>', listing)
         self.assertIn(f'<a href="{BASE}/w/Index">in the glui view</a>', listing)
 
     def test_an_attachment_by_its_first_bytes_under_a_policy_that_runs_nothing(self):
@@ -319,16 +320,16 @@ class PlainTests(_WikiCase):
         (root / "Café notes.txt").write_text("hi")
         (self.tmp / "outside.png").write_bytes(PNG)
         (root / "out.png").symlink_to(self.tmp / "outside.png")
-        shot = self.get("legacy/w/Notes/shot.png")
+        shot = self.get("lem/wfile/Notes/shot.png")
         self.assertEqual((shot.status, shot.content_type, shot.raw, shot.csp, shot.headers),
                          (200, "image/png", PNG, wikiview.FILE_CSP, ()))
-        svg = self.get("legacy/w/pic.svg")
+        svg = self.get("lem/wfile/pic.svg")
         self.assertEqual((svg.content_type, svg.csp), ("image/svg+xml", wikiview.SVG_CSP))
         self.assertIn("; sandbox;", svg.csp)
         for name, quoted in (("fake.png", "fake.png"),
                              ("Café notes.txt", "Caf%C3%A9%20notes.txt")):
             with self.subTest(name=name):
-                response = self.get(f"legacy/w/{quoted}")
+                response = self.get(f"lem/wfile/{quoted}")
                 self.assertEqual((response.status, response.content_type, response.csp),
                                  (200, "application/octet-stream", wikiview.FILE_CSP))
                 self.assertEqual(response.headers, (
@@ -336,16 +337,21 @@ class PlainTests(_WikiCase):
         for path, why in (("out.png", "There's no page or file 'out.png' in the wiki."),
                           ("Notes", "There's no page or file 'Notes' in the wiki."),
                           ("none.png", "There's no page or file 'none.png' in the wiki."),
-                          (".history/x", "'.history/x' isn't a page's name")):
+                          (".history/x", "'.history/x' isn't a file's name")):
             with self.subTest(path=path):
-                response = self.get(f"legacy/w/{path}")
+                response = self.get(f"lem/wfile/{path}")
                 self.assertEqual(response.status, 404)
                 self.assertIn(why, html.unescape(response.body))
         with mock.patch.object(wikiview, "MAX_FILE_BYTES", 10):
-            response = self.get("legacy/w/Notes/shot.png")
+            response = self.get("lem/wfile/Notes/shot.png")
         self.assertEqual(response.status, 404)
         self.assertIn("'Notes/shot.png' is 32 B, more than the 10 B that the wiki sends.",
                       html.unescape(response.body))
+        # The plain route still sends one where no page has its name, as it did before
+        # attachments had a route of their own.
+        legacy = self.get("legacy/w/Notes/shot.png")
+        self.assertEqual((legacy.status, legacy.content_type, legacy.raw, legacy.csp),
+                         (200, "image/png", PNG, wikiview.FILE_CSP))
 
     def test_an_attachment_goes_through_the_server_as_it_is(self):
         big = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 400  # more than gzip's threshold
@@ -354,13 +360,14 @@ class PlainTests(_WikiCase):
         threading.Thread(target=live.serve_forever, daemon=True).start()
         self.addCleanup(live.server_close)
         self.addCleanup(live.shutdown)
-        status, headers, body = request(live.server_port, f"{BASE}/legacy/w/big.png",
+        status, headers, body = request(live.server_port, f"{BASE}/lem/wfile/big.png",
                                         headers=[("Accept-Encoding", "gzip")])
         self.assertEqual((status, body, headers["content-type"]), (200, big, "image/png"))
         self.assertNotIn("content-encoding", headers)
         self.assertEqual((headers["content-security-policy"], headers["x-content-type-options"]),
                          (wikiview.FILE_CSP, "nosniff"))
-        status, headers, body = request(live.server_port, f"{BASE}/legacy/w/big.png", method="HEAD")
+        status, headers, body = request(live.server_port, f"{BASE}/lem/wfile/big.png",
+                                        method="HEAD")
         self.assertEqual((status, headers["content-length"], body), (200, str(len(big)), b""))
         status, headers, _ = request(live.server_port, f"{BASE}/legacy/w/Notes/Plan")
         self.assertEqual((status, headers["content-type"]), (200, "text/html; charset=utf-8"))
@@ -430,7 +437,7 @@ class NoWikiTests(_WikiCase):
         page = self.get("w/", bare)
         self.assertEqual(page.status, 404)
         self.assertIn(view.NO_WIKI, html.unescape(page.body))
-        for path in ("lem/facts/w/", "lem/wfound/=x", "lem/wdiff/none-none"):
+        for path in ("lem/facts/w/", "lem/wfound/=x", "lem/wdiff/none-none", "lem/wfile/x"):
             with self.subTest(path=path):
                 response = self.get(path, bare)
                 self.assertEqual((response.status, response.content_type, response.body),

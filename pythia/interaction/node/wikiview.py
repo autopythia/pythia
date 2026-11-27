@@ -12,11 +12,13 @@ Its routes, past the token (``view.py``, ``server.py``), where ``lem/w/PATH`` le
   ``lem/wfound/=TEXT``, after a ``=`` so that no text is a path's ``.`` or ``..``; and
   the diff of a change, at ``lem/wdiff/BEFORE-AFTER``, its revisions, ``none`` for no
   page.
+- ``lem/wfile/PATH``: attachment PATH, an image, by its first bytes, as one, SVG under
+  a policy that runs nothing, and any other file to download (``attachment``), to which
+  the view's pages and the plain pages link (``file_url``): not ``w/PATH``, where a
+  click on a link would open a tab of the wiki's.
 - ``legacy/w/PATH``, with the other plain pages (``pages.py``): page PATH's plain page,
-  its text as written; else attachment PATH, an image, by its first bytes, as one, SVG
-  under a policy that runs nothing, and any other file to download; and, for none, the
-  wiki's pages, listed. The view's pages link to attachments there too (``file_url``):
-  a click on a link to ``w/PATH`` would open a tab of the wiki's.
+  its text as written, else attachment PATH, as before attachments had a route of
+  their own; and, for none, the wiki's pages, listed.
 
 A page's links resolve here, where both the wiki's tree and the node's roots are known
 (Prose's ``links``): to a page of the view, an attachment, or a root's log; to a line
@@ -122,9 +124,9 @@ class WikiView:
 
     @staticmethod
     def file_url(pages: Pages, path: str) -> str:
-        """Attachment ``path``, which the plain pages' route sends (``plain``), for the
-        view's pages and the plain pages alike."""
-        return f"{pages.plain}/w/{_quoted(path)}"
+        """Attachment ``path``, at its own route (``attachment``), for the view's pages and
+        the plain pages alike."""
+        return f"{pages.base}/lem/wfile/{_quoted(path)}"
 
     # The view's facts.
 
@@ -342,7 +344,7 @@ class WikiView:
                 f"<h1>{h(page.name)}</h1>\n<p><a href=\"{h(self.view_url(pages, page.name))}\">"
                 f"In the glui view</a>, with its links. Changed {h(when(page.changed))}; "
                 f"{h(byte_count(page.size))}.</p>\n<pre>{h(page.text)}</pre>\n")
-        return self._attachment(pages, path)
+        return self.attachment(pages, path)
 
     def _listing(self, pages: Pages) -> Response:
         def url(entry) -> str:  # a page's plain page, or an attachment
@@ -357,7 +359,7 @@ class WikiView:
             f'<a href="{h(self.view_url(pages))}">in the glui view</a>.</p>\n'
             + (f"<ul>\n{rows}</ul>\n" if rows else "<p>It has no pages yet.</p>\n")))
 
-    def _attachment(self, pages: Pages, path: str) -> Response:
+    def attachment(self, pages: Pages, path: str) -> Response:
         """Attachment ``path``: an image, by its first bytes, as one; an SVG, in a
         sandbox; anything else to download."""
         try:

@@ -32,9 +32,9 @@ holds (``styles.py``); a name that isn't one is a bad request.
 
 The node's wiki, as the CLI finds it (``$PYTHIA_WIKI``, else
 ``~/.pythia/wiki``; ``none`` turns it off), shows in the glui view's tabs, at
-``/TOKEN/w/PATH``; and at ``/TOKEN/legacy/w/PATH``, a page's plain form, or an
-attachment, an image as one, under a policy that runs nothing, and any other
-file as a download, which the view's pages link to there too (``wikiview.py``).
+``/TOKEN/w/PATH``; its attachments are at ``/TOKEN/lem/wfile/PATH``, an image as
+one, under a policy that runs nothing, and any other file as a download; and a
+page's plain form is at ``/TOKEN/legacy/w/PATH`` (``wikiview.py``).
 
 Behind ``/TOKEN/n/NAME/`` are the pages of remote node NAME (node.ini's
 ``[remote NAME]``, or ``--remote``; ``remote.py``), as it answers them, a site

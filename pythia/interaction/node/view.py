@@ -57,7 +57,7 @@ and its history, beside the wiki's tree, its recent changes and a search
 (``wikiview.py``). Each page of the view then names what a tab of the wiki's
 needs, and draws images from this server too; the server's store keeps the
 wiki's tabs, each with its page and its history (``wiki-tabs``); its attachments
-are the plain pages' (``WikiView.file_url``). The index
+come from ``/TOKEN/lem/wfile/PATH`` (``WikiView.attachment``). The index
 links to the wiki's start page. A log's formatted messages resolve their [[links]]
 from this node's wiki root, in each chunk's Message facts.
 """
@@ -373,8 +373,8 @@ class View:
         what, _, name = rest.partition("/")
         if what == "facts" and not name:
             return _steps(self.index_facts(pages))
-        if what in ("wfound", "wdiff") or (what == "facts" and (name == "w"
-                                                                or name.startswith("w/"))):
+        if what in ("wfound", "wdiff", "wfile") or (what == "facts" and (
+                name == "w" or name.startswith("w/"))):
             return self._wiki(pages, what, name)
         if what == "facts" and name.startswith("c/"):
             facts = self.log_facts(pages, name[2:])
@@ -406,7 +406,8 @@ class View:
 
     def _wiki(self, pages: Pages, what: str, name: str) -> Response:
         """A page of the wiki's in the view, ``w``; its facts, ``facts``, of ``w/PATH``; a
-        search's, ``wfound``, of ``=TEXT``; or a change's diff, ``wdiff``."""
+        search's, ``wfound``, of ``=TEXT``; a change's diff, ``wdiff``; or an attachment,
+        ``wfile``, of PATH."""
         if self.wiki is None:
             if what == "w":
                 return pages.not_found(NO_WIKI)
@@ -417,6 +418,8 @@ class View:
             return _steps(self.wiki.facts(pages, name[2:]))
         if what == "wfound":
             return _steps(self.wiki.found(pages, name[1:] if name.startswith("=") else name))
+        if what == "wfile":
+            return self.wiki.attachment(pages, name)
         return _steps(self.wiki.diff(name))
 
     def _wiki_page(self, pages: Pages, name: str) -> Response:
