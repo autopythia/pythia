@@ -306,7 +306,7 @@ def around(context: Context, at: int) -> Tuple[int, int, List[Tuple[int, int]]]:
 
 def summary(context: Context, first: int, last: int) -> str:
     """What the run of lines ``first`` to ``last`` (from 0) of ``context``'s log holds, such
-    as ``9 tool calls: exec_command 7, apply_patch 2; 2 reasoning``."""
+    as ``9 tool calls (7 exec_command, 2 apply_patch) | 2 reasoning``."""
     index = context.index
     calls: Dict[str, int] = {}
     results = reasoning = other = 0
@@ -331,16 +331,16 @@ def summary(context: Context, first: int, last: int) -> str:
     total = sum(calls.values())
     if total:
         named = sorted(calls.items(), key=lambda pair: (-pair[1], pair[0]))
-        tools = ", ".join(f"{name} {count}" for name, count in named[:SUMMARY_TOOLS])
+        tools = ", ".join(f"{count} {name}" for name, count in named[:SUMMARY_TOOLS])
         more = ", \u2026" if len(named) > SUMMARY_TOOLS else ""
-        parts.append(f"{total} tool call{'' if total == 1 else 's'}: {tools}{more}")
+        parts.append(f"{total} tool call{'' if total == 1 else 's'} ({tools}{more})")
     elif results:
         parts.append(f"{results} tool result{'' if results == 1 else 's'}")
     if reasoning:
         parts.append(f"{reasoning} reasoning")
     if other:
         parts.append(f"{other} other")
-    return "; ".join(parts) or "nothing that shows"
+    return " | ".join(parts) or "nothing that shows"
 
 
 class View:

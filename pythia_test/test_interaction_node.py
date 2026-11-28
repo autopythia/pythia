@@ -1544,12 +1544,12 @@ class ViewTests(WorkspaceTest):
         self.assertEqual(sorted(messages), [3, 18, 30, 34, 48, 54, 60])
         self.assertEqual([(line, run["last"], run["text"]) for line, run in sorted(runs.items())], [
             (1, 2, "2 other"),
-            (5, 17, "3 tool calls: apply_patch 1, exec_command 1, update_plan 1; 1 reasoning; "
+            (5, 17, "3 tool calls (1 apply_patch, 1 exec_command, 1 update_plan) | 1 reasoning | "
              "3 other"),
-            (19, 21, "2 other"), (22, 23, "1 tool call: compact 1"),
-            (26, 29, "1 tool call: exec_command 1; 1 other"), (31, 33, "2 other"),
-            (36, 47, "3 tool calls: exec_command 1, icron 1, retry 1; 3 other"),
-            (49, 51, "2 other"), (52, 53, "1 tool call: config 1"), (57, 59, "3 other"),
+            (19, 21, "2 other"), (22, 23, "1 tool call (1 compact)"),
+            (26, 29, "1 tool call (1 exec_command) | 1 other"), (31, 33, "2 other"),
+            (36, 47, "3 tool calls (1 exec_command, 1 icron, 1 retry) | 3 other"),
+            (49, 51, "2 other"), (52, 53, "1 tool call (1 config)"), (57, 59, "3 other"),
             (61, 63, "2 other")])
         # A compaction, between the runs before and after it: its checkpoint, and its
         # record, each a row alone, as the CLI shows them, whose item, of its own run,
@@ -2236,7 +2236,7 @@ class GrowTests(unittest.TestCase):
         self.assertEqual(self.facts(rows, "Chunk"), [("+", {"first": 4, "last": 11})])
         self.assertEqual([(fields["line"], fields["last"], fields["text"])
                           for _, fields in self.facts(rows, "Run")],
-                         [(4, 11, "2 tool calls: exec_command 2; 2 other")])
+                         [(4, 11, "2 tool calls (2 exec_command) | 2 other")])
         items = self.facts(rows, "Item")
         self.assertEqual([(fields["line"], fields["run"]) for _, fields in items],
                          [(8, 4), (9, 4), (11, 4)])
