@@ -796,6 +796,44 @@ class ApplyPatchToolTests(unittest.TestCase):
             self.assertFalse(move.exists())
             self.assertEqual(moved.read_text(encoding="utf-8"), "after\n")
 
+    def test_apply_patch_allows_omitting_end_patch_marker(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "update.txt").write_text("old\n", encoding="utf-8")
+            environment = Environment((create_apply_patch_tool(root),))
+
+            patch = "\n".join(
+                (
+                    "*** Begin Patch",
+                    "*** Update File: update.txt",
+                    "@@",
+                    "-old",
+                    "+new",
+                    "*** Add File: added.txt",
+                    "+hello",
+                )
+            )
+
+            result = _execute(
+                environment,
+                "apply_patch",
+                "patch-no-end",
+                {"patch": patch},
+            )
+
+            self.assertTrue(result.success, result.output)
+            self.assertEqual((root / "update.txt").read_text(encoding="utf-8"), "new\n")
+            self.assertEqual((root / "added.txt").read_text(encoding="utf-8"), "hello\n")
+
+            empty = _execute(
+                environment,
+                "apply_patch",
+                "patch-empty-no-end",
+                {"patch": "*** Begin Patch\n"},
+            )
+            self.assertFalse(empty.success)
+            self.assertIn("no file operations", empty.output)
+
     def test_apply_patch_accepts_unified_diff(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

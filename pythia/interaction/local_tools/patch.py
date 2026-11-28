@@ -110,12 +110,11 @@ def _parse_v4a_patch(patch_text: str) -> Tuple[_PatchOperation, ...]:
     lines = patch_text.splitlines()
     if not lines or lines[0].strip() != "*** Begin Patch":
         raise ValueError("apply_patch input must start with *** Begin Patch")
-    if lines[-1].strip() != "*** End Patch":
-        raise ValueError("apply_patch input must end with *** End Patch")
+    end = len(lines) - 1 if lines[-1].strip() == "*** End Patch" else len(lines)
 
     operations = []
     index = 1
-    while index < len(lines) - 1:
+    while index < end:
         line = lines[index]
         if not line:
             index += 1
@@ -125,7 +124,7 @@ def _parse_v4a_patch(patch_text: str) -> Tuple[_PatchOperation, ...]:
             path = line[len("*** Add File: ") :].strip()
             index += 1
             content_lines = []
-            while index < len(lines) - 1 and not _is_file_directive(lines[index]):
+            while index < end and not _is_file_directive(lines[index]):
                 row = lines[index]
                 if row.startswith("@@"):
                     index += 1
@@ -156,14 +155,14 @@ def _parse_v4a_patch(patch_text: str) -> Tuple[_PatchOperation, ...]:
             index += 1
             move_to = None
             if (
-                index < len(lines) - 1
+                index < end
                 and lines[index].startswith("*** Move to: ")
             ):
                 move_to = lines[index][len("*** Move to: ") :].strip()
                 index += 1
 
             hunk_lines = []
-            while index < len(lines) - 1 and not _is_file_directive(lines[index]):
+            while index < end and not _is_file_directive(lines[index]):
                 hunk_lines.append(lines[index])
                 index += 1
             hunks = _parse_hunks(hunk_lines, path) if hunk_lines else ()
