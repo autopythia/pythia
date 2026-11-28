@@ -513,11 +513,16 @@ var glui = (function () {
           e.appendChild(li);
         });
       } else {
+        // A table, with each part's role, which glui.css's grid might
+        // otherwise hide from a screen reader.
         e = element(view, "table");
+        e.setAttribute("role", "table");
         var row = function (cellsOf, tag, into) {
           var tr = element(view, "tr");
+          tr.setAttribute("role", "row");
           b.head.forEach(function (_, k) {
             var cell = element(view, tag, b.aligns[k] ? "g-align-" + b.aligns[k] : null);
+            cell.setAttribute("role", tag === "th" ? "columnheader" : "cell");
             mdInline(view, cell, k < cellsOf.length ? cellsOf[k] : "");
             tr.appendChild(cell);
           });
@@ -525,6 +530,8 @@ var glui = (function () {
         };
         var thead = element(view, "thead");
         var tbody = element(view, "tbody");
+        thead.setAttribute("role", "rowgroup");
+        tbody.setAttribute("role", "rowgroup");
         row(b.head, "th", thead);
         b.rows.forEach(function (cellsOf) {
           row(cellsOf, "td", tbody);

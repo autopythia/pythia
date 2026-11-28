@@ -89,7 +89,7 @@ background-color:color-mix(in srgb,var(--glui-selection) 35%,transparent)}
 
 /* Prose: text as Markdown writes it, with its blocks spaced, its quotes and
    rules in the rule's color, its code in the code's font and background,
-   its tables ruled, and its links in the link's color. */
+   its tables ruled (below), and its links in the link's color. */
 .g-prose{overflow-wrap:anywhere}
 .g-prose>:first-child{margin-top:0}
 .g-prose>:last-child{margin-bottom:0}
@@ -103,8 +103,27 @@ background-color:color-mix(in srgb,var(--glui-selection) 35%,transparent)}
 .g-prose-h2{font-size:1.1em}
 .g-prose-code{padding:0 .25em;border-radius:3px;background:var(--glui-code-back);
 font:.92em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-.g-prose table{border-collapse:collapse}
-.g-prose th,.g-prose td{padding:.2em .6em;border:1px solid var(--glui-rule-line);text-align:left;vertical-align:top}
+/* A table: a grid, not a browser's table, for its columns' widths. Each
+   column is as wide as its longest word, at least, and the room left over
+   goes in equal shares, each column taking no more than puts every cell of
+   it on one line; so a short column keeps its line while there's room, and
+   a long one wraps. A browser's table shares the room by how much more each
+   column could take, and so wraps a short column too, and with prose's
+   "anywhere", inside a word. Here a cell's words stay whole, and a table
+   wider than its place scrolls across. Each row's first cell starts a row
+   of the grid, for up to 16 columns; a table of more is a table, in a box
+   that scrolls. Its rules: the whole's top and left, and each cell's right
+   and bottom. glui.js gives its parts their roles, which their display here
+   might otherwise hide from a screen reader. */
+.g-prose table{display:grid;grid-template-columns:repeat(16,auto);justify-content:start;
+box-sizing:border-box;width:max-content;max-width:100%;overflow-x:auto;border-collapse:collapse;
+border-top:1px solid var(--glui-rule-line);border-left:1px solid var(--glui-rule-line)}
+.g-prose thead,.g-prose tbody,.g-prose tr{display:contents}
+.g-prose tr>:first-child{grid-column:1}
+.g-prose th,.g-prose td{padding:.2em .6em;border-right:1px solid var(--glui-rule-line);
+border-bottom:1px solid var(--glui-rule-line);overflow-wrap:break-word;text-align:left;vertical-align:top}
+.g-prose table:has(tr>:nth-child(17)){display:block}
+.g-prose table:has(tr>:nth-child(17)) :is(thead,tbody,tr){display:revert}
 .g-prose th{font-weight:600}
 .g-prose .g-align-right{text-align:right}
 .g-prose .g-align-center{text-align:center}

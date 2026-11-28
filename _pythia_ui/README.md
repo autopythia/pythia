@@ -294,14 +294,15 @@ it opens, in the place of the browser's own marker, so that entries start
 alike, then its text, and prose shows Markdown as elements, never as HTML, its
 links to the host's own paths, or to http, https or mailto in a new tab,
 without a referrer, in colors of its own that show on light stages and dark
-ones, and a fenced block of SVG, a whole document, as a figure: an image of
-it, from a `data:` URL, which the browser draws apart from the page, with no
-script, fetch or link of its own, on a light ground, with its source in a fold
-under it. It sets a theme's values on the page as CSS variables, `--glui-` and
-a value's name, and a look's stylesheet draws with them, over `web/glui.css`:
-`web/native.css`, the design doc's native look, or `web/log.css`, after wui's
-log. `make js-test` runs its cases in a stand-in DOM (`lem/test/*_dom.txt`),
-with a form of its controls, `lem/test/form.lem`.
+ones, its tables in columns that keep each cell on a line while there's room,
+so that only long ones wrap, and a fenced block of SVG, a whole document, as a
+figure: an image of it, from a `data:` URL, which the browser draws apart from
+the page, with no script, fetch or link of its own, on a light ground, with
+its source in a fold under it. It sets a theme's values on the page as CSS
+variables, `--glui-` and a value's name, and a look's stylesheet draws with
+them, over `web/glui.css`: `web/native.css`, the design doc's native look, or
+`web/log.css`, after wui's log. `make js-test` runs its cases in a stand-in
+DOM (`lem/test/*_dom.txt`), with a form of its controls, `lem/test/form.lem`.
 
 In a browser, `make web-serve` serves the web look's two pages.
 `web/demo.html` shows the approval HUD, a page of a log, or the form, in

@@ -85,22 +85,22 @@ main.g-window
 page title: "prose"
 main.g-window
   div.g-prose
-    table
-      thead
-        tr
-          th.g-align-left "a"
-          th.g-align-right "b"
-          th.g-align-center "c"
-      tbody
-        tr
-          td.g-align-left "1"
-          td.g-align-right "2"
-          td.g-align-center "3"
-        tr
-          td.g-align-left "x | y"
-          td.g-align-right
+    table role="table"
+      thead role="rowgroup"
+        tr role="row"
+          th.g-align-left role="columnheader" "a"
+          th.g-align-right role="columnheader" "b"
+          th.g-align-center role="columnheader" "c"
+      tbody role="rowgroup"
+        tr role="row"
+          td.g-align-left role="cell" "1"
+          td.g-align-right role="cell" "2"
+          td.g-align-center role="cell" "3"
+        tr role="row"
+          td.g-align-left role="cell" "x | y"
+          td.g-align-right role="cell"
             code.g-prose-code "z"
-          td.g-align-center
+          td.g-align-center role="cell"
 
 === links: the web's in a new tab, without a referrer; the host's own; any other as text
 ["+", "Text", {"n": 1, "text": "[docs](https://example.com/a_b) <https://x.org> see https://y.org/p(q). [own](/c/1) [bad](javascript:alert(1)) ![pic](https://example.com/p.png)"}]
@@ -156,16 +156,16 @@ main.g-window
       a.g-prose-link href="/t/lem/w/Projects/Pythia" "Pythia"
       " "
       span.g-prose-link.g-prose-missing "Missing"
-    table
-      thead
-        tr
-          th "a"
-          th "b"
-      tbody
-        tr
-          td
+    table role="table"
+      thead role="rowgroup"
+        tr role="row"
+          th role="columnheader" "a"
+          th role="columnheader" "b"
+      tbody role="rowgroup"
+        tr role="row"
+          td role="cell"
             a.g-prose-link href="/t/lem/w/Table" "in a cell"
-          td
+          td role="cell"
             code.g-prose-code "[[code]]"
 
 === without a map, as for an assistant's message, or with one that isn't JSON: [[links]] as written
