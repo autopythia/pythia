@@ -23,7 +23,7 @@ from pythia.interaction import cli, CodexAuth, load_codex_auth, ToolCall
 from pythia.interaction import load_codex_credentials
 from pythia.interaction import DEFAULT_REQUEST_TIMEOUT_SECONDS
 from pythia.interaction import USER_AGENT
-from pythia.interaction import codex_login, codex_quota, user_tools
+from pythia.interaction import codex_oauth_login, codex_quota, user_tools
 from pythia.interaction._account_http import AccountServiceError
 
 
@@ -102,7 +102,7 @@ class LoginServiceTests(unittest.TestCase):
             else {"request_timeout_seconds": request_timeout_seconds}
         )
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(codex_login.login, self.path, notify=notices.put,
+            future = pool.submit(codex_oauth_login.login, self.path, notify=notices.put,
                                  cancel=cancel, callback_port=0, opener=opener,
                                  timeout_seconds=timeout_seconds, expected_account=expected_account,
                                  **request_options)
@@ -117,9 +117,9 @@ class LoginServiceTests(unittest.TestCase):
                 if complete:
                     self.assertEqual(self._callback(query, state="wrong")[0], 400)
                     if fail_save:
-                        patch = mock.patch.object(codex_login.os, "replace", side_effect=OSError("FAKE_ACCESS_SECRET"))
+                        patch = mock.patch.object(codex_oauth_login.os, "replace", side_effect=OSError("FAKE_ACCESS_SECRET"))
                     else:
-                        patch = mock.patch.object(codex_login.os, "replace", wraps=os.replace)
+                        patch = mock.patch.object(codex_oauth_login.os, "replace", wraps=os.replace)
                     with patch:
                         self.callback_response = self._callback(query, params=callback_params)
                         self.assertEqual(self.callback_response[0], callback_status)
@@ -189,7 +189,7 @@ class LoginServiceTests(unittest.TestCase):
             requests.append((json.loads(request.data), timeout))
             return Response({"access_token": "NEW_ACCESS_SECRET"})
 
-        refreshed = codex_login.refresh_codex_credentials(
+        refreshed = codex_oauth_login.refresh_codex_credentials(
             credentials,
             opener=successful,
             timeout_seconds=0.25,
@@ -212,7 +212,7 @@ class LoginServiceTests(unittest.TestCase):
             return Response(switched)
 
         with self.assertRaisesRegex(AccountServiceError, "different"):
-            codex_login.refresh_codex_credentials(
+            codex_oauth_login.refresh_codex_credentials(
                 current,
                 opener=different_account,
             )
@@ -243,13 +243,13 @@ class LoginServiceTests(unittest.TestCase):
             occupied.listen()
             notify = mock.Mock()
             with self.assertRaisesRegex(AccountServiceError, "listener"):
-                codex_login.login(self.path, notify=notify, cancel=threading.Event(),
+                codex_oauth_login.login(self.path, notify=notify, cancel=threading.Event(),
                                   callback_port=occupied.getsockname()[1])
             notify.assert_not_called()
         cancel = threading.Event()
         cancel.set()
         with self.assertRaisesRegex(AccountServiceError, "cancelled"):
-            codex_login.login(self.path, notify=notify, cancel=cancel)
+            codex_oauth_login.login(self.path, notify=notify, cancel=cancel)
         self.assertFalse(self.path.exists())
 
     def test_provider_errors_and_unusable_codes_end_login_without_reflection_or_exchange(self):
@@ -288,7 +288,7 @@ class LoginServiceTests(unittest.TestCase):
         notices = queue.Queue()
         cancel = threading.Event()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(codex_login.login, self.path, notify=notices.put, cancel=cancel,
+            future = pool.submit(codex_oauth_login.login, self.path, notify=notices.put, cancel=cancel,
                                  callback_port=0, timeout_seconds=30,
                                  opener=lambda request, *, timeout: Response(_tokens()))
             try:
@@ -319,7 +319,7 @@ class CallbackFailureTests(unittest.TestCase):
     def _failure(self, *pairs):
         # Parse exactly as the callback handler does.
         params = parse_qs(urlencode(pairs), max_num_fields=16)
-        return codex_login._callback_failure(params, self.state)
+        return codex_oauth_login._callback_failure(params, self.state)
 
     def test_entitlement_marker_is_recognized_only_for_access_denied(self):
         terminal, page = self._failure(("error", "access_denied"),

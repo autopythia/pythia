@@ -34,7 +34,7 @@ from .model_catalog import validate_timeout_seconds
 
 
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 1200.0
-DEFAULT_LOGIN_TIMEOUT_SECONDS = 120.0
+DEFAULT_LOGIN_TIMEOUT_SECONDS = 180.0
 # Claude Code 2.1.289 gives up on an MCP tool call 60 s after sending it unless
 # told otherwise. The Claude relay raises that deadline
 # (claude_relay._cli_protocol.DEFAULT_NATIVE_TOOL_TIMEOUT_SECONDS), so this is

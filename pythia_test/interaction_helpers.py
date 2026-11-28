@@ -158,7 +158,7 @@ def codex_model(
             ),
             endpoint_auth=(
                 "supplied" if auth is not None
-                else "codex-login" if codex_home is not None or auth_file is not None
+                else "codex-oauth-login" if codex_home is not None or auth_file is not None
                 else None
             ),
         )
@@ -167,7 +167,7 @@ def codex_model(
             binding,
             endpoint=replace(
                 binding.endpoint,
-                auth="codex-login",
+                auth="codex-oauth-login",
                 auth_file=str(_resolve_auth_file(
                     codex_home=codex_home,
                     auth_file=auth_file,

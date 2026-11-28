@@ -42,7 +42,7 @@ from .codex_auth import CodexCredentials
 from .codex_auth import _resolve_auth_file
 from .codex_auth import load_codex_auth
 from .codex_auth import load_codex_credentials
-from .codex_login import refresh_codex_credentials
+from ._oauth_login import OAuthConfigError
 from .compaction import CompactionError
 from .compaction import CompactionResult
 from .compaction import _leading_instruction_prefix
@@ -287,6 +287,17 @@ class _FileCredentialSource:
         return _CredentialSnapshot(refreshed.auth, refreshed)
 
 
+def refresh_codex_credentials(
+    credentials: CodexCredentials,
+    *,
+    timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    opener: Optional[Callable[..., Any]] = None,
+) -> CodexCredentials:
+    from .codex_oauth_login import refresh_codex_credentials as _refresh
+
+    return _refresh(credentials, timeout_seconds=timeout_seconds, opener=opener)
+
+
 def _load_default_model_auth(endpoint):
     if endpoint.auth == "none":
         return None
@@ -295,7 +306,13 @@ def _load_default_model_auth(endpoint):
         if token is None or not token.strip():
             raise ModelConfigurationError(f"{endpoint.environment_variable} is required for this model")
         return CodexAuth(access_token=token)
-    if endpoint.auth == "codex-login":
+    if endpoint.auth == "codex-oauth-login":
+        from .codex_oauth_login import client_from_environment as codex_client_from_environment
+
+        try:
+            codex_client_from_environment()
+        except OAuthConfigError as exc:
+            raise ModelConfigurationError(str(exc)) from None
         return load_codex_auth(auth_file=endpoint.auth_file)
     raise ModelConfigurationError("This endpoint requires supplied credentials")
 
@@ -305,7 +322,7 @@ def _default_credential_source(endpoint):
         return _StaticCredentialSource(None)
     if endpoint.environment_variable is not None:
         return _EnvironmentCredentialSource(endpoint.environment_variable)
-    if endpoint.auth == "codex-login":
+    if endpoint.auth == "codex-oauth-login":
         path = _resolve_auth_file(
             codex_home=None, auth_file=endpoint.auth_file,
         ).resolve()
@@ -1820,7 +1837,7 @@ class _ResponsesModelBase:
                 raise ModelConfigurationError("Invalid Responses model binding")
             if binding.endpoint.model is None:
                 raise ModelConfigurationError("Responses endpoint model is required")
-            if auth is None and binding.endpoint.auth == "codex-login" and binding.endpoint.auth_file is None:
+            if auth is None and binding.endpoint.auth == "codex-oauth-login" and binding.endpoint.auth_file is None:
                 binding = replace(binding, endpoint=replace(binding.endpoint,
                     auth_file=str(_resolve_auth_file(
                         codex_home=None, auth_file=None,

@@ -61,6 +61,7 @@ from ._cli_save import prepare_cli_save
 from ._cli_save import resume_cli_save
 from ._cli_terminal import PosixTerminal
 from ._debug_trace import DebugTrace
+from ._oauth_login import LoginUnavailable
 from ._prompt import load_prompt
 from ._save_lock import SaveLock
 from ._save_lock import adopt as adopt_save_lock
@@ -138,6 +139,7 @@ from .model_config import build_parser
 from .model_config import initial_model_name
 from .model_config import resolve_save_path
 from .model_config import supports_account_services
+from .model_config import supports_login
 from .model_config import frontend_catalog, prepare_namespace, render_model_catalog
 from .model_catalog import AfkDefaults
 from .model_catalog import afk_rules_error
@@ -4738,8 +4740,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                  if args.debug_trace else None)
         try:
             model = _build_model(args, trace)
-        except CodexAuthUnavailable:
-            if args.headless or not supports_account_services(args):
+        except LoginUnavailable:
+            if args.headless or not supports_login(args):
                 raise
             model = None
         cwd = Path(args.cwd).expanduser().resolve()

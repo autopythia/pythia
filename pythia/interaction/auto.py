@@ -334,10 +334,27 @@ def _check_credentials(settings, indices, catalog):
         if variable is not None and not os.environ.get(variable, "").strip():
             raise ValueError(f"{who}, which needs the {variable} environment variable; "
                              "it is not set.")
-        if (endpoint.auth == "codex-login" and endpoint.auth_file is not None
+        if endpoint.auth == "codex-oauth-login":
+            from .codex_oauth_login import client_from_environment as codex_client_from_environment
+            try:
+                codex_client_from_environment()
+            except ValueError as exc:
+                raise ValueError(f"{who}: {exc}") from None
+        if (endpoint.auth == "codex-oauth-login" and endpoint.auth_file is not None
                 and not Path(endpoint.auth_file).is_file()):
             raise ValueError(f"{who}, which needs a Codex login at {endpoint.auth_file}; "
                              "none was found.")
+        if endpoint.auth == "gemini-oauth-login":
+            from .gemini_oauth_login import client_from_environment as gemini_client_from_environment
+            try:
+                gemini_client_from_environment(require_client_id=True)
+            except ValueError as exc:
+                raise ValueError(f"{who}: {exc}") from None
+            if endpoint.auth_file is not None and not Path(endpoint.auth_file).is_file():
+                raise ValueError(
+                    f"{who}, which needs a Gemini OAuth login at {endpoint.auth_file}; "
+                    "none was found."
+                )
 
 
 class _Binding:

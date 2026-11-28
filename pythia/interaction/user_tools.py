@@ -9,11 +9,14 @@ import re
 from typing import Mapping, Optional
 
 from ._account_http import AccountServiceError
+from ._oauth_login import LoginUnavailable, OAuthConfigError
 from .codex_auth import CodexAuthError, _resolve_auth_file, load_codex_auth
-from .codex_login import login
+from .codex_oauth_login import login
 from .codex_quota import query_quota
+from .gemini_oauth_login import login as gemini_login
+from .gemini_oauth_login import resolve_auth_file as _resolve_gemini_auth_file
 from .environment import Environment, Tool, ToolOutcome, ToolSpec
-from .model_config import supports_account_services
+from .model_config import supports_account_services, supports_login
 from .model_catalog import binding_from_namespace
 from .runtime_config import CONFIG_KEYS
 from .runtime_config import ConfigError
@@ -146,7 +149,8 @@ def create_user_environment(
     which also caps the token exchange, and each quota request's timeout. Model
     request timeouts (catalog, launch option, ``/config``) never apply to them.
     """
-    supported = supports_account_services(args)
+    login_supported = supports_login(args)
+    quota_supported = supports_account_services(args)
     if config is None:
         config = InteractionConfig.from_namespace(args)
     if not isinstance(config, InteractionConfig):
@@ -154,17 +158,17 @@ def create_user_environment(
     # Passed only when supplied, so default calls keep their exact signature.
     account_options = {} if opener is None else {"opener": opener}
 
-    def guard(handler):
+    def guard(handler, *, supported: bool, unsupported_message: str):
         def execute(arguments, *, timeout_seconds=None):
             try:
                 if not supported:
-                    return ToolOutcome("This configuration does not support ChatGPT account services.", False)
+                    return ToolOutcome(unsupported_message, False)
                 if cancel.is_set():
                     return ToolOutcome("User tool cancelled before execution.", False)
                 return handler(arguments, timeout_seconds)
-            except CodexAuthError:
+            except (CodexAuthError, LoginUnavailable):
                 return ToolOutcome("Model authentication needed; use /login.", False)
-            except AccountServiceError as exc:
+            except (AccountServiceError, OAuthConfigError) as exc:
                 return ToolOutcome(str(exc), False)
             except Exception:
                 # The ordinary executor prints str(exc); do not let secrets reach it.
@@ -175,12 +179,28 @@ def create_user_environment(
         if set(arguments) - {"workspace_id"}:
             return ToolOutcome("Unexpected login arguments.", False)
         workspace = arguments.get("workspace_id")
+        endpoint = binding_from_namespace(args).endpoint
+        if endpoint.auth == "gemini-oauth-login":
+            if workspace is not None:
+                return ToolOutcome("Gemini OAuth login does not take a workspace ID.", False)
+            path = _resolve_gemini_auth_file(
+                auth_home=None if endpoint.auth_file else getattr(args, "codex_home", None),
+                auth_file=endpoint.auth_file or getattr(args, "codex_auth_file", None),
+            ).resolve()
+            gemini_login(
+                path,
+                notify=notify,
+                cancel=cancel,
+                timeout_seconds=timeout_seconds,
+                request_timeout_seconds=timeout_seconds,
+                **account_options,
+            )
+            return ToolOutcome("Gemini OAuth credentials saved. Model activation is handled separately.")
         if workspace is not None and (not isinstance(workspace, str) or
                                       not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", workspace)):
             return ToolOutcome("Invalid workspace ID. Do not supply authorization codes or tokens.", False)
         if provider_history and expected_account is None:
             return ToolOutcome("Cannot verify the account for saved provider state; start a fresh session to log in.", False)
-        endpoint = binding_from_namespace(args).endpoint
         path = _resolve_auth_file(codex_home=None if endpoint.auth_file else args.codex_home,
                                   auth_file=endpoint.auth_file or args.codex_auth_file).resolve()
         login(path, notify=notify, cancel=cancel, workspace_id=workspace,
@@ -214,11 +234,19 @@ def create_user_environment(
             },
             "additionalProperties": False,
         }), configure),
-        Tool(ToolSpec("login", "Sign in to the selected ChatGPT/Codex account.", {
+        Tool(ToolSpec("login", "Sign in to the selected OAuth account.", {
             "type": "object", "properties": {"workspace_id": {"type": "string"}},
             "additionalProperties": False,
-        }), guard(sign_in), timeout_seconds=DEFAULT_LOGIN_TIMEOUT_SECONDS),
+        }), guard(
+            sign_in,
+            supported=login_supported,
+            unsupported_message="This configuration does not support OAuth login.",
+        ), timeout_seconds=DEFAULT_LOGIN_TIMEOUT_SECONDS),
         Tool(ToolSpec("quota", "Query a historical Codex account quota snapshot.", {
             "type": "object", "properties": {}, "additionalProperties": False,
-        }), guard(quota), timeout_seconds=DEFAULT_LOGIN_TIMEOUT_SECONDS),
+        }), guard(
+            quota,
+            supported=quota_supported,
+            unsupported_message="This configuration does not support ChatGPT account services.",
+        ), timeout_seconds=DEFAULT_LOGIN_TIMEOUT_SECONDS),
     ))

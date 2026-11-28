@@ -29,7 +29,7 @@ from .model_config import compaction_mode_argument
 from .model_config import add_catalog_arguments, add_endpoint_arguments, prepare_namespace
 from .model_catalog import DISPLAY_ASSISTANT_VALUES
 from .model_catalog import BUILTIN_MODEL_CATALOG, freeze_extra_sample_params, thaw_json
-from .model_catalog import canonical_profile
+from .model_catalog import LOGIN_AUTH_METHODS, canonical_profile, normalize_endpoint_auth
 from .runtime_config import InteractionConfig
 from .runtime_config import RENAMED_CONFIG_KEYS
 from .timeouts import DEFAULT_REQUEST_TIMEOUT_SECONDS
@@ -164,7 +164,7 @@ def _merge(current, value, catalog):
     if before != after:
         current["extra_sample_params"] = None
     if value.get("endpoint_auth") is not None:
-        if value["endpoint_auth"] != "codex-login":
+        if normalize_endpoint_auth(value["endpoint_auth"]) not in LOGIN_AUTH_METHODS:
             current["codex_home"] = current["codex_auth_file"] = None
     previous_params = current.get("extra_sample_params") or {}
     current.update(value)

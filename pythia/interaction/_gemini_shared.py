@@ -17,6 +17,7 @@ import re
 import urllib.error
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import field
 from typing import Any
 from typing import List
 from typing import Optional
@@ -28,6 +29,7 @@ from ._transport_retry import retry_delay_seconds
 from ._transport_retry import transient_http_status
 from .items import ModelFailure
 from .model import ModelAuthenticationError
+from .model import ModelConfigurationError
 from .model import ModelContextWindowError
 from .model import ModelError
 from .model import ModelRateLimitError
@@ -56,6 +58,15 @@ REFUSAL_ERROR_CODES = frozenset((
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 # A google.protobuf.Duration in JSON: decimal seconds and an "s".
 _DURATION = re.compile(r"([0-9]{1,10}(?:\.[0-9]{1,9})?)s")
+PLANS_URL = "https://one.google.com/ai"
+_DAILY_MESSAGE = re.compile(r"reached today's .*? limit", re.IGNORECASE)
+_PER_DAY_LIMIT = re.compile(
+    r"rate limit exceeded(?: for model \S+)? \(limit: (\d+) (?:tokens|requests) per day\)",
+    re.IGNORECASE,
+)
+_NOT_SUPPORTED_PER_USER = re.compile(r"not supported for per-user quota", re.IGNORECASE)
+_INSUFFICIENT_SCOPES = re.compile(r"insufficient authentication scopes", re.IGNORECASE)
+_CLIENT_NOT_AUTHORIZED = re.compile(r"oauth client is not authorized", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -67,6 +78,10 @@ class GoogleError:
     quota_ids: Tuple[str, ...] = ()  # QuotaFailure violations
     retry_delay: Optional[float] = None  # RetryInfo, in seconds
     code: Optional[str] = None  # the Interactions API's, such as quota_exceeded
+    per_day_quota_limit: Optional[int] = None
+    has_per_day_quota: bool = False
+    # Raw error.message kept only for fixed classifier patterns; never echoed into ModelFailure.
+    message_text: str = field(default="", repr=False)
 
     @property
     def error_code(self) -> Optional[str]:
@@ -89,8 +104,19 @@ def _duration_seconds(value: Any) -> Optional[float]:
 
 def google_error(body: str) -> GoogleError:
     """An error body's identifiers; none for a body that isn't Google's."""
+    if not isinstance(body, str):
+        return GoogleError()
+    trimmed = body.strip()
+    raw_json = trimmed
+    if trimmed and not trimmed.startswith(("{", "[")):
+        # SSE error frame: find the first data: payload line.
+        raw_json = ""
+        for line in trimmed.splitlines():
+            if line.startswith("data:"):
+                raw_json = line[5:].strip()
+                break
     try:
-        value = json.loads(body)
+        value = json.loads(raw_json)
     except (TypeError, ValueError, RecursionError):
         return GoogleError()
     if isinstance(value, list) and value:
@@ -104,6 +130,8 @@ def google_error(body: str) -> GoogleError:
     reasons: List[str] = []
     quota_ids: List[str] = []
     retry_delay = None
+    per_day_quota_limit: Optional[int] = None
+    has_per_day_quota = False
     details = error.get("details")
     for detail in details if isinstance(details, list) else ():
         if not isinstance(detail, Mapping) or not isinstance(detail.get("@type"), str):
@@ -116,22 +144,34 @@ def google_error(body: str) -> GoogleError:
         elif kind.endswith("google.rpc.QuotaFailure"):
             violations = detail.get("violations")
             for violation in violations if isinstance(violations, list) else ():
-                quota_id = _identifier(
-                    violation.get("quotaId") if isinstance(violation, Mapping) else None
-                )
+                if not isinstance(violation, Mapping):
+                    continue
+                quota_id = _identifier(violation.get("quotaId"))
                 if quota_id is not None:
                     quota_ids.append(quota_id)
+                    if "perday" in quota_id.lower():
+                        has_per_day_quota = True
+                        raw_val = violation.get("quotaValue")
+                        if not isinstance(raw_val, bool):
+                            if isinstance(raw_val, int):
+                                per_day_quota_limit = raw_val
+                            elif isinstance(raw_val, str) and raw_val.strip().isdigit():
+                                per_day_quota_limit = int(raw_val.strip())
         elif kind.endswith("google.rpc.RetryInfo"):
             retry_delay = _duration_seconds(detail.get("retryDelay"))
     # google.rpc's code is the HTTP status, a number; the Interactions API's
     # is a string.
     code = error.get("code")
+    raw_message = error.get("message")
     return GoogleError(
         status=_identifier(error.get("status")),
         reasons=tuple(reasons),
         quota_ids=tuple(quota_ids),
         retry_delay=retry_delay,
         code=_identifier(code) if isinstance(code, str) else None,
+        per_day_quota_limit=per_day_quota_limit,
+        has_per_day_quota=has_per_day_quota,
+        message_text=raw_message if isinstance(raw_message, str) else "",
     )
 
 
@@ -174,9 +214,50 @@ def is_signature_error(text: str) -> bool:
     ))
 
 
-def retries_status(status: int, detail: str, retries: int, max_retries: int) -> bool:
+def _classify_rate_limit(info: GoogleError, detail: str) -> str:
+    """Classify a 429 response as 'per_minute', 'daily', or 'not_on_plan'."""
+    text = info.message_text or detail
+    per_day_match = _PER_DAY_LIMIT.search(text)
+    is_daily = (
+        info.has_per_day_quota
+        or bool(_DAILY_MESSAGE.search(text))
+        or per_day_match is not None
+    )
+    if not is_daily:
+        return "per_minute"
+    if info.per_day_quota_limit == 0 or (per_day_match is not None and int(per_day_match.group(1)) == 0):
+        return "not_on_plan"
+    return "daily"
+
+
+def _format_reset(seconds: Optional[float]) -> str:
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        return ""
+    total_minutes = math.ceil(seconds / 60.0)
+    hours, minutes = divmod(total_minutes, 60)
+    if hours > 0:
+        return f" (resets in {hours}h {minutes}m)"
+    return f" (resets in {minutes}m)"
+
+
+def retries_status(
+    status: int,
+    detail: str,
+    retries: int,
+    max_retries: int,
+    *,
+    info: Optional[GoogleError] = None,
+    auth_source: Optional[str] = None,
+) -> bool:
     """Whether the adapter sends a failed request again: a transient status,
-    never an overflow, within the call's budget."""
+    never an overflow or non-retryable plan/daily quota error, within budget."""
+    if status == 429:
+        parsed = google_error(detail) if info is None else info
+        kind = _classify_rate_limit(parsed, detail)
+        if kind == "not_on_plan":
+            return False
+        if kind == "daily" and auth_source == "login":
+            return False
     return (
         transient_http_status(status)
         and (status == 429 or not is_context_window_error(detail))
@@ -226,18 +307,48 @@ def http_failure(
         )
 
     if status == 429:
-        # A rate limit, or an exhausted quota, which a quota ID names by its
+        limit_kind = _classify_rate_limit(info, detail)
+        if limit_kind == "not_on_plan":
+            return ModelConfigurationError(
+                message,
+                failure=failure(
+                    "configuration",
+                    f"{model} is not available on this Google AI plan; choose another model",
+                ),
+            )
+        delay = retry_after_seconds(headers, cap=None)
+        effective_delay = info.retry_delay if delay is None else delay
+        if limit_kind == "daily" and auth_source == "login":
+            reset = _format_reset(effective_delay)
+            return ModelRateLimitError(
+                message,
+                failure=failure(
+                    "rate_limit",
+                    f"daily quota exceeded{reset}; switch models or wait for reset",
+                ),
+                retry_state=RetryState.NONE,
+                retry_after_seconds=effective_delay,
+            )
+        # A rate limit, or an API-key quota, which a quota ID names by its
         # period, and the Interactions API by its code: the turn loop retries
         # either, and the failure says which.
         quota = (
             info.code == "quota_exceeded"
             or any("perday" in quota_id.lower() for quota_id in info.quota_ids)
         )
-        delay = retry_after_seconds(headers, cap=None)
         return ModelRateLimitError(
             message,
             failure=failure("rate_limit", "quota exceeded" if quota else "rate limited"),
-            retry_after_seconds=info.retry_delay if delay is None else delay,
+            retry_after_seconds=effective_delay,
+        )
+    error_text = info.message_text or detail
+    if status == 400 and _NOT_SUPPORTED_PER_USER.search(error_text):
+        return ModelConfigurationError(
+            message,
+            failure=failure(
+                "configuration",
+                f"{model} is not supported for per-user quota; choose another model",
+            ),
         )
     if status == 400 and info.code in REFUSAL_ERROR_CODES:
         # A filter or a policy blocked the input or the answer (Interactions;
@@ -273,6 +384,46 @@ def http_failure(
         return ModelThinkingBindingError(
             message, failure=failure("thinking_binding", "a thought signature was rejected"),
         )
+    if auth_source == "login":
+        if status == 401 or (
+            status == 403
+            and (
+                "ACCESS_TOKEN_SCOPE_INSUFFICIENT" in info.reasons
+                or bool(_INSUFFICIENT_SCOPES.search(error_text))
+            )
+        ):
+            return ModelAuthenticationError(
+                message,
+                failure=failure(
+                    "authentication",
+                    "Google OAuth sign-in is no longer valid or lacks required scopes; use /login",
+                    auth_source="login",
+                ),
+                retry_state=RetryState.ELIGIBLE,
+                retry_class="auth",
+            )
+        if status == 403 and (
+            "SERVICE_DISABLED" in info.reasons
+            or bool(_CLIENT_NOT_AUTHORIZED.search(error_text))
+        ):
+            return ModelConfigurationError(
+                message,
+                failure=failure(
+                    "configuration",
+                    "the configured Google OAuth client is disabled or not authorized for this API",
+                ),
+            )
+        if status in (402, 403):
+            return ModelAuthenticationError(
+                message,
+                failure=failure(
+                    "authentication",
+                    f"no eligible Google AI plan; see {PLANS_URL} or use /login",
+                    auth_source="login",
+                ),
+                retry_state=RetryState.ELIGIBLE,
+                retry_class="auth",
+            )
     # NB 20261127: Google answers a bad key with HTTP 400 and ErrorInfo
     # reason API_KEY_INVALID, on the Interactions API too, where its API
     # errors guide documents 401 authentication. Both are matched.
@@ -343,6 +494,7 @@ __all__ = [
     "GoogleError",
     "MAX_ERROR_BODY_BYTES",
     "MAX_ERROR_DETAIL_CHARS",
+    "PLANS_URL",
     "REFUSAL_ERROR_CODES",
     "close_response",
     "google_error",

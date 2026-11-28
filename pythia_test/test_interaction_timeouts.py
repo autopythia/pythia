@@ -39,8 +39,9 @@ from pythia.interaction import Tool
 from pythia.interaction import ToolCall
 from pythia.interaction import ToolSpec
 from pythia.interaction import cli
-from pythia.interaction import codex_login
+from pythia.interaction import codex_oauth_login
 from pythia.interaction import codex_quota
+from pythia.interaction import gemini_oauth_login
 from pythia.interaction import demo
 from pythia.interaction import parse_model_catalog
 from pythia.interaction import responses
@@ -324,11 +325,13 @@ class InteractionTimeoutTests(unittest.TestCase):
                 self.assertIn("/config timeouts_request_seconds", help_text)
 
     def test_direct_account_service_defaults_use_shared_constants(self):
-        login_options = inspect.signature(codex_login.login).parameters
-        self.assertEqual(login_options["timeout_seconds"].default, DEFAULT_LOGIN_TIMEOUT_SECONDS)
-        self.assertEqual(
-            login_options["request_timeout_seconds"].default, DEFAULT_REQUEST_TIMEOUT_SECONDS,
-        )
+        self.assertEqual(DEFAULT_LOGIN_TIMEOUT_SECONDS, 180.0)
+        for module in (codex_oauth_login, gemini_oauth_login):
+            login_options = inspect.signature(module.login).parameters
+            self.assertEqual(login_options["timeout_seconds"].default, DEFAULT_LOGIN_TIMEOUT_SECONDS)
+            self.assertEqual(
+                login_options["request_timeout_seconds"].default, DEFAULT_REQUEST_TIMEOUT_SECONDS,
+            )
         for options, expected in (
             ({}, DEFAULT_REQUEST_TIMEOUT_SECONDS),
             ({"timeout_seconds": 17.5}, 17.5),

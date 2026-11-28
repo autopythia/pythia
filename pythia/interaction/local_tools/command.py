@@ -51,6 +51,15 @@ def _select_timeout(remaining: float) -> float:
     return remaining - min(remaining * _SELECT_LATE_SHARE, _SELECT_LATE_MAX_SECONDS)
 
 
+_STRIPPED_COMMAND_ENV_VARS = frozenset(("PYTHIA_GEMINI_OAUTH_CLIENT_SECRET",))
+
+
+def _subprocess_env() -> Optional[dict[str, str]]:
+    if not any(name in os.environ for name in _STRIPPED_COMMAND_ENV_VARS):
+        return None
+    return {k: v for k, v in os.environ.items() if k not in _STRIPPED_COMMAND_ENV_VARS}
+
+
 @dataclass
 class _CommandSession:
     session_id: int
@@ -353,6 +362,7 @@ class CommandRuntime:
         process = subprocess.Popen(
             argv,
             cwd=str(workdir),
+            env=_subprocess_env(),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

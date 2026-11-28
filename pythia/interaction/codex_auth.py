@@ -10,6 +10,10 @@ from typing import Mapping
 from typing import Optional
 from typing import Union
 
+from ._oauth_login import LoginUnavailable
+from ._oauth_login import OAuthConfigError
+from ._oauth_login import OAuthProvenance
+
 
 CodexAuthPath = Union[str, os.PathLike[str]]
 
@@ -18,7 +22,7 @@ class CodexAuthError(ValueError):
     pass
 
 
-class CodexAuthUnavailable(CodexAuthError):
+class CodexAuthUnavailable(CodexAuthError, LoginUnavailable):
     """Credential loading failed, as distinct from invalid path/config options."""
 
 
@@ -57,6 +61,7 @@ class CodexCredentials:
     refresh_token: Optional[str] = field(default=None, repr=False)
     id_token: Optional[str] = field(default=None, repr=False)
     auth_mode: Optional[str] = None
+    oauth_provenance: Optional[OAuthProvenance] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.auth, CodexAuth):
@@ -67,6 +72,10 @@ class CodexCredentials:
             value = getattr(self, field_name)
             if value is not None:
                 _optional_nonempty_string(value, field_name)
+        if self.oauth_provenance is not None and not isinstance(
+            self.oauth_provenance, OAuthProvenance
+        ):
+            raise TypeError("oauth_provenance must be OAuthProvenance or None")
 
 
 def _normalize_path(value: CodexAuthPath, field_name: str) -> Path:
@@ -207,6 +216,15 @@ def _credentials_from_payload(
         tokens.get("account_id"),
         f"{resolved_auth_file}:tokens.account_id",
     )
+    raw_provenance = tokens.get("oauth_provenance")
+    oauth_provenance = None
+    if raw_provenance is not None:
+        try:
+            oauth_provenance = OAuthProvenance.from_mapping(raw_provenance)
+        except OAuthConfigError as exc:
+            raise CodexAuthError(
+                f"{resolved_auth_file}:tokens.oauth_provenance is invalid ({exc})"
+            ) from None
     return CodexCredentials(
         auth=CodexAuth(
             access_token=access_token,
@@ -216,6 +234,7 @@ def _credentials_from_payload(
         refresh_token=_optional_credential_string(tokens.get("refresh_token")),
         id_token=_optional_credential_string(tokens.get("id_token")),
         auth_mode=_optional_credential_string(root.get("auth_mode")),
+        oauth_provenance=oauth_provenance,
     )
 
 

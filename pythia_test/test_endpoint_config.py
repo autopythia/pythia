@@ -324,7 +324,10 @@ class StandaloneResponsesFrontendTests(unittest.TestCase):
                                      "--compaction-mode", "provider"))
         with self.assertRaisesRegex(ValueError, "--model is required with --endpoint-api responses"):
             build_model(prepared("--endpoint-api", "responses"))
-        with self.assertRaisesRegex(ValueError, "Endpoint auth paths require --endpoint-api codex"):
+        with self.assertRaisesRegex(
+            ValueError,
+            "Endpoint auth paths require endpoint-auth codex-oauth-login or gemini-oauth-login",
+        ):
             prepared(*flags, "--endpoint-auth-home", "/nonexistent")
 
     def test_user_catalog_responses_model_is_selected_by_name(self):
@@ -358,6 +361,56 @@ endpoint.auth = env:PUBLIC_TEST_KEY
             binding = namespace(settings[2], BUILTIN_MODEL_CATALOG).model_binding
         self.assertEqual((binding.api, binding.endpoint.url, binding.endpoint.auth),
                          ("responses", self.LOCAL, "none"))
+
+    def test_codex_login_is_an_alias_for_codex_oauth_login(self):
+        official = "https://chatgpt.com/backend-api/codex/responses"
+        old_spec = EndpointSpec("codex", official, "gpt-6-astra", "codex-login")
+        new_spec = EndpointSpec("codex", official, "gpt-6-astra", "codex-oauth-login")
+        self.assertEqual(old_spec.auth, "codex-oauth-login")
+        self.assertEqual(old_spec.connection_identity, new_spec.connection_identity)
+
+        catalog = parse_model_catalog(f"""
+[catalog]
+version = 4
+[model.custom-codex]
+endpoint.api = codex
+endpoint.url = {official}
+endpoint.model = gpt-6-astra
+endpoint.auth = codex-login
+""")
+        self.assertEqual(catalog.get_model_spec("codex", "custom-codex").endpoint.auth, "codex-oauth-login")
+
+        with tempfile.TemporaryDirectory() as directory:
+            auth_file = str(Path(directory) / "auth.json")
+            via_old = prepared(
+                "--endpoint-api", "codex", "--model", "codex-gpt-6-astra",
+                "--endpoint-auth", "codex-login", "--endpoint-auth-file", auth_file,
+            )
+            via_new = prepared(
+                "--endpoint-api", "codex", "--model", "codex-gpt-6-astra",
+                "--endpoint-auth", "codex-oauth-login", "--endpoint-auth-file", auth_file,
+            )
+            self.assertEqual(via_old.model_binding.endpoint.auth, "codex-oauth-login")
+            self.assertEqual(
+                via_old.model_binding.endpoint.connection_identity,
+                via_new.model_binding.endpoint.connection_identity,
+            )
+
+            # Saved auto role with legacy endpoint_auth keeps codex_auth_file.
+            path = Path(directory) / "contexts.json"
+            path.write_text(json.dumps({
+                "version": 3,
+                "main": {
+                    "model_api": "codex",
+                    "model": "codex-gpt-6-astra",
+                    "endpoint_auth": "codex-login",
+                    "codex_auth_file": auth_file,
+                },
+            }))
+            settings = resolve_config(path, {}, catalog=BUILTIN_MODEL_CATALOG)
+            binding = namespace(settings[1], BUILTIN_MODEL_CATALOG).model_binding
+            self.assertEqual(binding.endpoint.auth, "codex-oauth-login")
+            self.assertEqual(binding.endpoint.auth_file, str(Path(auth_file).resolve()))
 
 
 if __name__ == "__main__":

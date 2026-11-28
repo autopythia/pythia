@@ -307,8 +307,12 @@ def _entry(section, values, base):
             raise _FieldError(f"{_EXTRA_SAMPLE_PARAMS_PREFIX}{shapeless[0]} must be an object, "
                               "as the Responses API takes it")
     endpoint = EndpointSpec(**endpoint)
-    if endpoint.auth == "codex-login" and not endpoint.is_official_codex:
+    if endpoint.auth == "codex-oauth-login" and not endpoint.is_official_codex:
         raise ValueError("Catalog Codex login requires the official Codex endpoint.")
+    if endpoint.auth == "gemini-oauth-login" and not endpoint.is_official_gemini_oauth:
+        raise ValueError(
+            "Catalog Gemini OAuth login requires an https URL on generativelanguage.googleapis.com."
+        )
     compaction = CompactionDefaults(**compaction)
     error = compaction_route_error(endpoint, compaction.mode)
     if error is not None:

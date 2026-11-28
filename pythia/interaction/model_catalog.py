@@ -383,6 +383,16 @@ def _require_identifier(value: object, field_name: str) -> None:
         raise ValueError(f"{field_name} must be nonempty and contain no whitespace or controls")
 
 
+def normalize_endpoint_auth(auth: Any) -> Any:
+    """Canonicalize endpoint auth aliases (codex-login -> codex-oauth-login)."""
+    if auth == "codex-login":
+        return "codex-oauth-login"
+    return auth
+
+
+LOGIN_AUTH_METHODS = frozenset(("codex-oauth-login", "gemini-oauth-login"))
+
+
 @dataclass(frozen=True)
 class EndpointSpec:
     """Non-secret delivery authority; only claude-relay has no HTTP URL."""
@@ -412,6 +422,7 @@ class EndpointSpec:
 
     def __post_init__(self):
         object.__setattr__(self, "api", _normalize_profile(self.api))
+        object.__setattr__(self, "auth", normalize_endpoint_auth(self.auth))
         if self.api == "claude-relay":
             if self.url is not None or self.auth != "runtime" or self.auth_file is not None:
                 raise ValueError("claude-relay requires no URL, runtime-owned auth, and no auth file")
@@ -422,15 +433,19 @@ class EndpointSpec:
         if self.model is not None:
             _require_identifier(self.model, "endpoint.model")
         if not isinstance(self.auth, str) or not (
-            self.auth in {"none", "supplied", "codex-login", "runtime"}
+            self.auth in {"none", "supplied", "codex-oauth-login", "gemini-oauth-login", "runtime"}
             or (self.auth.startswith("env:") and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.auth[4:]))
         ):
-            raise ValueError("endpoint.auth must be none, supplied, codex-login, or env:NAME")
-        if self.auth == "codex-login" and self.api != "codex":
-            raise ValueError("codex-login requires the Codex API")
+            raise ValueError(
+                "endpoint.auth must be none, supplied, codex-oauth-login, gemini-oauth-login, or env:NAME"
+            )
+        if self.auth == "codex-oauth-login" and self.api != "codex":
+            raise ValueError("codex-oauth-login requires the Codex API")
+        if self.auth == "gemini-oauth-login" and self.api != "gemini-interactions":
+            raise ValueError("gemini-oauth-login requires the Gemini Interactions API")
         if self.auth_file is not None:
-            if self.auth != "codex-login" or not isinstance(self.auth_file, str) or not self.auth_file.strip() or "\x00" in self.auth_file:
-                raise ValueError("auth_file requires a nonempty Codex login reference")
+            if self.auth not in LOGIN_AUTH_METHODS or not isinstance(self.auth_file, str) or not self.auth_file.strip() or "\x00" in self.auth_file:
+                raise ValueError("auth_file requires a nonempty login reference")
         if self.prompt_caching is not None:
             if not isinstance(self.prompt_caching, str) or self.prompt_caching not in PROMPT_CACHING_VALUES:
                 raise ValueError("endpoint.prompt_caching must be 5m, 1h, or none")
@@ -464,9 +479,20 @@ class EndpointSpec:
         return self.api == "codex" and self.url.rstrip("/") == CODEX_RESPONSES_API_URL + "/responses"
 
     @property
+    def is_official_gemini_oauth(self):
+        if self.api != "gemini-interactions" or not isinstance(self.url, str):
+            return False
+        parsed = urlsplit(self.url)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname == "generativelanguage.googleapis.com"
+            and parsed.port is None
+        )
+
+    @property
     def supports_remote_compaction(self):
         """Codex remote compaction: the official route, with its login or a supplied token."""
-        return self.is_official_codex and self.auth in {"codex-login", "supplied"}
+        return self.is_official_codex and self.auth in {"codex-oauth-login", "supplied"}
 
 @dataclass(frozen=True)
 class ModelLimits:
@@ -952,7 +978,7 @@ class ModelSpec:
 
 
 _CHATGPT = EndpointSpec(
-    "codex", CODEX_RESPONSES_API_URL + "/responses", auth="codex-login",
+    "codex", CODEX_RESPONSES_API_URL + "/responses", auth="codex-oauth-login",
 )
 _OPENAI = EndpointSpec(
     "responses", OPENAI_RESPONSES_API_URL + "/responses", auth="env:OPENAI_API_KEY",
@@ -1411,7 +1437,14 @@ class ModelBinding:
 
     @property
     def supports_account_services(self):
-        return self.endpoint.is_official_codex and self.endpoint.auth == "codex-login"
+        return self.endpoint.is_official_codex and self.endpoint.auth == "codex-oauth-login"
+
+    @property
+    def supports_login(self):
+        return self.supports_account_services or (
+            self.endpoint.is_official_gemini_oauth
+            and self.endpoint.auth == "gemini-oauth-login"
+        )
 
     @property
     def supports_remote_compaction(self):
@@ -1601,10 +1634,19 @@ def binding_from_namespace(args, catalog=None):
         extra_sample_params=getattr(args, "extra_sample_params", None),
     )
     if inferred_supplied and binding.api == "codex" and (
-        binding.spec is None or binding.spec.endpoint.auth == "codex-login"
+        binding.spec is None or binding.spec.endpoint.auth == "codex-oauth-login"
     ):
         raise ValueError(
             "--endpoint-api-key is not used with Codex login; select "
+            "--endpoint-auth supplied explicitly."
+        )
+    if (
+        inferred_supplied
+        and binding.spec is not None
+        and binding.spec.endpoint.auth == "gemini-oauth-login"
+    ):
+        raise ValueError(
+            "--endpoint-api-key is not used with Gemini OAuth login; select "
             "--endpoint-auth supplied explicitly."
         )
     return binding
@@ -1648,6 +1690,7 @@ __all__ = [
     "DISPLAY_ASSISTANT_VALUES",
     "DISPLAY_FIELDS",
     "DisplayDefaults",
+    "LOGIN_AUTH_METHODS",
     "ModelLimits",
     "ModelCatalog",
     "ModelBinding",
@@ -1661,4 +1704,5 @@ __all__ = [
     "canonical_profile",
     "get_model_spec",
     "list_model_specs",
+    "normalize_endpoint_auth",
 ]

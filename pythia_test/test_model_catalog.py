@@ -107,7 +107,7 @@ class ModelCatalogTests(unittest.TestCase):
                 self.assertEqual(spec.endpoint.url, expected_url + "/responses")
                 self.assertEqual(
                     spec.endpoint.auth,
-                    "env:META_API_KEY" if provider == "meta" else "codex-login",
+                    "env:META_API_KEY" if provider == "meta" else "codex-oauth-login",
                 )
                 limits = (
                     ModelLimits()
@@ -199,7 +199,7 @@ class ModelCatalogTests(unittest.TestCase):
                          [name.removeprefix("codex-") for name, *_ in gpt])
         routes = (
             ("codex-", "codex", CodexResponsesModel, model_catalog.CODEX_RESPONSES_API_URL,
-             "codex-login", "login-token"),
+             "codex-oauth-login", "login-token"),
             ("", "responses", ResponsesModel, model_catalog.OPENAI_RESPONSES_API_URL,
              "env:OPENAI_API_KEY", "api-key"),
         )

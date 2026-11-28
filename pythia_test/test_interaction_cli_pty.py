@@ -119,7 +119,7 @@ class Model:
 if failure in {"auth", "auth-cancel"}:
     from functools import partial
     from pythia.interaction import user_tools
-    from pythia.interaction.codex_login import login
+    from pythia.interaction.codex_oauth_login import login
     build = cli.build_model
     def build_when_authenticated(args):
         build(args)  # Real routing/validation/loading, but no provider sampling.

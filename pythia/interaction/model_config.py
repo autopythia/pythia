@@ -32,6 +32,7 @@ from .model_catalog import ERROR_RETRIES_UNBOUNDED
 from .model_catalog import ERROR_RETRY_FIELDS
 from .model_catalog import DISPLAY_ASSISTANT_VALUES
 from .model_catalog import DISPLAY_FIELDS
+from .model_catalog import LOGIN_AUTH_METHODS
 from .model_catalog import MODEL_TIMEOUT_FIELDS
 from .model_catalog import PROMPT_CACHING_VALUES
 from .model_catalog import SAMPLE_PARAM_DEFAULT_FIELDS
@@ -39,6 +40,7 @@ from .model_catalog import TOKEN_TRACE_LEVELS
 from .model_catalog import USER_AGENT_EXPECTED, validate_user_agent
 from .model_catalog import parse_json_value, freeze_extra_sample_params, thaw_json
 from .codex_auth import CodexAuth, _resolve_auth_file
+from .gemini_oauth_login import resolve_auth_file as _resolve_gemini_auth_file
 from .model_catalog_config import load_model_catalog
 from .responses import CodexResponsesModel
 from .responses import ResponsesModel
@@ -256,6 +258,13 @@ def supports_account_services(args: argparse.Namespace) -> bool:
     return binding_from_namespace(args).supports_account_services
 
 
+def supports_login(args: argparse.Namespace) -> bool:
+    """Official Codex or Gemini OAuth routes support interactive /login."""
+    if not getattr(args, "model", None):
+        return False
+    return binding_from_namespace(args).supports_login
+
+
 def prepare_namespace(args, catalog=None):
     """Resolve without changing raw launch/saved input or rereading a catalog."""
     api = getattr(args, "model_api", None)
@@ -263,7 +272,7 @@ def prepare_namespace(args, catalog=None):
         raise ValueError(f"unsupported model API: {api!r}")
     binding = binding_from_namespace(args, catalog)
     endpoint = binding.endpoint
-    if (endpoint.auth == "codex-login" and not endpoint.is_official_codex
+    if (endpoint.auth == "codex-oauth-login" and not endpoint.is_official_codex
             and not binding.api_explicit):
         raise ValueError(
             "A custom Codex destination requires explicit --endpoint-api codex; "
@@ -273,13 +282,18 @@ def prepare_namespace(args, catalog=None):
         raise ValueError(f"The frontend does not support the {binding.api} API.")
     if not getattr(args, "_endpoint_prepared", False):
         if getattr(args, "codex_home", None) is not None or getattr(args, "codex_auth_file", None) is not None:
-            if endpoint.api != "codex":
-                raise ValueError("Endpoint auth paths require --endpoint-api codex")
-            if endpoint.auth != "codex-login":
-                raise ValueError("Codex credential files require endpoint-auth codex-login.")
-    if endpoint.auth == "codex-login" and endpoint.auth_file is None:
+            if endpoint.auth not in LOGIN_AUTH_METHODS:
+                raise ValueError(
+                    "Endpoint auth paths require endpoint-auth codex-oauth-login or gemini-oauth-login."
+                )
+    if endpoint.auth == "codex-oauth-login" and endpoint.auth_file is None:
         endpoint = replace(endpoint, auth_file=str(_resolve_auth_file(
             codex_home=getattr(args, "codex_home", None), auth_file=getattr(args, "codex_auth_file", None),
+        ).resolve()))
+        binding = replace(binding, endpoint=endpoint)
+    elif endpoint.auth == "gemini-oauth-login" and endpoint.auth_file is None:
+        endpoint = replace(endpoint, auth_file=str(_resolve_gemini_auth_file(
+            auth_home=getattr(args, "codex_home", None), auth_file=getattr(args, "codex_auth_file", None),
         ).resolve()))
         binding = replace(binding, endpoint=endpoint)
     values = vars(args).copy()
@@ -390,7 +404,10 @@ def add_endpoint_arguments(parser, *, auto=False):
                                                "omitted infers a unique catalog selection"))
     parser.add_argument("--endpoint-url", default=default, help="complete model POST URL")
     parser.add_argument("--endpoint-model", default=default, help="wire model ID (not a catalog selector)")
-    parser.add_argument("--endpoint-auth", default=default, help="none, env:NAME, codex-login, supplied, or runtime (claude-relay)")
+    parser.add_argument(
+        "--endpoint-auth", default=default,
+        help="none, env:NAME, codex-oauth-login (or codex-login), gemini-oauth-login, supplied, or runtime (claude-relay)",
+    )
     parser.add_argument("--claude-relay-launcher", default=argparse.SUPPRESS, help="absolute standalone relay client path; launch-only")
     parser.add_argument("--claude-relay-socket", default=argparse.SUPPRESS, help="broker UNIX socket; launch-only")
     parser.add_argument("--claude-relay-server-uid", type=int, default=argparse.SUPPRESS, help="expected non-root broker UID")
@@ -477,7 +494,7 @@ def _endpoint_api_key(args, binding):
     elif endpoint.environment_variable is not None:
         value = os.environ.get(endpoint.environment_variable)
     else:
-        raise ValueError("This endpoint requires its Codex credential manager.")
+        raise ValueError("This endpoint requires its OAuth credential manager.")
     if value is None or not isinstance(value, str) or not value.strip():
         raise ValueError("Required endpoint credential is unavailable.")
     return value
@@ -550,7 +567,7 @@ def build_model(
     if args.model_api == "chat-completions":
         if args.codex_home is not None or args.codex_auth_file is not None:
             raise ValueError(
-                "Endpoint auth paths require --endpoint-api codex"
+                "Endpoint auth paths require endpoint-auth codex-oauth-login or gemini-oauth-login."
             )
         endpoint = ChatCompletionsEndpoint(
             binding=binding,
@@ -562,7 +579,7 @@ def build_model(
     if args.model_api == "messages":
         if args.codex_home is not None or args.codex_auth_file is not None:
             raise ValueError(
-                "Endpoint auth paths require --endpoint-api codex"
+                "Endpoint auth paths require endpoint-auth codex-oauth-login or gemini-oauth-login."
             )
         if args.model is None or not args.model.strip():
             raise ValueError("--model is required with --endpoint-api messages")
@@ -618,7 +635,7 @@ def build_model(
     if args.model_api == "responses":
         if args.codex_home is not None or args.codex_auth_file is not None:
             raise ValueError(
-                "Endpoint auth paths require --endpoint-api codex"
+                "Endpoint auth paths require endpoint-auth codex-oauth-login or gemini-oauth-login."
             )
         if args.model is None or not args.model.strip():
             raise ValueError(
@@ -635,9 +652,12 @@ def build_model(
         )
 
     if args.model_api in ("gemini-interactions", "gemini-legacy"):
-        if args.codex_home is not None or args.codex_auth_file is not None:
+        if (
+            (args.codex_home is not None or args.codex_auth_file is not None)
+            and binding.endpoint.auth != "gemini-oauth-login"
+        ):
             raise ValueError(
-                "Endpoint auth paths require --endpoint-api codex"
+                "Endpoint auth paths require endpoint-auth codex-oauth-login or gemini-oauth-login."
             )
         if args.model is None or not args.model.strip():
             raise ValueError(
@@ -646,15 +666,22 @@ def build_model(
         if args.model_api == "gemini-interactions":
             from .gemini_interactions import GeminiInteractionsEndpoint as endpoint_type
             from .gemini_interactions import GeminiInteractionsModel as model_type
+            oauth_login = binding.endpoint.auth == "gemini-oauth-login"
+            endpoint = endpoint_type(
+                binding=binding,
+                api_key=None if oauth_login else _endpoint_api_key(args, binding),
+                request_timeout_seconds=request_timeout_seconds,
+            )
+            return model_type(endpoint, opener=opener, auth_opener=auth_opener)
         else:
             from .gemini_legacy import GeminiLegacyEndpoint as endpoint_type
             from .gemini_legacy import GeminiLegacyModel as model_type
-        endpoint = endpoint_type(
-            binding=binding,
-            api_key=_endpoint_api_key(args, binding),
-            request_timeout_seconds=request_timeout_seconds,
-        )
-        return model_type(endpoint, opener=opener)
+            endpoint = endpoint_type(
+                binding=binding,
+                api_key=_endpoint_api_key(args, binding),
+                request_timeout_seconds=request_timeout_seconds,
+            )
+            return model_type(endpoint, opener=opener)
 
     raise ValueError(f"unsupported model API: {args.model_api!r}")
 

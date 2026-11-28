@@ -47,6 +47,7 @@ from typing import List
 from typing import Optional
 from typing import Set
 from typing import Tuple
+from typing import TYPE_CHECKING
 
 from ._gemini_shared import GoogleError
 from ._gemini_shared import MAX_ERROR_BODY_BYTES
@@ -60,15 +61,22 @@ from ._gemini_shared import retries_status
 from ._gemini_shared import retry_delay
 from ._gemini_shared import transport_failure
 from ._http import user_agent_for
+from ._account_http import AccountServiceError
+from ._oauth_login import OAuthConfigError
 from ._provider_text import loads_json
 from ._provider_text import quoted
 from ._request_gate import RequestCall
 from ._request_gate import RequestGate
 from ._request_gate import cancellable_urlopen
+from ._request_gate import uncancellable
 from ._transport_retry import retry_delay_seconds
 from .context import ContextValidationError
 from .context import InteractionContext
 from .items import CompactionMetadata
+
+if TYPE_CHECKING:
+    from .gemini_oauth_login import GeminiCredentials
+    from .gemini_oauth_login import GeminiFileCredentialSource
 from .items import ContextPrefix
 from .items import Init
 from .items import Instructions
@@ -87,11 +95,13 @@ from .items import Tools
 from .items import TurnSummary
 from .items import UserInteractionBoundary
 from .model import ModelConfigurationError
+from .model import ModelAuthenticationError
 from .model import ModelError
 from .model import ModelRefusal
 from .model import ModelResponseError
 from .model import ModelSample
 from .model import ModelTransportError
+from .model import RetryState
 from .model import SampleParams
 from .model import _invalid_response
 from .model import _request_timeout_seconds
@@ -165,7 +175,7 @@ class GeminiInteractionsEndpoint:
             if any(character.isspace() for character in api_key):
                 raise ModelConfigurationError("api_key must not contain whitespace")
             object.__setattr__(self, "api_key", api_key)
-        if (self.binding.endpoint.auth == "none") != (self.api_key is None):
+        if (self.binding.endpoint.auth in {"none", "gemini-oauth-login"}) != (self.api_key is None):
             raise ModelConfigurationError(
                 "Credentials do not match the resolved endpoint auth policy"
             )
@@ -191,6 +201,8 @@ class GeminiInteractionsEndpoint:
         auth = self.binding.endpoint.auth
         if auth == "none":
             return "none"
+        if auth == "gemini-oauth-login":
+            return "login"
         return "environment" if auth.startswith("env:") else "static"
 
 
@@ -726,15 +738,47 @@ class GeminiInteractionsModel:
         endpoint: GeminiInteractionsEndpoint,
         *,
         opener: Optional[Callable[..., Any]] = None,
+        auth_opener: Optional[Callable[..., Any]] = None,
         retry_sleep: Optional[Callable[[float], None]] = None,
     ) -> None:
         if not isinstance(endpoint, GeminiInteractionsEndpoint):
             raise TypeError("endpoint must be GeminiInteractionsEndpoint")
+        if auth_opener is not None and not callable(auth_opener):
+            raise TypeError("auth_opener must be callable or None")
         if retry_sleep is not None and not callable(retry_sleep):
             raise TypeError("retry_sleep must be callable or None")
+        credential_source: Optional[GeminiFileCredentialSource] = None
+        if endpoint.binding.endpoint.auth == "gemini-oauth-login":
+            from .gemini_oauth_login import GeminiFileCredentialSource
+            from .gemini_oauth_login import client_from_environment as gemini_client_from_environment
+            from .gemini_oauth_login import resolve_auth_file as resolve_gemini_auth_file
+
+            # Validate OAuth client env vars before loading credentials so an unconfigured
+            # or invalid client fails immediately with ModelConfigurationError.
+            try:
+                gemini_client_from_environment(require_client_id=True)
+            except OAuthConfigError as exc:
+                raise ModelConfigurationError(str(exc)) from None
+            auth_file = resolve_gemini_auth_file(
+                auth_file=endpoint.binding.endpoint.auth_file,
+            ).resolve()
+            if endpoint.binding.endpoint.auth_file is None:
+                endpoint = replace(
+                    endpoint,
+                    binding=replace(
+                        endpoint.binding,
+                        endpoint=replace(endpoint.binding.endpoint, auth_file=str(auth_file)),
+                    ),
+                )
+            credential_source = GeminiFileCredentialSource(auth_file)
+            # Eager load so missing credentials raise GeminiAuthUnavailable (LoginUnavailable).
+            credential_source.load()
         self.endpoint = endpoint
         self.binding = endpoint.binding
         self._opener = opener or cancellable_urlopen
+        self._auth_opener = auth_opener
+        self._credential_source = credential_source
+        self._refreshed_token: Optional[str] = None
         # None: a backoff that a cancel ends at once (RequestCall.wait).
         self._retry_sleep = retry_sleep
         self._gate = RequestGate(provider=_PROVIDER, label=_LABEL, model=endpoint.model)
@@ -882,6 +926,87 @@ class GeminiInteractionsModel:
             timeout_seconds=timeout_seconds,
         )
 
+    def _load_oauth_credentials(self, attempts: int, recovery: List[str]) -> GeminiCredentials:
+        assert self._credential_source is not None
+        from .gemini_oauth_login import GeminiAuthUnavailable
+
+        try:
+            return self._credential_source.load()
+        except GeminiAuthUnavailable as exc:
+            message = "Gemini OAuth credentials could not be loaded; use /login."
+            raise ModelAuthenticationError(
+                message,
+                failure=ModelFailure(
+                    category="authentication",
+                    message=message,
+                    provider=_PROVIDER,
+                    model=self.endpoint.model,
+                    auth_source="login",
+                    attempt_count=max(1, attempts),
+                    recovery=tuple(recovery),
+                ),
+            ) from exc
+
+    def _refresh_oauth_credentials(
+        self,
+        credentials: GeminiCredentials,
+        *,
+        timeout_seconds: float,
+        attempts: int,
+        recovery: List[str],
+    ) -> GeminiCredentials:
+        assert self._credential_source is not None
+        from .gemini_oauth_login import GeminiAuthUnavailable
+        from .gemini_oauth_login import GeminiRefreshAuthError
+
+        try:
+            refreshed = self._credential_source.refresh(
+                credentials,
+                timeout_seconds=timeout_seconds,
+                opener=self._auth_opener,
+            )
+        except OAuthConfigError as exc:
+            raise ModelConfigurationError(
+                str(exc),
+                failure=ModelFailure(
+                    category="configuration",
+                    message=str(exc),
+                    provider=_PROVIDER,
+                    model=self.endpoint.model,
+                    attempt_count=max(1, attempts),
+                    recovery=tuple(recovery),
+                ),
+            ) from None
+        except (GeminiRefreshAuthError, GeminiAuthUnavailable) as exc:
+            raise ModelAuthenticationError(
+                str(exc),
+                failure=ModelFailure(
+                    category="authentication",
+                    message=str(exc),
+                    provider=_PROVIDER,
+                    model=self.endpoint.model,
+                    auth_source="login",
+                    attempt_count=max(1, attempts),
+                    recovery=tuple(recovery),
+                ),
+            ) from None
+        except AccountServiceError as exc:
+            raise ModelTransportError(
+                str(exc),
+                failure=ModelFailure(
+                    category="request_transport",
+                    message=str(exc),
+                    provider=_PROVIDER,
+                    model=self.endpoint.model,
+                    auth_source="login",
+                    attempt_count=max(1, attempts),
+                    recovery=tuple(recovery),
+                ),
+                retry_state=RetryState.ELIGIBLE,
+            ) from None
+        self._refreshed_token = refreshed.access_token
+        return refreshed
+
     def _sample(
         self,
         call: RequestCall,
@@ -900,7 +1025,7 @@ class GeminiInteractionsModel:
             request_data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         except (TypeError, ValueError) as exc:
             raise ModelConfigurationError(f"{_LABEL} request is not JSON-serializable") from exc
-        headers = {
+        base_headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
             "User-Agent": user_agent_for(self.binding.endpoint),
@@ -909,7 +1034,7 @@ class GeminiInteractionsModel:
             # In a header, never in ?key=: URLs reach more logs than headers.
             # No Api-Revision: the API has ignored it since 2026-06-08 (the
             # May 2026 breaking changes guide), though its examples send it.
-            headers["x-goog-api-key"] = self.endpoint.api_key
+            base_headers["x-goog-api-key"] = self.endpoint.api_key
         url = self.endpoint.url
         timeout_seconds = _request_timeout_seconds(self.endpoint, sample_params)
         # The transient failures this call retries itself (none for the turn
@@ -918,9 +1043,26 @@ class GeminiInteractionsModel:
         attempts = 0
         retries = 0
         recovery: List[str] = []
+        oauth_creds: Optional[GeminiCredentials] = None
+        oauth_401_recovered = False
+        if self._credential_source is not None:
+            oauth_creds = self._load_oauth_credentials(attempts, recovery)
+            if oauth_creds.is_expiring():
+                call.check()
+                with uncancellable():
+                    oauth_creds = self._refresh_oauth_credentials(
+                        oauth_creds,
+                        timeout_seconds=timeout_seconds,
+                        attempts=attempts,
+                        recovery=recovery,
+                    )
+                recovery.append("oauth_refresh")
         while True:
             call.check()
             attempts += 1
+            headers = dict(base_headers)
+            if oauth_creds is not None:
+                headers["Authorization"] = f"Bearer {oauth_creds.access_token}"
             request = urllib.request.Request(
                 url,
                 data=request_data,
@@ -939,7 +1081,32 @@ class GeminiInteractionsModel:
                     response_headers = exc.headers
                     exc.close()
                     info = google_error(body)
-                    if retries_status(status, detail, retries, max_retries):
+                    if status == 401 and oauth_creds is not None and not oauth_401_recovered:
+                        oauth_401_recovered = True
+                        reloaded = self._load_oauth_credentials(attempts, recovery)
+                        if reloaded.access_token != oauth_creds.access_token:
+                            oauth_creds = reloaded
+                            recovery.append("credential_reload")
+                            continue
+                        if self._refreshed_token != oauth_creds.access_token:
+                            call.check()
+                            with uncancellable():
+                                oauth_creds = self._refresh_oauth_credentials(
+                                    oauth_creds,
+                                    timeout_seconds=timeout_seconds,
+                                    attempts=attempts,
+                                    recovery=recovery,
+                                )
+                            recovery.append("oauth_refresh")
+                            continue
+                    if retries_status(
+                        status,
+                        detail,
+                        retries,
+                        max_retries,
+                        info=info,
+                        auth_source=self.endpoint.auth_source,
+                    ):
                         retries += 1
                         recovery.append(f"http_{status}_retry")
                         call.wait(retry_delay(retries, response_headers, info),
@@ -961,7 +1128,34 @@ class GeminiInteractionsModel:
                     body = bytes(raw[:MAX_ERROR_BODY_BYTES]).decode("utf-8", errors="replace")
                     detail = body[:MAX_ERROR_DETAIL_CHARS]
                     info = google_error(body)
-                    if retries_status(status, detail, retries, max_retries):
+                    if status == 401 and oauth_creds is not None and not oauth_401_recovered:
+                        oauth_401_recovered = True
+                        close_response(response)
+                        response = None
+                        reloaded = self._load_oauth_credentials(attempts, recovery)
+                        if reloaded.access_token != oauth_creds.access_token:
+                            oauth_creds = reloaded
+                            recovery.append("credential_reload")
+                            continue
+                        if self._refreshed_token != oauth_creds.access_token:
+                            call.check()
+                            with uncancellable():
+                                oauth_creds = self._refresh_oauth_credentials(
+                                    oauth_creds,
+                                    timeout_seconds=timeout_seconds,
+                                    attempts=attempts,
+                                    recovery=recovery,
+                                )
+                            recovery.append("oauth_refresh")
+                            continue
+                    if retries_status(
+                        status,
+                        detail,
+                        retries,
+                        max_retries,
+                        info=info,
+                        auth_source=self.endpoint.auth_source,
+                    ):
                         retries += 1
                         recovery.append(f"http_{status}_retry")
                         close_response(response)
