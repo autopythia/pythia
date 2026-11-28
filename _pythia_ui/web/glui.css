@@ -67,12 +67,15 @@ cursor:pointer}
 
 /* A dot, a light of its hue, round wherever it is, and a table's cell, as
    its row's others, where it is one, in colors that show on light stages
-   and dark ones alike. */
-.g-dot{display:inline-block;flex:none;vertical-align:middle;line-height:1;--g-hue:#8b949e;
+   and dark ones alike. Sized to the circle itself (no inline strut) except
+   where it is a table cell, so flex rows and inline text align with it. */
+.g-dot{display:inline-flex;align-items:center;justify-content:center;flex:none;
+width:.7em;height:.7em;vertical-align:-.06em;--g-hue:#8b949e;
 forced-color-adjust:none}
-.g-dot::before{content:"";display:inline-block;vertical-align:middle;width:.7em;height:.7em;border-radius:50%;
+.g-dot::before{content:"";display:block;width:.7em;height:.7em;border-radius:50%;
 background:var(--g-hue);box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
-.g-tablerow>.g-dot{display:table-cell;vertical-align:middle}
+.g-tablerow>.g-dot{display:table-cell;width:auto;height:auto;vertical-align:middle;line-height:0}
+.g-tablerow>.g-dot::before{display:inline-block}
 .g-hue-green{--g-hue:#2ea043}
 .g-hue-yellow{--g-hue:#e6c419}
 .g-hue-orange{--g-hue:#db6d28}
