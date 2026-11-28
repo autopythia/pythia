@@ -11,7 +11,7 @@ from typing import Any, Optional
 import urllib.error
 import urllib.request
 
-from ._http import USER_AGENT
+from ._http import USER_AGENT, http_handlers
 
 
 _MAX_ACCOUNT_BODY_BYTES = 1_048_576
@@ -29,7 +29,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def default_account_opener():
     """Return the non-redirecting opener used by account requests by default."""
-    return urllib.request.build_opener(_NoRedirect()).open
+    return urllib.request.build_opener(*http_handlers(), _NoRedirect()).open
 
 
 def _safe_header(headers, name):

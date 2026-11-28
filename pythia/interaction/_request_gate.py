@@ -40,6 +40,7 @@ import urllib.request
 from dataclasses import replace
 from typing import Any, Callable, Iterator, List, Optional
 
+from ._http import create_connection as _happy_eyeballs_connect
 from .items import ModelFailure
 from .model import ModelCancelled
 from .model import ModelError
@@ -184,6 +185,14 @@ class RequestCall:
                 return
         raise ConnectionAbortedError("Request cancelled")
 
+    def _unregister(self, sock: socket.socket) -> None:
+        """Stop tracking a socket already closed during connect."""
+        with self._gate._condition:
+            try:
+                self._sockets.remove(sock)
+            except ValueError:
+                pass
+
     def _cancelled_locked(self) -> bool:
         return self._gate._closed or self._gate._epoch != self._epoch
 
@@ -237,7 +246,7 @@ def _shutdown(sock: socket.socket) -> None:
 
 
 def _create_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None):
-    """``socket.create_connection``, registering each socket with the current call.
+    """Happy Eyeballs TCP connect, registering each socket with the current call.
 
     Each socket registers before it connects, so a cancel ends a connect in
     progress. A cancel that lands between the two found nothing connected to
@@ -245,32 +254,15 @@ def _create_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_a
     """
     call = _CALL.get()
     if call is None:
-        return socket.create_connection(address, timeout, source_address)
-    host, port = address
-    error: Optional[OSError] = None
-    for family, kind, proto, _name, sockaddr in socket.getaddrinfo(host, port, 0,
-                                                                   socket.SOCK_STREAM):
-        sock = None
-        try:
-            sock = socket.socket(family, kind, proto)
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
-                sock.settimeout(timeout)
-            if source_address:
-                sock.bind(source_address)
-            call._register(sock)
-            sock.connect(sockaddr)
-            if call.cancelled:
-                raise ConnectionAbortedError("Request cancelled")
-            return sock
-        except OSError as exc:
-            error = exc
-            if sock is not None:
-                sock.close()
-            if call.cancelled:
-                raise  # tries no other address
-    if error is not None:
-        raise error
-    raise OSError("getaddrinfo returns an empty list")
+        return _happy_eyeballs_connect(address, timeout, source_address)
+    return _happy_eyeballs_connect(
+        address,
+        timeout,
+        source_address,
+        on_socket=call._register,
+        on_close=call._unregister,
+        is_cancelled=lambda: call.cancelled,
+    )
 
 
 class _HTTPConnection(http.client.HTTPConnection):
