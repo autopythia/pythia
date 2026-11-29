@@ -1,8 +1,9 @@
 """The registry of root contexts: a node's own index of its saves, by symlinks.
 
-The registry is a directory, ``~/.pythia/root/`` by default, that holds only
-symbolic links. A root context's names there mirror its save's three parts
-(``_cli_save``), so that its key and its short number each name it as a save
+The registry is a directory, ``~/.pythia/root/`` by default, holding symbolic
+links for registered roots (and optionally named sessions created directly
+there with ``ipythia -S NAME``). A root context's links mirror its save's
+three parts (``_cli_save``), so that its key and its short number each name it as a save
 prefix does:
 
 - ``KEY.jsonl -> /real/path/PREFIX.jsonl``, the save log;
@@ -57,6 +58,7 @@ from typing import Optional
 from typing import Tuple
 
 from ._cli_save import CONTEXT_NAME
+from ._cli_save import JOURNAL_SUFFIX
 from ._cli_save import PRIVATE_SUFFIX
 from ._cli_save import PUBLIC_SUFFIX
 from .compaction import _SUMMARY_SUFFIX
@@ -70,12 +72,15 @@ KEY_STEM = "context_"
 _PREFIX_ID = re.compile(r"(?:context|session)_([0-9a-f]{32})\Z")
 _KEY = re.compile(r"context_[0-9a-f]{32}\Z")
 _NUMBER = re.compile(r"[1-9][0-9]*\Z")
+_DIGITS = re.compile(r"[0-9]+\Z")
+_RESERVED_SESSION_SUFFIXES = (PUBLIC_SUFFIX, PRIVATE_SUFFIX, _SUMMARY_SUFFIX, JOURNAL_SUFFIX)
 # The fewest hex digits that name a key, as git abbreviates hashes.
 ABBREVIATED_DIGITS = 4
 # --context's handles: a short number or a key, with #1, the root itself.
 _HANDLE = re.compile(r"(?:(?P<number>[1-9][0-9]*)|(?:context|session)_"
                      rf"(?P<digits>[0-9a-f]{{{ABBREVIATED_DIGITS},32}}))"
                      r"(?:#(?P<context>[1-9][0-9]*))?\Z")
+_KEY_LIKE = re.compile(rf"(?:context|session)_[0-9a-f]{{{ABBREVIATED_DIGITS},32}}\Z")
 # How long an opener waits for the number that a key's creator claims.
 WAIT_SECONDS = 1.0
 _POLL_SECONDS = 0.02
@@ -161,6 +166,63 @@ def registry_path(option: Optional[str] = None) -> Optional[Path]:
     if value.strip() == REGISTRY_OFF:
         return None
     return Path(value).expanduser().absolute()
+
+
+def ensure_registry_dir(path: Path) -> None:
+    """Create the registry directory (mode 0700) if missing, or raise ``RegistryError``."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with suppress(FileExistsError):
+        os.mkdir(path, 0o700)
+    if not path.is_dir():
+        raise RegistryError(f"the registry {path} is not a directory")
+
+
+def validate_session_name(name: str) -> str:
+    """Validate and normalize a ``-S NAME`` session name inside the registry directory.
+
+    A trailing ``.jsonl`` is ignored, as with ``--save``. Path separators,
+    leading dots, reserved save suffixes, registry numbers, and context keys
+    are rejected so a named session cannot escape the registry or collide with
+    its symlinks. Raises ``RegistryError``.
+    """
+    if not isinstance(name, str) or not name or name != name.strip():
+        raise RegistryError("-S requires a non-empty session name without leading or trailing whitespace")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise RegistryError(f"-S session name {name!r} must not contain control characters")
+    if "/" in name or "\\" in name or (os.altsep and os.altsep in name):
+        raise RegistryError(f"-S takes a session name, not a path ({name!r}); use --save for a path")
+    if name == "-":
+        raise RegistryError("-S does not accept '-' as a session name")
+    if name.startswith("."):
+        raise RegistryError(f"-S session name {name!r} must not start with '.'")
+    stem = name[:-len(PUBLIC_SUFFIX)] if name.endswith(PUBLIC_SUFFIX) else name
+    if not stem or stem.startswith(".") or Path(stem).name != stem or stem in (".", ".."):
+        raise RegistryError(f"invalid -S session name: {name!r}")
+    folded = stem.casefold()
+    for suffix in _RESERVED_SESSION_SUFFIXES:
+        if folded.endswith(suffix):
+            raise RegistryError(f"-S session name {name!r} must not end with {suffix!r}")
+    if _NUMBER.match(stem):
+        raise RegistryError(
+            f"{name!r} is a root context number in the registry, not a session name; "
+            f"use --context {stem} to resume it"
+        )
+    if _DIGITS.match(stem):
+        raise RegistryError(
+            f"{name!r} is reserved in the registry; choose a session name with a non-digit character"
+        )
+    if _KEY_LIKE.match(folded):
+        raise RegistryError(
+            f"{name!r} looks like a root context key in the registry, not a session name; "
+            f"use --context {stem} to resume it"
+        )
+    if _HANDLE.match(folded):
+        raise RegistryError(
+            f"{name!r} looks like a root context handle in the registry, not a session name; "
+            f"use --context {stem} to resume it"
+        )
+    return stem
 
 
 def key_of(prefix_id: object) -> str:
@@ -309,11 +371,7 @@ class Registry:
             time.sleep(_POLL_SECONDS)
 
     def _make(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with suppress(FileExistsError):
-            os.mkdir(self.path, 0o700)
-        if not self.path.is_dir():
-            raise RegistryError(f"the registry {self.path} is not a directory")
+        ensure_registry_dir(self.path)
 
     def _point(self, link: Path, target) -> None:
         """Re-point ``link`` at ``target`` atomically: a new link renamed over it."""

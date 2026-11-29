@@ -110,6 +110,7 @@ class SaveArgumentTests(_SavePathTestCase):
         self.assertIsNone(cli_args.pop("rebooted"))
         self.assertIsNone(cli_args.pop("registry"))
         self.assertIsNone(cli_args.pop("wiki"))
+        self.assertIsNone(cli_args.pop("session"))
         self.assertIsNone(cli_args.pop("context"))
         self.assertFalse(cli_args.pop("list_roots"))
         self.assertIsNone(cli_args.pop("prompt_file"))

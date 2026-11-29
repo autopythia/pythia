@@ -18,8 +18,10 @@ from unittest import mock
 import uuid
 
 from pythia.interaction import Environment, Init, InteractionContext, Message, cli, registry
+from pythia.interaction.node.contexts import Roots
 from pythia.interaction.registry import (
     Registry, RegistryError, abbreviate, key_at, key_of, registry_path, render_roots,
+    validate_session_name,
 )
 from pythia_test.interaction_helpers import full_log, patch_saves, seed_cli_save
 from pythia_test.test_interaction_cli import _ControllerTestCase, _Model, _Terminal, _answer
@@ -663,6 +665,176 @@ class CLIContextTests(_CLITestCase):
             code, _, stderr = self.main(["--list-roots"])
             self.assertEqual(code, 1)
             self.assertIn("interaction CLI failed: [Errno 13] Permission denied", stderr)
+
+
+class SessionNameValidationTests(unittest.TestCase):
+    def test_valid_session_names_and_jsonl_normalization(self):
+        for raw, expected in (
+            ("gemini-1", "gemini-1"),
+            ("rustc_dev.2", "rustc_dev.2"),
+            ("foo.jsonl", "foo"),
+            ("context_notes", "context_notes"),
+            ("a b", "a b"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(validate_session_name(raw), expected)
+
+    def test_invalid_and_reserved_session_names_are_rejected(self):
+        cases = (
+            ("", "non-empty"),
+            ("   ", "non-empty"),
+            (" foo", "whitespace"),
+            ("foo ", "whitespace"),
+            ("foo\nbar", "control"),
+            ("foo\x00bar", "control"),
+            ("-", "'-'"),
+            ("a/b", "not a path"),
+            ("./foo", "not a path"),
+            ("../foo", "not a path"),
+            (r"a\b", "not a path"),
+            (".", "start with '.'"),
+            ("..", "start with '.'"),
+            (".hidden", "start with '.'"),
+            (".jsonl", "start with '.'"),
+            ("foo.jsonl.jsonl", "'.jsonl'"),
+            ("foo.JSONL", "'.jsonl'"),
+            ("foo._private", "'._private'"),
+            ("foo.summary.md", "'.summary.md'"),
+            ("foo.SUMMARY.MD", "'.summary.md'"),
+            ("foo._migration.json", "'._migration.json'"),
+            ("14", "--context 14"),
+            ("14.jsonl", "--context 14"),
+            ("0", "non-digit"),
+            ("007", "non-digit"),
+            ("14#1", "--context 14#1"),
+            ("context_9180", "--context context_9180"),
+            ("CONTEXT_9180", "--context CONTEXT_9180"),
+            (f"context_{'a' * 32}", "--context"),
+            ("session_abcd", "--context session_abcd"),
+            ("context_9180#1", "--context context_9180#1"),
+        )
+        for raw, snippet in cases:
+            with self.subTest(raw=raw):
+                with self.assertRaises(RegistryError) as error:
+                    validate_session_name(raw)
+                self.assertIn(snippet, str(error.exception))
+
+
+class CLISessionTests(_CLITestCase):
+    def session(self, name, prompt="hello", *options, registry_dir=None):
+        argv = ["--headless", "--cwd", str(self.work), "-S", name, *options]
+        if prompt is not None:
+            argv.extend(["--prompt", prompt])
+        return self.main(argv, _answer("done"), registry_dir=registry_dir)
+
+    def test_creates_and_resumes_directly_in_registry_dir_by_default(self):
+        self.assertFalse(self.registry_dir.exists())
+        code, _, stderr = self.session("my-session", "first")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(os.stat(self.registry_dir).st_mode & 0o777, 0o700)
+        prefix = self.registry_dir / "my-session"
+        self.assertTrue((self.registry_dir / "my-session.jsonl").is_file())
+        self.assertTrue(full_log(prefix).is_file())
+        self.assertIn(f"[cli] Save log: {prefix}.jsonl", stderr)
+        self.assertIn("[cli] Root context 1 (", stderr)
+        key = load_key(prefix)
+
+        # Default --resume=True resumes the existing session (with or without .jsonl).
+        for name, prompt in (("my-session", "second"), ("my-session.jsonl", "third")):
+            with self.subTest(name=name):
+                code, _, stderr = self.session(name, prompt)
+                self.assertEqual(code, 0, stderr)
+                self.assertIn(f"[cli] Root context 1 ({key[:12]}), in", stderr)
+
+        # --context opens the exact same session.
+        code, _, stderr = self.main(
+            ["--headless", "--cwd", str(self.work), "--context", "1", "--prompt", "fourth"],
+            _answer("done"),
+        )
+        self.assertEqual(code, 0, stderr)
+        saved_text = full_log(prefix).read_text()
+        for prompt in ("first", "second", "third", "fourth"):
+            self.assertIn(prompt, saved_text)
+
+        # Both --list-roots and node.contexts.Roots discover it cleanly.
+        code, stdout, stderr = self.main(["--list-roots"])
+        self.assertEqual(code, 0, stderr)
+        self.assertRegex(stdout.splitlines()[1], rf"^   1  {key[:12]}  ok  .*  {prefix}$")
+        contexts = Roots(self.registry_dir).contexts()
+        self.assertEqual(len(contexts), 1)
+        self.assertEqual((contexts[0].id, contexts[0].name, contexts[0].label),
+                         ("1", "my-session", "my-session (1)"))
+
+    def test_resume_false_replaces_named_session_and_registers_new_number(self):
+        code, _, stderr = self.session("my-session", "old-turn-prompt")
+        self.assertEqual(code, 0, stderr)
+        code, _, stderr = self.session("my-session", "fresh-turn-prompt", "--resume=False")
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("[cli] Root context 2 (", stderr)
+        saved_text = full_log(self.registry_dir / "my-session").read_text()
+        self.assertNotIn("old-turn-prompt", saved_text)
+        self.assertIn("fresh-turn-prompt", saved_text)
+        code, stdout, _ = self.main(["--list-roots"])
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split()[2] for line in stdout.splitlines()[1:]],
+                         ["replaced", "ok"])
+
+    def test_defaults_to_home_pythia_root_when_registry_env_unset(self):
+        fake_home = self.root / "home"
+        fake_home.mkdir()
+        with mock.patch.dict(os.environ, {"HOME": str(fake_home)}, clear=False):
+            os.environ.pop("PYTHIA_REGISTRY", None)
+            code, _, stderr = self.main(
+                ["--headless", "--cwd", str(self.work), "-S", "home-sess", "--prompt", "hi"],
+                _answer("done"), registry_dir=False,
+            )
+        self.assertEqual(code, 0, stderr)
+        expected = fake_home / ".pythia" / "root" / "home-sess"
+        self.assertTrue(full_log(expected).is_file())
+        self.assertIn(f"[cli] Save log: {expected}.jsonl", stderr)
+        self.assertIn("[cli] Root context 1 (", stderr)
+
+    def test_refusals_and_failed_launches_leave_registry_untouched(self):
+        cases = (
+            (("my-sess", "p", "--save", str(self.work / "a")), "give it or --save, not both"),
+            (("my-sess", "p", "--save", "interaction"), "give it or --save, not both"),
+            (("my-sess", "p", "--context", "1"), "give one, not both"),
+            (("1", "p"), "--context 1"),
+            (("context_abcd", "p"), "--context context_abcd"),
+            (("sub/name", "p"), "not a path"),
+            (("my-sess", None), "--headless requires --prompt"),
+        )
+        for argv, message in cases:
+            with self.subTest(argv=argv):
+                code, _, stderr = self.session(*argv)
+                self.assertEqual(code, 1)
+                self.assertIn(message, stderr)
+        code, _, stderr = self.session("my-sess", "p", registry_dir="none")
+        self.assertEqual(code, 1)
+        self.assertIn("-S needs the registry, which is off (none)", stderr)
+        self.assertFalse(self.registry_dir.exists())
+
+        # A non-directory at the registry path is refused cleanly.
+        bad = self.root / "not-a-dir"
+        bad.write_text("")
+        code, _, stderr = self.session("my-sess", "p", registry_dir=bad)
+        self.assertEqual(code, 1)
+        self.assertIn(f"the registry {bad} is not a directory", stderr)
+
+    def test_reboot_check_with_session(self):
+        # Before creation: check passes without creating the registry directory.
+        code, _, stderr = self.main(["--rebooted=check", "--headless", "-S", "my-session"])
+        self.assertEqual(code, 0, stderr)
+        self.assertFalse(self.registry_dir.exists())
+        # After creation: check validates the existing save.
+        code, _, stderr = self.session("my-session", "first")
+        self.assertEqual(code, 0, stderr)
+        code, _, stderr = self.main(["--rebooted=check", "--headless", "-S", "my-session"])
+        self.assertEqual(code, 0, stderr)
+        # Invalid names still fail during check.
+        code, _, stderr = self.main(["--rebooted=check", "--headless", "-S", "1"])
+        self.assertEqual(code, 1)
+        self.assertIn("--context 1", stderr)
 
 
 class CLIInteractiveRegistrationTests(_ControllerTestCase):

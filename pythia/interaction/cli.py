@@ -148,9 +148,11 @@ from .model_catalog import parse_afk_when
 from ._model_binding_debug import save_debug_model_bindings
 from .registry import Registry
 from .registry import RegistryError
+from .registry import ensure_registry_dir
 from .registry import registry_path
 from .registry import render_roots
 from .registry import save_prefix_of
+from .registry import validate_session_name
 from .runtime_config import ConfigError
 from .runtime_config import DEFAULT_TOOL_APPROVAL_UI_COUNTDOWN_SECONDS
 from .runtime_config import InteractionConfig
@@ -3999,6 +4001,27 @@ def _roots_listing(args) -> str:
     return render_roots(path, Registry(path).entries(), home=str(Path.home()))
 
 
+def _open_session(args) -> None:
+    """``-S NAME``: create or resume a named session directly in the registry directory.
+
+    Raises ``RegistryError`` or ``ValueError``, which end the launch. Leaves
+    creating a missing registry directory until launch checks pass.
+    """
+    if args.session is None:
+        return
+    if args.context is not None:
+        raise ValueError("-S and --context both name a save; give one, not both")
+    if args.save_path is not DEFAULT_SAVE_PREFIX:
+        raise ValueError("-S names a save in the registry; give it or --save, not both")
+    path = registry_path(args.registry)
+    if path is None:
+        raise ValueError("-S needs the registry, which is off (none)")
+    name = validate_session_name(args.session)
+    if os.path.lexists(path) and not path.is_dir():
+        raise RegistryError(f"the registry {path} is not a directory")
+    args.save_path = path / name
+
+
 def _open_context(args) -> None:
     """``--context``: resume the save of the root context it names, as ``--save`` would.
 
@@ -4470,6 +4493,19 @@ def _build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "-S",
+        dest="session",
+        metavar="NAME",
+        default=None,
+        help=(
+            "create or resume a named session directly in the registry directory "
+            "(~/.pythia/root/ by default, or --registry / $PYTHIA_REGISTRY), in place of "
+            "--save and --context; resumes an existing save by default (--resume=False "
+            "replaces it). A trailing .jsonl is ignored; numbers and context keys are "
+            "reserved for the registry"
+        ),
+    )
+    parser.add_argument(
         "--context",
         metavar="ROOT",
         default=None,
@@ -4680,7 +4716,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.list_roots:
             print(_roots_listing(args))
             return 0
-        _open_context(args)  # --context names the save, before anything reads --save
+        _open_session(args)  # -S / --context name the save, before anything reads --save
+        _open_context(args)
         catalog = frontend_catalog(args)
         if args.list_models:
             print(render_model_catalog(catalog))
@@ -4705,8 +4742,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 importlib.import_module("pythia.term_input")  # the terminal imports it late
             # A save that the restarted CLI couldn't migrate fails the check,
             # which keeps the running session.
-            check_cli_save(resolve_save_path(args.save_path),
-                           auto_migrate=args.auto_migrate_save)
+            if args.session is None or os.path.lexists(args.save_path.parent):
+                check_cli_save(resolve_save_path(args.save_path),
+                               auto_migrate=args.auto_migrate_save)
             return 0  # the start check (_check_reboot): the code loads, and the options parse
         if args.rebooted is not None:
             rebooted = _take_reboot_state()
@@ -4724,7 +4762,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             SampleParams(max_output_tokens=args.max_output_tokens)
         if args.headless and args.require_tool_approval:
             raise ValueError(_TOOL_APPROVAL_HEADLESS_ERROR)
-        save_path = resolve_save_path(args.save_path)
+        if args.session is not None and not os.path.lexists(args.save_path.parent):
+            save_path = args.save_path.expanduser().absolute()
+        else:
+            save_path = resolve_save_path(args.save_path)
         if (args.headless and args.prompt is None and rebooted is None
                 and not (args.resume and args.instructions is not None
                          and cli_save_exists(save_path))):
@@ -4732,6 +4773,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "--headless requires --prompt or --prompt-file, or "
                 "--resume with --instructions and an existing save."
             )
+        if args.session is not None:
+            ensure_registry_dir(save_path.parent)
+            save_path = resolve_save_path(save_path)
         # Before the trace and the model: a migration that fails ends the CLI here.
         save = prepare_cli_save(save_path, resume=args.resume,
                                 auto_migrate=args.auto_migrate_save,

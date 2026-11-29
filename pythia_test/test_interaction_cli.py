@@ -227,6 +227,7 @@ for module in (cli, demo):
             self.assertIsNone(cli_args.pop("prompt_file"))
             self.assertIsNone(cli_args.pop("registry"))
             self.assertIsNone(cli_args.pop("wiki"))
+            self.assertIsNone(cli_args.pop("session"))
             self.assertIsNone(cli_args.pop("context"))
             self.assertFalse(cli_args.pop("list_roots"))
             self.assertTrue(cli_args.pop("auto_migrate_save"))
