@@ -20,6 +20,8 @@ from .items import InteractionItem
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import ToolCall
@@ -117,7 +119,14 @@ class ModelError(RuntimeError):
             raise TypeError("failure must be ModelFailure or None")
         items = tuple(completed_items)
         for index, item in enumerate(items):
-            if not isinstance(item, (Message, Reasoning, ToolCall, OpaqueCompaction)):
+            if not isinstance(
+                item,
+                (
+                    Message, Reasoning, ToolCall,
+                    ModelToolCall, ModelToolResult,
+                    OpaqueCompaction,
+                ),
+            ):
                 raise TypeError(
                     "completed_items must contain model output items; "
                     f"item {index} is {type(item).__name__}"
@@ -357,6 +366,10 @@ class SampleParams:
     # Host/provider context-management threshold override, never a sampling
     # wire field.
     auto_compaction_context_tokens: Optional[int] = None
+    # Host control for provider-executed model tools (e.g. Gemini google_search):
+    # False suppresses endpoint-configured model tools for this call (such as
+    # PiCompactor summary requests); None/True follows endpoint policy.
+    enable_model_tools: Optional[bool] = None
     # Host transport policy, never wire fields.
     request_timeout_seconds: Optional[float] = None
     transient_retries: Optional[int] = None
@@ -408,6 +421,10 @@ class SampleParams:
             raise ValueError(
                 "auto_compaction_context_tokens must be a positive integer or None"
             )
+        if self.enable_model_tools is not None and not isinstance(
+            self.enable_model_tools, bool,
+        ):
+            raise TypeError("enable_model_tools must be a bool or None")
         if self.request_timeout_seconds is not None:
             object.__setattr__(self, "request_timeout_seconds", validate_timeout_seconds(
                 self.request_timeout_seconds, "request_timeout_seconds",
@@ -567,11 +584,15 @@ class ModelSample:
         for index, item in enumerate(items):
             if not isinstance(
                 item,
-                (Message, Reasoning, ToolCall, OpaqueCompaction),
+                (
+                    Message, Reasoning, ToolCall,
+                    ModelToolCall, ModelToolResult,
+                    OpaqueCompaction,
+                ),
             ):
                 raise ModelResponseError(
                     "model sample items must be assistant messages, reasoning, "
-                    "tool calls, or opaque compactions; "
+                    "tool calls, model tool items, or opaque compactions; "
                     f"item {index} is {type(item).__name__}"
                 )
             if isinstance(item, Message) and item.role != "assistant":
@@ -631,6 +652,12 @@ class ModelSample:
     @property
     def tool_calls(self) -> Tuple[ToolCall, ...]:
         return tuple(item for item in self.items if isinstance(item, ToolCall))
+
+    @property
+    def model_tool_calls(self) -> Tuple[ModelToolCall, ...]:
+        return tuple(
+            item for item in self.items if isinstance(item, ModelToolCall)
+        )
 
     def context_items(self) -> Tuple[InteractionItem, ...]:
         """Return this sample's output, sample metadata, and durable boundary."""

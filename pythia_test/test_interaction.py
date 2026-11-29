@@ -2171,14 +2171,16 @@ class CompactionTests(unittest.TestCase):
             (None, turn, SampleParams(
                 max_output_tokens=900, temperature=0.3, top_p=0.9, stop=("END",),
                 seed=7, enable_auto_compaction=False,
+                enable_model_tools=False,
                 extra={"thinking": {"type": "adaptive"}},
             )),
             (321, turn, SampleParams(
                 max_output_tokens=321, temperature=0.3, top_p=0.9, stop=("END",),
                 seed=7, enable_auto_compaction=False,
+                enable_model_tools=False,
                 extra={"thinking": {"type": "adaptive"}},
             )),
-            (None, None, SampleParams(enable_auto_compaction=False)),
+            (None, None, SampleParams(enable_auto_compaction=False, enable_model_tools=False)),
         ):
             with self.subTest(budget=budget, sample_params=sample_params):
                 model = _ScriptedModel(_summary())

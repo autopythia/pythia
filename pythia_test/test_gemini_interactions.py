@@ -272,7 +272,7 @@ class ResponseTests(unittest.TestCase):
                 ({"status": "requires_action", "steps": ANSWER["steps"]}, "no function call"),
                 ({"status": "requires_continuation", "steps": []}, "unsupported status"),
                 ({"steps": []}, "no status"),
-                ({"status": "completed", "steps": [{"type": "google_search_call", "id": "g"}]},
+                ({"status": "completed", "steps": [{"type": "future_server_step", "id": "g"}]},
                  "unsupported Gemini step"),
                 ({"status": "completed", "steps": [{"type": "model_output", "content": [
                     {"type": "image", "data": "x"}]}]}, "unsupported content"),

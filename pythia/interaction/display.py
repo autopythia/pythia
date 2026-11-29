@@ -31,6 +31,8 @@ from .items import InteractionItem
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import ToolCall
@@ -215,6 +217,7 @@ class InteractionItemRenderer:
     ) -> Tuple[DisplayItem, ...]:
         call_by_id = self._source_call_map(source_calls)
         user_call_by_id = self._source_call_map(i.call for i in source_user_calls)
+        model_call_by_id: Dict[str, ModelToolCall] = {}
         rendered: List[DisplayItem] = []
 
         for index, item in enumerate(tuple(items)):
@@ -267,6 +270,16 @@ class InteractionItemRenderer:
                     call_by_id.get(item.call_id),
                     diff_block_indices,
                 )
+            elif isinstance(item, ModelToolCall):
+                label = "model-tool-call"
+                model_call_by_id[item.call_id] = item
+                blocks = _render_model_tool_call(item)
+            elif isinstance(item, ModelToolResult):
+                label = "model-tool-ret"
+                blocks = _render_model_tool_result(
+                    item,
+                    model_call_by_id.get(item.call_id),
+                )
             elif isinstance(item, SampleMetadata):
                 label = "sample"
                 blocks = _render_sample_metadata(item)
@@ -310,7 +323,19 @@ class InteractionItemRenderer:
                             # literal payloads, even when their text happens
                             # to start with [a label].
                             label=(None if block_index > 0 and isinstance(
-                                item, (ToolCall, UserToolCall, ContextPrefix)
+                                item,
+                                (
+                                    ToolCall,
+                                    UserToolCall,
+                                    ModelToolCall,
+                                    ModelToolResult,
+                                    ContextPrefix,
+                                ),
+                            ) else None if (
+                                block_index > 0
+                                and isinstance(item, Message)
+                                and label is not None
+                                and not normalized.startswith(f"[{label}]")
                             ) else label),
                         )
                     )
@@ -496,6 +521,70 @@ def _describe_non_text_source(source_uri: str) -> str:
     return f"{media_type} {_format_byte_count(size)}"
 
 
+def _format_model_tool_arguments(name: str, arguments_json: Optional[str]) -> Optional[str]:
+    if arguments_json is None:
+        return None
+    parsed, raw = _parse_tool_arguments(arguments_json)
+    if name == "google_search" and isinstance(parsed, Mapping):
+        queries = parsed.get("queries")
+        if isinstance(queries, list):
+            shown = [str(q).strip() for q in queries if isinstance(q, str) and q.strip()]
+            if shown:
+                prefix = "query" if len(shown) == 1 else "queries"
+                return f"{prefix}: " + "; ".join(shown)
+        query = parsed.get("query")
+        if isinstance(query, str) and query.strip():
+            return f"query: {query.strip()}"
+    return _format_generic_arguments(parsed, raw)
+
+
+def _render_model_tool_call(item: ModelToolCall) -> Tuple[str, ...]:
+    header = f"[model-tool-call] {item.name} ({item.call_id})"
+    args_text = _format_model_tool_arguments(item.name, item.arguments_json)
+    if args_text:
+        return (f"{header}\n{args_text}",)
+    return (header,)
+
+
+def _render_model_tool_result(
+    item: ModelToolResult,
+    source_call: Optional[ModelToolCall],
+) -> Tuple[str, ...]:
+    name = item.name or (source_call.name if source_call is not None else "model_tool")
+    status = "ok" if item.success else "error"
+    lines = [f"[model-tool-ret]  {name} ({item.call_id}) [{status}]"]
+    if item.output is not None:
+        output = _normalize_tool_output(item.output)
+        if output is not None:
+            lines.append(output)
+    return ("\n".join(lines),)
+
+
+def _render_message_citations(item: Message) -> Optional[str]:
+    if not item.experimental_citations:
+        return None
+    seen = set()
+    lines: List[str] = []
+    for citation in item.experimental_citations:
+        key = (citation.title, citation.url, citation.cited_text)
+        if key in seen:
+            continue
+        seen.add(key)
+        index = len(lines) + 1
+        if citation.title and citation.url:
+            lines.append(f"[{index}] {citation.title} <{citation.url}>")
+        elif citation.url:
+            lines.append(f"[{index}] <{citation.url}>")
+        elif citation.title:
+            lines.append(f"[{index}] {citation.title}")
+        elif citation.cited_text:
+            snippet = " ".join(citation.cited_text.split())
+            lines.append(f"[{index}] {snippet[:120]}")
+    if not lines:
+        return None
+    return "Sources:\n" + "\n".join(lines)
+
+
 def _render_message(item: Message) -> Tuple[str, ...]:
     role = item.role.strip() or "message"
     blocks = []
@@ -508,6 +597,9 @@ def _render_message(item: Message) -> Tuple[str, ...]:
         blocks.append(
             f"[{role}] [image] {_describe_non_text_source(part.source_uri)}"
         )
+    sources = _render_message_citations(item)
+    if sources is not None:
+        blocks.append(sources)
     return tuple(blocks)
 
 

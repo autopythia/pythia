@@ -45,6 +45,7 @@ MAX_CATALOG_MODELS = 1024
 # change.
 # The [afk] section was added to version 4 without a version change.
 # endpoint.user_agent was added to version 4 without a version change.
+# endpoint.google_search was added to version 4 without a version change.
 LATEST_MODEL_CATALOG_VERSION = 4
 _EXTRA_SAMPLE_PARAMS_PREFIX = "extra_sample_params."
 _SAMPLE_PARAMS_PREFIX = "sample_params."
@@ -222,6 +223,15 @@ def _entry(section, values, base):
                 except ValueError as exc:
                     raise _FieldError(f"{exc}, or null") from None
             endpoint["user_agent"] = agent
+        elif key == "endpoint.google_search":
+            # null restores the default, false.
+            raw_search = _text(value)
+            if raw_search is None:
+                endpoint["google_search"] = None
+            elif raw_search.lower() in configparser.ConfigParser.BOOLEAN_STATES:
+                endpoint["google_search"] = configparser.ConfigParser.BOOLEAN_STATES[raw_search.lower()]
+            else:
+                raise _FieldError(f"{key} must be true, false, or null")
         elif key == "aliases":
             fields[key] = parse_json_value(value)
             if not isinstance(fields[key], list):
@@ -291,6 +301,8 @@ def _entry(section, values, base):
         raise _FieldError("endpoint.user_agent does not apply to endpoint.api claude-relay")
     if endpoint.get("token_trace") is not None and endpoint.get("api") != "chat-completions":
         raise _FieldError("endpoint.token_trace requires endpoint.api chat-completions")
+    if endpoint.get("google_search") is not None and endpoint.get("api") != "gemini-interactions":
+        raise _FieldError("endpoint.google_search requires endpoint.api gemini-interactions")
     if endpoint.get("api") == "chat-completions":
         # The levels own these vLLM fields; name the field that sets them.
         traced = sorted(name for name in params if isinstance(name, str)

@@ -38,6 +38,7 @@ from .model import SampleParams
 from .model_config import DEFAULT_SAVE_PATH as DEFAULT_SAVE_PATH
 from .model_config import build_model
 from .model_config import build_parser
+from .model_config import google_search_warning
 from .model_config import initial_model_name
 from .model_config import resolve_save_path
 from .model_config import frontend_catalog, prepare_namespace, render_model_catalog
@@ -421,6 +422,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "Warning: workspace path restrictions are disabled; "
                 "exec_command workdir and apply_patch paths may resolve "
                 "outside --cwd.",
+                file=sys.stderr,
+            )
+        if args.model_binding.endpoint.google_search:
+            print(
+                google_search_warning(local_tools=True),
                 file=sys.stderr,
             )
         config = InteractionConfig.from_namespace(args).snapshot()

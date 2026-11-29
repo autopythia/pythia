@@ -94,6 +94,8 @@ from .items import MediaPart
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import SampleMetadata
@@ -484,6 +486,10 @@ def _encode_context(
 
         if isinstance(item, ToolResult):
             built.result(item, index)
+            continue
+
+        if isinstance(item, (ModelToolCall, ModelToolResult)):
+            # Provider-executed model tool steps from other APIs are not replayed here.
             continue
 
         if isinstance(item, OpaqueCompaction):

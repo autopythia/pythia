@@ -39,6 +39,7 @@ from typing import Optional
 from typing import Protocol
 from typing import TYPE_CHECKING
 from typing import Tuple
+from typing import Union
 
 from .context import ContextValidationError
 from .context import InteractionContext
@@ -50,6 +51,8 @@ from .items import Instructions
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import SampleMetadata
@@ -234,6 +237,8 @@ _MODEL_VISIBLE_TYPES = (
     Reasoning,
     ToolCall,
     ToolResult,
+    ModelToolCall,
+    ModelToolResult,
     OpaqueCompaction,
 )
 
@@ -445,6 +450,10 @@ def _item_chars(item: object) -> int:
         return len(item.name) + len(item.arguments_json)
     if isinstance(item, ToolResult):
         return len(item.output)
+    if isinstance(item, ModelToolCall):
+        return len(item.name) + len(item.arguments_json or "")
+    if isinstance(item, ModelToolResult):
+        return len(item.output or "")
     if isinstance(item, Instructions):
         return len(item.text)
     if isinstance(item, OpaqueCompaction):
@@ -721,8 +730,11 @@ def _is_user_message(item: object) -> bool:
 
 
 def _is_output_item(item: object) -> bool:
-    """A sample's output: reasoning, assistant text, a tool call, or a checkpoint."""
-    if isinstance(item, (Reasoning, ToolCall, OpaqueCompaction)):
+    """A sample's output: reasoning, assistant text, a tool/model-tool item, or a checkpoint."""
+    if isinstance(
+        item,
+        (Reasoning, ToolCall, ModelToolCall, ModelToolResult, OpaqueCompaction),
+    ):
         return True
     return isinstance(item, Message) and item.role == "assistant"
 
@@ -745,7 +757,9 @@ def _message_text(message: Message) -> str:
     )
 
 
-def _format_tool_call(call: ToolCall) -> str:
+def _format_tool_call(call: Union[ToolCall, ModelToolCall]) -> str:
+    if call.arguments_json is None:
+        return f"{call.name}()"
     try:
         arguments = json.loads(call.arguments_json)
     except (ValueError, RecursionError):
@@ -759,6 +773,27 @@ def _format_tool_call(call: ToolCall) -> str:
     else:
         rendered = call.arguments_json
     return f"{call.name}({rendered})"
+
+
+def _format_citations_for_summary(message: Message) -> Optional[str]:
+    if not message.experimental_citations:
+        return None
+    seen = set()
+    sources: List[str] = []
+    for citation in message.experimental_citations:
+        key = (citation.title, citation.url)
+        if key in seen:
+            continue
+        seen.add(key)
+        if citation.title and citation.url:
+            sources.append(f"{citation.title} ({citation.url})")
+        elif citation.url:
+            sources.append(citation.url)
+        elif citation.title:
+            sources.append(citation.title)
+    if not sources:
+        return None
+    return "[Sources]: " + ", ".join(sources[:10])
 
 
 def _truncate_for_summary(text: str) -> str:
@@ -805,8 +840,18 @@ def _serialize_transcript(items: Sequence[InteractionItem]) -> str:
         elif isinstance(item, Message) and item.role == "assistant":
             if item.content_text.strip():
                 texts.append(item.content_text)
-        elif isinstance(item, ToolCall):
+            sources_line = _format_citations_for_summary(item)
+            if sources_line is not None:
+                texts.append(sources_line)
+        elif isinstance(item, (ToolCall, ModelToolCall)):
             calls.append(_format_tool_call(item))
+        elif isinstance(item, ModelToolResult):
+            if item.output:
+                texts.append(
+                    f"[Model tool result]: {_truncate_for_summary(item.output)}"
+                )
+            elif not item.success:
+                texts.append(f"[Model tool result]: {item.name or 'model_tool'} [error]")
         elif isinstance(item, OpaqueCompaction):
             # A Messages compaction block is readable summary text. Responses
             # checkpoints are encrypted and never reach the transcript.
@@ -1017,6 +1062,8 @@ def _summary_text(sample: ModelSample, part: str) -> str:
     """Check a summary response, as pi's ``getSummarizationFailure`` does."""
     if sample.tool_calls:
         raise CompactionError(f"summary request for {part} returned tool calls")
+    if sample.model_tool_calls:
+        raise CompactionError(f"summary request for {part} returned model tool calls")
     if sample.stop_reason in _INCOMPLETE_STOP_REASONS:
         raise CompactionError(
             f"summary request for {part} stopped early "
@@ -1188,7 +1235,12 @@ class PiCompactor:
             ),
         )
 
-    def _summary_params(self, sample_params: Optional[SampleParams]) -> SampleParams:
+    def _summary_params(
+        self,
+        sample_params: Optional[SampleParams],
+        *,
+        suppress_model_tools: bool = True,
+    ) -> SampleParams:
         """Inherit the turn's params, without provider compaction.
 
         Temperature and model extras (thinking, effort) are inherited, as pi
@@ -1204,6 +1256,11 @@ class PiCompactor:
             ),
             enable_auto_compaction=False,
             auto_compaction_context_tokens=None,
+            enable_model_tools=(
+                False
+                if suppress_model_tools
+                else turn.enable_model_tools
+            ),
         )
 
     def _summarize(
@@ -1358,7 +1415,10 @@ class WarmPiCompactor:
             sample = self._model.sample(
                 request,
                 tools=tuple(tools),
-                sample_params=self._pi._summary_params(sample_params),
+                sample_params=self._pi._summary_params(
+                    sample_params,
+                    suppress_model_tools=False,
+                ),
             )
         except ModelContextWindowError as exc:
             return self._pi_instead(context, pi, "warmpi_too_large", _failed_attempts(exc))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import re
 import uuid
@@ -17,6 +18,7 @@ from .tokens import TokenRecord
 
 
 _COMPACTION_PROTOCOL_RE = re.compile(r"^[a-z][a-z0-9_]{0,127}$")
+MODEL_TOOL_APIS = frozenset(("gemini-interactions",))
 
 
 def _require_string(value: object, field_name: str, *, allow_empty: bool = True) -> str:
@@ -25,6 +27,41 @@ def _require_string(value: object, field_name: str, *, allow_empty: bool = True)
     if not allow_empty and not value.strip():
         raise ValueError(f"{field_name} must not be empty")
     return value
+
+
+def _require_single_line(value: object, field_name: str) -> str:
+    text = _require_string(value, field_name, allow_empty=False)
+    if "\r" in text or "\n" in text:
+        raise ValueError(f"{field_name} must not contain newlines")
+    return text
+
+
+def _canonical_payload_json(value: object, field_name: str) -> str:
+    text = _require_string(value, field_name, allow_empty=False)
+
+    class _NonFiniteError(ValueError):
+        pass
+
+    def _reject_constant(_constant: str) -> None:
+        raise _NonFiniteError(f"{field_name} must contain only finite JSON values")
+
+    try:
+        decoded = json.loads(text, parse_constant=_reject_constant)
+    except _NonFiniteError:
+        raise
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"{field_name} must be valid JSON") from exc
+    if not isinstance(decoded, dict):
+        raise ValueError(f"{field_name} must decode to a JSON object")
+    try:
+        return json.dumps(
+            decoded,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be finite JSON") from exc
 
 
 def _validate_elapsed_seconds(value: object) -> Optional[float]:
@@ -101,6 +138,37 @@ ContentPart = Union[TextPart, MediaPart]
 
 
 @dataclass(frozen=True)
+class ExperimentalCitation:
+    """Provisional source attribution anchored to a Unicode char span in an assistant Message.
+
+    ``start`` and ``end`` are 0-based Unicode codepoint offsets into
+    ``Message.content`` (half-open ``[start, end)``). Adapters convert from
+    provider-native units (such as UTF-8 byte offsets on Gemini Interactions)
+    at decode time.
+    """
+
+    start: int
+    end: int
+    url: Optional[str] = None
+    title: Optional[str] = None
+    cited_text: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        _require_nonnegative_int(self.start, "ExperimentalCitation.start")
+        _require_nonnegative_int(self.end, "ExperimentalCitation.end")
+        if self.end < self.start:
+            raise ValueError("ExperimentalCitation.end must be >= start")
+        if self.url is not None:
+            _require_single_line(self.url, "ExperimentalCitation.url")
+        if self.title is not None:
+            _require_single_line(self.title, "ExperimentalCitation.title")
+        if self.cited_text is not None:
+            _require_string(self.cited_text, "ExperimentalCitation.cited_text", allow_empty=False)
+        if self.url is None and self.title is None and self.cited_text is None:
+            raise ValueError("ExperimentalCitation requires at least one of url, title, or cited_text")
+
+
+@dataclass(frozen=True)
 class Message:
     """An input or output message (there is no separate output message type).
 
@@ -113,13 +181,14 @@ class Message:
 
     role: str
     content: Union[str, Tuple[ContentPart, ...]]
+    experimental_citations: Tuple[ExperimentalCitation, ...] = ()
 
     def __post_init__(self) -> None:
         _require_string(self.role, "role", allow_empty=False)
         content = self.content
         if isinstance(content, str):
-            return
-        if isinstance(content, (list, tuple)):
+            pass
+        elif isinstance(content, (list, tuple)):
             parts = tuple(content)
             if not parts:
                 raise TypeError(
@@ -137,14 +206,43 @@ class Message:
                 object.__setattr__(
                     self, "content", "\n".join(part.text for part in parts)
                 )
-                return
-            if self.role != "user":
+            elif self.role != "user":
                 raise ValueError(
                     "non-text content parts require role 'user'; "
                     f"got {self.role!r}"
                 )
-            return
-        raise TypeError("content must be a string or a tuple of content parts")
+        else:
+            raise TypeError("content must be a string or a tuple of content parts")
+
+        raw_citations = self.experimental_citations
+        if isinstance(raw_citations, (str, bytes)) or not isinstance(raw_citations, (list, tuple)):
+            raise TypeError(
+                "experimental_citations must be a sequence of ExperimentalCitation"
+            )
+        citations = tuple(raw_citations)
+        for index, citation in enumerate(citations):
+            if not isinstance(citation, ExperimentalCitation):
+                raise TypeError(
+                    "experimental_citations must contain only ExperimentalCitation "
+                    f"values; experimental_citations[{index}] is {type(citation).__name__}"
+                )
+        object.__setattr__(self, "experimental_citations", citations)
+        if citations:
+            if self.role != "assistant":
+                raise ValueError(
+                    "experimental_citations require role 'assistant'; "
+                    f"got {self.role!r}"
+                )
+            if not isinstance(self.content, str):
+                raise ValueError("experimental_citations require plain text content")
+            text_len = len(self.content)
+            for index, citation in enumerate(citations):
+                if citation.end > text_len:
+                    raise ValueError(
+                        f"experimental_citations[{index}].end ({citation.end}) "
+                        f"exceeds content length ({text_len})"
+                    )
+
 
     @property
     def has_media(self) -> bool:
@@ -264,6 +362,74 @@ class ToolResult:
         _require_string(self.output, "output")
         if not isinstance(self.success, bool):
             raise TypeError("success must be a bool")
+
+
+@dataclass(frozen=True)
+class ModelToolCall:
+    """A tool call executed on the model/provider side during a sample.
+
+    Model-visible history that its originating adapter replays verbatim from
+    ``payload_json``. Unlike ``ToolCall``, it is never dispatched to a local
+    ``Environment``, never blocks ``assert_model_ready()``, and never receives
+    a local ``ToolResult``.
+    """
+
+    name: str
+    call_id: str
+    arguments_json: Optional[str] = None
+    api: Optional[str] = None
+    payload_json: Optional[str] = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        _require_single_line(self.name, "name")
+        _require_single_line(self.call_id, "call_id")
+        if self.arguments_json is not None:
+            _require_string(self.arguments_json, "arguments_json")
+        if self.api is not None:
+            _require_single_line(self.api, "api")
+            if self.api not in MODEL_TOOL_APIS:
+                raise ValueError(f"unsupported model tool api: {self.api!r}")
+        if self.payload_json is not None:
+            if self.api is None:
+                raise ValueError("payload_json requires api")
+            object.__setattr__(
+                self,
+                "payload_json",
+                _canonical_payload_json(self.payload_json, "payload_json"),
+            )
+
+
+@dataclass(frozen=True)
+class ModelToolResult:
+    """The provider-side outcome paired with an earlier ``ModelToolCall``."""
+
+    call_id: str
+    output: Optional[str] = None
+    success: bool = True
+    name: Optional[str] = None
+    api: Optional[str] = None
+    payload_json: Optional[str] = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        _require_single_line(self.call_id, "call_id")
+        if self.output is not None:
+            _require_string(self.output, "output")
+        if not isinstance(self.success, bool):
+            raise TypeError("success must be a bool")
+        if self.name is not None:
+            _require_single_line(self.name, "name")
+        if self.api is not None:
+            _require_single_line(self.api, "api")
+            if self.api not in MODEL_TOOL_APIS:
+                raise ValueError(f"unsupported model tool api: {self.api!r}")
+        if self.payload_json is not None:
+            if self.api is None:
+                raise ValueError("payload_json requires api")
+            object.__setattr__(
+                self,
+                "payload_json",
+                _canonical_payload_json(self.payload_json, "payload_json"),
+            )
 
 
 @dataclass(frozen=True)
@@ -712,6 +878,8 @@ InteractionItem = Union[
     Reasoning,
     ToolCall,
     ToolResult,
+    ModelToolCall,
+    ModelToolResult,
     UserToolCall,
     UserToolResult,
     ModelSampleBoundary,
@@ -732,6 +900,8 @@ INTERACTION_ITEM_TYPES = (
     Reasoning,
     ToolCall,
     ToolResult,
+    ModelToolCall,
+    ModelToolResult,
     UserToolCall,
     UserToolResult,
     ModelSampleBoundary,
@@ -752,12 +922,16 @@ def is_interaction_item(value: object) -> bool:
 __all__ = [
     "ContextPrefix",
     "ContentPart",
+    "ExperimentalCitation",
     "MediaPart",
     "Instructions",
     "InteractionItem",
+    "MODEL_TOOL_APIS",
     "Message",
     "ModelSampleBoundary",
     "ModelFailure",
+    "ModelToolCall",
+    "ModelToolResult",
     "OpaqueCompaction",
     "Reasoning",
     "Init",

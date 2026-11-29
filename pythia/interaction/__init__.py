@@ -58,6 +58,8 @@ from .environment import Tool
 from .environment import ToolHandler
 from .environment import ToolOutcome
 from .environment import ToolSpec
+from .gemini_interactions import GOOGLE_SEARCH_TYPES
+from .gemini_interactions import GeminiGoogleSearch
 from .gemini_interactions import GeminiInteractionsEndpoint
 from .gemini_interactions import GeminiInteractionsModel
 from .gemini_legacy import GeminiLegacyEndpoint
@@ -65,13 +67,17 @@ from .gemini_legacy import GeminiLegacyModel
 from .items import CompactionMetadata
 from .items import ContentPart
 from .items import ContextPrefix
+from .items import ExperimentalCitation
 from .items import Init
 from .items import Instructions
 from .items import InteractionItem
+from .items import MODEL_TOOL_APIS
 from .items import MediaPart
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import ToolCall
@@ -281,6 +287,8 @@ __all__ = [
     "META_RESPONSES_API_URL",
     "GEMINI_INTERACTIONS_API_URL",
     "GEMINI_LEGACY_API_URL",
+    "GOOGLE_SEARCH_TYPES",
+    "GeminiGoogleSearch",
     "GeminiInteractionsEndpoint",
     "GeminiInteractionsModel",
     "GeminiLegacyEndpoint",
@@ -300,6 +308,10 @@ __all__ = [
     "ModelSample",
     "ModelSampleBoundary",
     "ModelSpec",
+    "ModelToolCall",
+    "ModelToolResult",
+    "MODEL_TOOL_APIS",
+    "ExperimentalCitation",
     "ModelThinkingBindingError",
     "ModelTimeoutError",
     "ModelTimeouts",

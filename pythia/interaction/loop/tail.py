@@ -19,6 +19,8 @@ from ..items import Instructions
 from ..items import Message
 from ..items import ModelFailure
 from ..items import ModelSampleBoundary
+from ..items import ModelToolCall
+from ..items import ModelToolResult
 from ..items import OpaqueCompaction
 from ..items import Reasoning
 from ..items import SampleMetadata
@@ -80,7 +82,17 @@ class TurnTail:
         saved, so it never counts.
         """
         item = self.item
-        if isinstance(item, (ToolResult, ModelFailure, OpaqueCompaction, Reasoning)):
+        if isinstance(
+            item,
+            (
+                ToolResult,
+                ModelFailure,
+                OpaqueCompaction,
+                Reasoning,
+                ModelToolCall,
+                ModelToolResult,
+            ),
+        ):
             return True
         if isinstance(item, Message):
             return item.role != "assistant" or not item.content_text.strip()

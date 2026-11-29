@@ -28,6 +28,7 @@ from .context import InteractionContext
 from .items import CompactionMetadata
 from .items import ContentPart
 from .items import ContextPrefix
+from .items import ExperimentalCitation
 from .items import Init
 from .items import Instructions
 from .items import InteractionItem
@@ -35,6 +36,8 @@ from .items import MediaPart
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import ToolCall
@@ -79,6 +82,8 @@ _ITEM_TYPES = {
     Reasoning: "reasoning",
     ToolCall: "tool_call",
     ToolResult: "tool_result",
+    ModelToolCall: "model_tool_call",
+    ModelToolResult: "model_tool_result",
     UserToolCall: "user_tool_call",
     UserToolResult: "user_tool_result",
     ModelSampleBoundary: "model_sample_boundary",
@@ -121,6 +126,17 @@ def _content_part_to_dict(part: ContentPart) -> Dict[str, Any]:
     raise SaveError(f"cannot encode content part type {type(part).__name__}")
 
 
+def _citation_to_dict(citation: ExperimentalCitation) -> Dict[str, Any]:
+    encoded: Dict[str, Any] = {"start": citation.start, "end": citation.end}
+    if citation.url is not None:
+        encoded["url"] = citation.url
+    if citation.title is not None:
+        encoded["title"] = citation.title
+    if citation.cited_text is not None:
+        encoded["cited_text"] = citation.cited_text
+    return encoded
+
+
 def interaction_item_to_dict(item: InteractionItem) -> Dict[str, Any]:
     """Encode an interaction item as a JSON-compatible dictionary."""
     encoded: Dict[str, Any] = {"type": _item_type_name(item)}
@@ -148,6 +164,11 @@ def interaction_item_to_dict(item: InteractionItem) -> Dict[str, Any]:
                 role=item.role,
                 content=[_content_part_to_dict(part) for part in item.content],
             )
+        if item.experimental_citations:
+            encoded["experimental_citations"] = [
+                _citation_to_dict(citation)
+                for citation in item.experimental_citations
+            ]
     elif isinstance(item, Init):
         encoded["prefix_id"] = item.prefix_id
         if item.model is not None:
@@ -170,6 +191,25 @@ def interaction_item_to_dict(item: InteractionItem) -> Dict[str, Any]:
             output=item.output,
             success=item.success,
         )
+    elif isinstance(item, ModelToolCall):
+        encoded.update(name=item.name, call_id=item.call_id)
+        if item.arguments_json is not None:
+            encoded["arguments_json"] = item.arguments_json
+        if item.api is not None:
+            encoded["api"] = item.api
+        if item.payload_json is not None:
+            encoded["payload"] = json.loads(item.payload_json)
+    elif isinstance(item, ModelToolResult):
+        encoded.update(call_id=item.call_id)
+        if item.output is not None:
+            encoded["output"] = item.output
+        encoded["success"] = item.success
+        if item.name is not None:
+            encoded["name"] = item.name
+        if item.api is not None:
+            encoded["api"] = item.api
+        if item.payload_json is not None:
+            encoded["payload"] = json.loads(item.payload_json)
     elif isinstance(item, OpaqueCompaction):
         encoded.update(payload=item.payload, protocol=item.protocol)
     elif isinstance(item, ContextPrefix):
@@ -415,14 +455,54 @@ def interaction_item_from_dict(value: Any) -> InteractionItem:
     if item_type == "message":
         role = _require_string(mapping.get("role"), "message.role")
         raw_content = mapping.get("content")
+        raw_citations = mapping.get("experimental_citations")
+        citations: Tuple[ExperimentalCitation, ...] = ()
+        if raw_citations is not None:
+            if not isinstance(raw_citations, list):
+                raise SaveError("message.experimental_citations must be a list")
+            decoded_citations: List[ExperimentalCitation] = []
+            for index, raw_citation in enumerate(raw_citations):
+                if not isinstance(raw_citation, Mapping):
+                    raise SaveError(
+                        f"message.experimental_citations[{index}] must be an object"
+                    )
+                try:
+                    decoded_citations.append(
+                        ExperimentalCitation(
+                            start=raw_citation.get("start"),
+                            end=raw_citation.get("end"),
+                            url=_optional_string(
+                                raw_citation,
+                                "url",
+                                f"message.experimental_citations[{index}].url",
+                            ),
+                            title=_optional_string(
+                                raw_citation,
+                                "title",
+                                f"message.experimental_citations[{index}].title",
+                            ),
+                            cited_text=_optional_string(
+                                raw_citation,
+                                "cited_text",
+                                f"message.experimental_citations[{index}].cited_text",
+                            ),
+                        )
+                    )
+                except (TypeError, ValueError) as exc:
+                    raise SaveError(
+                        f"message.experimental_citations[{index}]: {exc}"
+                    ) from exc
+            citations = tuple(decoded_citations)
         if isinstance(raw_content, list):
             return Message(
                 role=role,
                 content=_message_content_parts(raw_content),
+                experimental_citations=citations,
             )
         return Message(
             role=role,
             content=_require_content(mapping, "message"),
+            experimental_citations=citations,
         )
     if item_type in {"init", "session_init"}:
         return Init(
@@ -476,6 +556,56 @@ def interaction_item_from_dict(value: Any) -> InteractionItem:
                 "tool_result.output",
             ),
             success=success,
+        )
+    if item_type == "model_tool_call":
+        raw_payload = mapping.get("payload")
+        payload_json: Optional[str] = None
+        if raw_payload is not None:
+            if not isinstance(raw_payload, Mapping):
+                raise SaveError("model_tool_call.payload must be an object")
+            try:
+                payload_json = json.dumps(
+                    dict(raw_payload),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+            except (TypeError, ValueError) as exc:
+                raise SaveError(f"model_tool_call.payload: {exc}") from exc
+        return ModelToolCall(
+            name=_require_string(mapping.get("name"), "model_tool_call.name"),
+            call_id=_require_string(mapping.get("call_id"), "model_tool_call.call_id"),
+            arguments_json=_optional_string(
+                mapping, "arguments_json", "model_tool_call.arguments_json",
+            ),
+            api=_optional_string(mapping, "api", "model_tool_call.api"),
+            payload_json=payload_json,
+        )
+    if item_type == "model_tool_result":
+        success = mapping.get("success", True)
+        if not isinstance(success, bool):
+            raise SaveError("model_tool_result.success must be a boolean")
+        raw_payload = mapping.get("payload")
+        payload_json = None
+        if raw_payload is not None:
+            if not isinstance(raw_payload, Mapping):
+                raise SaveError("model_tool_result.payload must be an object")
+            try:
+                payload_json = json.dumps(
+                    dict(raw_payload),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                )
+            except (TypeError, ValueError) as exc:
+                raise SaveError(f"model_tool_result.payload: {exc}") from exc
+        return ModelToolResult(
+            call_id=_require_string(mapping.get("call_id"), "model_tool_result.call_id"),
+            output=_optional_string(mapping, "output", "model_tool_result.output"),
+            success=success,
+            name=_optional_string(mapping, "name", "model_tool_result.name"),
+            api=_optional_string(mapping, "api", "model_tool_result.api"),
+            payload_json=payload_json,
         )
     if item_type == "opaque_compaction":
         # Existing save files stored only Responses encrypted content.
@@ -1260,12 +1390,27 @@ def _untraced(record: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in record.items() if key != "tokens"}
 
 
+def _has_model_tool_payload(record: object) -> bool:
+    """Whether a record is a model tool item carrying a raw provider payload,
+    which a public log leaves out (signatures, encrypted blobs, widget HTML)."""
+    return (
+        isinstance(record, dict)
+        and record.get("type") in {"model_tool_call", "model_tool_result"}
+        and "payload" in record
+    )
+
+
+def _without_payload(record: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: value for key, value in record.items() if key != "payload"}
+
+
 def _public_line(line: bytes, reasoning: str = "nil", thinking: bool = False) -> bytes:
     """A full log's line, without its newline, as its public log has it."""
-    # Only a line that names one of these types, or a token trace, can
-    # change: skip parsing the others.
+    # Only a line that names one of these types, a token trace, or a model-tool
+    # payload can change: skip parsing the others.
     if (b'"reasoning"' in line or b'"context_prefix"' in line or b'"tokens"' in line
-            or b'"model_failure"' in line):
+            or b'"model_failure"' in line or b'"model_tool_call"' in line
+            or b'"model_tool_result"' in line):
         try:
             value = json.loads(line)
         except ValueError:
@@ -1278,6 +1423,8 @@ def _public_line(line: bytes, reasoning: str = "nil", thinking: bool = False) ->
                 return NIL_LINE if shown is None else _record_line(shown)
             if _traced(value):
                 return _record_line(_untraced(value))
+            if _has_model_tool_payload(value):
+                return _record_line(_without_payload(value))
             items = value.get("prefix_items")
             if value.get("type") == "context_prefix" and isinstance(items, list):
                 kept, changed = [], False
@@ -1290,6 +1437,9 @@ def _public_line(line: bytes, reasoning: str = "nil", thinking: bool = False) ->
                     elif _traced(nested):
                         changed = True
                         kept.append(_untraced(nested))
+                    elif _has_model_tool_payload(nested):
+                        changed = True
+                        kept.append(_without_payload(nested))
                     else:
                         kept.append(nested)
                 if changed:
@@ -1346,10 +1496,14 @@ def public_log_line(item: InteractionItem, reasoning: str = "nil", *,
         return NIL_LINE if message is None else _encode_items((message,))
     if isinstance(item, SampleMetadata) and item.tokens is not None:
         return _encode_items((replace(item, tokens=None),))
+    if isinstance(item, (ModelToolCall, ModelToolResult)) and item.payload_json is not None:
+        return _encode_items((replace(item, payload_json=None),))
     line = _encode_items((item,))
     if isinstance(item, ContextPrefix) and any(
             isinstance(nested, Reasoning)
             or isinstance(nested, SampleMetadata) and nested.tokens is not None
+            or (isinstance(nested, (ModelToolCall, ModelToolResult))
+                and nested.payload_json is not None)
             for nested in item.prefix_items):
         return _public_line(line[:-1], reasoning, thinking)
     return line

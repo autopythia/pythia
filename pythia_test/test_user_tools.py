@@ -1488,7 +1488,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools, ())
         # Pi summaries inherit the turn's request timeout.
         self.assertEqual(params, SampleParams(
-            max_output_tokens=512, enable_auto_compaction=False,
+            max_output_tokens=512, enable_auto_compaction=False, enable_model_tools=False,
             request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
         ))
         prompt = request.model_items()[-1].content

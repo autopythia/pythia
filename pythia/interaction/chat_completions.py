@@ -47,6 +47,8 @@ from .items import InteractionItem
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import ToolCall
@@ -273,6 +275,10 @@ def _encode_context_messages(
                     "content": item.output,
                 }
             )
+            continue
+
+        if isinstance(item, (ModelToolCall, ModelToolResult)):
+            # Provider-executed model tool steps are not replayed here.
             continue
 
         if isinstance(item, OpaqueCompaction):

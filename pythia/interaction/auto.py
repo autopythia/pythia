@@ -56,9 +56,9 @@ from .items import Init, Instructions, Message, ToolResult, Tools, UserInteracti
 from .items import UserToolResult
 from .media import AttachmentError, join_user_messages, parse_user_prompt, require_media_api
 from .model_config import build_model
-from .model_config import CHAT_COMPLETIONS_FIELDS, CLAUDE_RELAY_FIELDS, HTTP_FIELDS
+from .model_config import CHAT_COMPLETIONS_FIELDS, CLAUDE_RELAY_FIELDS, GEMINI_INTERACTIONS_FIELDS, HTTP_FIELDS
 from .model_config import ERROR_RETRY_OPTION_FIELDS
-from .model_config import MESSAGES_FIELDS, relay_endpoint
+from .model_config import MESSAGES_FIELDS, google_search_warning, relay_endpoint
 from .model import close_model
 from .model_config import frontend_catalog, render_model_catalog
 from .model_catalog import BUILTIN_MODEL_CATALOG
@@ -550,6 +550,7 @@ class _Session:
         self._http_options = dict(getattr(settings, "http_options", {}))
         self._error_retry_options = dict(getattr(settings, "error_retry_options", {}))
         self._chat_completions_options = dict(getattr(settings, "chat_completions_options", {}))
+        self._gemini_interactions_options = dict(getattr(settings, "gemini_interactions_options", {}))
         self._models = {}
         self._model_lock = threading.Lock()
         self.sources = dict(getattr(settings, "sources", {}))
@@ -590,6 +591,13 @@ class _Session:
             # and the other roles ignore it.
             self.bindings = {i: (replace(b, endpoint=replace(b.endpoint, token_trace=trace))
                                  if b.api == "chat-completions" else b)
+                             for i, b in self.bindings.items()}
+        google_search = self._gemini_interactions_options.get("endpoint_google_search")
+        if google_search is not None:
+            # Launch-only too: every Gemini Interactions role's endpoint takes it,
+            # and the other roles ignore it.
+            self.bindings = {i: (replace(b, endpoint=replace(b.endpoint, google_search=google_search))
+                                 if b.api == "gemini-interactions" else b)
                              for i, b in self.bindings.items()}
         self.names = {i: self.settings[i]["name"] for i in self.roles}
         self._model_factory, self._environment_factory = model_factory, environment_factory
@@ -825,21 +833,27 @@ class _Session:
         Main has them, and the worker with the experimental worker/board; the
         watcher never does.
         """
+        lines = []
         if not self._enable_default_tools:
-            return ("Note: default model tools are disabled.",)
-        tooled = [i for i in self.roles if i != -1]
-        lines = ["Warning: local tools are unsandboxed; use a trusted model and workspace."]
-        unrestricted = [i for i in tooled if self.settings[i]["enable_workspace"] is False]
-        if unrestricted:
-            lines.append(f"Warning: workspace path restrictions are disabled for "
-                         f"{self._role_list(unrestricted)}; exec_command workdir and "
-                         f"apply_patch paths may resolve outside "
-                         f"{'its' if len(unrestricted) == 1 else 'their'} cwd.")
-        relay = [i for i in tooled if self.bindings[i].api == "claude-relay"]
-        if relay:
-            lines.append(f"Warning: {self._role_list(relay)} "
-                         f"{'runs' if len(relay) == 1 else 'run'} Claude Relay host tools as "
-                         "the Pythia user, outside the Claude sandbox.")
+            lines.append("Note: default model tools are disabled.")
+        else:
+            tooled = [i for i in self.roles if i != -1]
+            lines.append("Warning: local tools are unsandboxed; use a trusted model and workspace.")
+            unrestricted = [i for i in tooled if self.settings[i]["enable_workspace"] is False]
+            if unrestricted:
+                lines.append(f"Warning: workspace path restrictions are disabled for "
+                             f"{self._role_list(unrestricted)}; exec_command workdir and "
+                             f"apply_patch paths may resolve outside "
+                             f"{'its' if len(unrestricted) == 1 else 'their'} cwd.")
+            relay = [i for i in tooled if self.bindings[i].api == "claude-relay"]
+            if relay:
+                lines.append(f"Warning: {self._role_list(relay)} "
+                             f"{'runs' if len(relay) == 1 else 'run'} Claude Relay host tools as "
+                             "the Pythia user, outside the Claude sandbox.")
+        search_roles = [i for i in self.roles if self.bindings[i].endpoint.google_search]
+        if search_roles:
+            has_local = self._enable_default_tools and any(i != -1 for i in search_roles)
+            lines.append(google_search_warning(local_tools=has_local))
         return tuple(lines)
 
     def _coldstart_reason(self, index, environment):
@@ -2166,6 +2180,9 @@ def main(argv=None):
         settings.chat_completions_options = {name: getattr(args, name)
                                              for name in CHAT_COMPLETIONS_FIELDS
                                              if getattr(args, name, None) is not None}
+        settings.gemini_interactions_options = {name: getattr(args, name)
+                                                for name in GEMINI_INTERACTIONS_FIELDS
+                                                if getattr(args, name, None) is not None}
         if args.print_config:
             for index in roles:
                 binding = namespace(settings[index], catalog).model_binding

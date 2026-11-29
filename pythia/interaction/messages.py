@@ -41,6 +41,8 @@ from .items import MediaPart
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import ToolCall
@@ -443,6 +445,10 @@ def _encode_context(
                     "is_error": not item.success,
                 },
             )
+            continue
+
+        if isinstance(item, (ModelToolCall, ModelToolResult)):
+            # Foreign-API provider-executed steps are not replayed here.
             continue
 
         if isinstance(item, OpaqueCompaction):

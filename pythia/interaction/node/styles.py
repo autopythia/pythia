@@ -58,7 +58,8 @@ BUILT_IN: Tuple[Style, ...] = (
           parent="log-dark"),
     Style("chat", "Chat", "the conversation first; tool calls, results, reasoning and "
           "checkpoints folded",
-          fold=frozenset(("tool_call", "tool_result", "reasoning", "context_prefix",
+          fold=frozenset(("tool_call", "tool_result", "model_tool_call",
+                          "model_tool_result", "reasoning", "context_prefix",
                           "context_compaction"))),
 )
 

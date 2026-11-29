@@ -46,6 +46,9 @@ def _debug_entry(binding):
             # The User-Agent header; None means the default, _http.USER_AGENT.
             # Added without a version change, likewise.
             "user_agent": binding.endpoint.user_agent,
+            # Gemini Interactions Google Search grounding; None/False means off.
+            # Added without a version change, likewise.
+            "google_search": binding.endpoint.google_search,
         },
         "limits": {
             name: getattr(binding.limits, name)

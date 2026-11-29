@@ -91,6 +91,23 @@ ERROR_RETRY_OPTION_FIELDS = tuple("endpoint_" + name for name in ERROR_RETRY_FIE
                                   if name != "rate_limit_error_retries")
 # Likewise; auto gives them to its Chat Completions roles.
 CHAT_COMPLETIONS_FIELDS = ("endpoint_token_trace",)
+# Likewise; auto gives them to its Gemini Interactions roles.
+GEMINI_INTERACTIONS_FIELDS = ("endpoint_google_search",)
+
+
+def google_search_warning(*, local_tools: bool) -> str:
+    """Startup warning when Gemini Interactions Google Search grounding is enabled."""
+    if local_tools:
+        return (
+            "Warning: Gemini Google Search grounding is enabled. Untrusted web "
+            "results can steer a model that runs unsandboxed local tools, search "
+            "queries leave the host, and searches are billed per query (retries "
+            "re-run searches)."
+        )
+    return (
+        "Warning: Gemini Google Search grounding is enabled. Search queries leave "
+        "the host, and searches are billed per query (retries re-run searches)."
+    )
 
 
 def _user_agent_argument(text: str):
@@ -331,6 +348,8 @@ def render_model_catalog(catalog):
         if spec.endpoint.user_agent is not None:
             # Quoted, as the value may hold commas and spaces.
             caching += f", user_agent={json.dumps(spec.endpoint.user_agent)}"
+        if spec.endpoint.google_search is not None:
+            caching += f", google_search={str(spec.endpoint.google_search).lower()}"
         lines.append(f"{spec.name}{aliases}: api={spec.endpoint.api}, model={spec.endpoint.model}, "
                      f"url={spec.endpoint.url}, auth={spec.endpoint.auth}{caching}, "
                      f"source={origin}{settings}")
@@ -478,6 +497,16 @@ def add_endpoint_arguments(parser, *, auto=False):
                "Claude Relay, whose native CLI sends its own")
               + f"; launch-only (default: the model catalog's endpoint.user_agent, else "
                 f"{USER_AGENT})"))
+    parser.add_argument(
+        "--endpoint-google-search",
+        nargs="?",
+        const=True,
+        type=_boolean_argument,
+        default=argparse.SUPPRESS,
+        metavar="{False,True}",
+        help=("Gemini Interactions API-side Google Search grounding; bare flag means True; "
+              "untrusted web results and per-query billing apply; launch-only "
+              "(default: the model catalog's endpoint.google_search, else False)"))
     if not auto:
         parser.add_argument("--endpoint-api-key", dest="api_key", default=None,
                             help="supplied credential; prefer an env:NAME reference")
@@ -664,6 +693,7 @@ def build_model(
                 f"--model is required with --endpoint-api {args.model_api}"
             )
         if args.model_api == "gemini-interactions":
+            from .gemini_interactions import GeminiGoogleSearch
             from .gemini_interactions import GeminiInteractionsEndpoint as endpoint_type
             from .gemini_interactions import GeminiInteractionsModel as model_type
             oauth_login = binding.endpoint.auth == "gemini-oauth-login"
@@ -671,6 +701,7 @@ def build_model(
                 binding=binding,
                 api_key=None if oauth_login else _endpoint_api_key(args, binding),
                 request_timeout_seconds=request_timeout_seconds,
+                model_tools=(GeminiGoogleSearch(),) if binding.endpoint.google_search else (),
             )
             return model_type(endpoint, opener=opener, auth_opener=auth_opener)
         else:

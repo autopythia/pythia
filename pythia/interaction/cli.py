@@ -136,6 +136,7 @@ from .model_config import DEFAULT_SAVE_PREFIX
 from .model_config import _boolean_argument
 from .model_config import build_model
 from .model_config import build_parser
+from .model_config import google_search_warning
 from .model_config import initial_model_name
 from .model_config import resolve_save_path
 from .model_config import supports_account_services
@@ -4123,6 +4124,9 @@ def _startup_notices(state, args, save, config=None):
     else:
         state.notice("Note: default model tools are disabled; user commands remain available."
                      if not state.headless else "Note: default model tools are disabled.")
+    binding = getattr(args, "model_binding", None)
+    if binding is not None and binding.endpoint.google_search:
+        state.notice(google_search_warning(local_tools=bool(args.enable_default_tools)))
     if state.icron is not None:
         state.notice("icron: main can schedule work and run Python in this process, "
                      "unsandboxed, with the icron tool"

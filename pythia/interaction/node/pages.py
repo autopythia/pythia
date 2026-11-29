@@ -455,6 +455,40 @@ def call_gist(record: dict) -> str:
     return _first_line(raw) if parsed is None else _json(parsed)
 
 
+def _google_search_queries(parsed: object) -> Optional[str]:
+    if not isinstance(parsed, dict):
+        return None
+    queries = parsed.get("queries")
+    if isinstance(queries, list):
+        shown = [q.strip() for q in queries if isinstance(q, str) and q.strip()]
+        if shown:
+            return "; ".join(shown)
+    query = parsed.get("query")
+    if isinstance(query, str) and query.strip():
+        return query.strip()
+    return None
+
+
+def model_call_gist(record: dict) -> str:
+    name = record.get("name")
+    arguments = record.get("arguments_json")
+    if not isinstance(arguments, str) or not arguments.strip():
+        return ""
+    parsed = _loads(arguments)
+    if name == "google_search":
+        queries = _google_search_queries(parsed)
+        if queries:
+            return queries
+    return call_gist(record)
+
+
+def model_result_gist(record: dict) -> str:
+    output = record.get("output")
+    if not isinstance(output, str) or not output.strip():
+        return "ok" if record.get("success", True) else "error"
+    return result_gist(record)
+
+
 def result_gist(record: dict) -> str:
     """A tool result's line: a command's exit and its output's length, else the output's
     first line."""
@@ -519,6 +553,8 @@ def _nested(gist: Callable[[dict], str], name: str) -> Callable[[dict], str]:
 _GISTS: Dict[str, Callable[[dict], str]] = {
     "tool_call": call_gist,
     "tool_result": result_gist,
+    "model_tool_call": model_call_gist,
+    "model_tool_result": model_result_gist,
     "user_tool_call": _nested(call_gist, "call"),
     "user_tool_result": _nested(result_gist, "result"),
     "reasoning": reasoning_gist,
@@ -802,6 +838,36 @@ class Renderer:
                 parts.append(Line("[image] " + describe_source(part.get("source_uri"))))
             elif part is not None:
                 parts.append(Block(_json(part, indent=2)))
+        raw_citations = record.get("experimental_citations")
+        if isinstance(raw_citations, list) and raw_citations:
+            seen = set()
+            source_lines: List[str] = ["Sources:"]
+            links: List[Tuple[int, int, str]] = []
+            offset = len("Sources:\n")
+            for raw_citation in raw_citations:
+                if not isinstance(raw_citation, dict):
+                    continue
+                title = raw_citation.get("title")
+                url = raw_citation.get("url")
+                title_str = title.strip() if isinstance(title, str) and title.strip() else None
+                url_str = url.strip() if isinstance(url, str) and url.strip() else None
+                if title_str is None and url_str is None:
+                    continue
+                key = (title_str, url_str)
+                if key in seen:
+                    continue
+                seen.add(key)
+                idx = len(source_lines)
+                prefix = f"[{idx}] "
+                shown_text = title_str or url_str
+                assert shown_text is not None
+                line = prefix + shown_text
+                if url_str and url_str.startswith(("http://", "https://")):
+                    links.append((offset + len(prefix), offset + len(line), url_str))
+                source_lines.append(line)
+                offset += len(line) + 1
+            if len(source_lines) > 1:
+                parts.append(Block("\n".join(source_lines), links=tuple(links)))
         css = role if role in ("user", "assistant") else ""
         return css, f"[{role}]", None, tuple(parts)
 
@@ -882,6 +948,30 @@ class Renderer:
     def _user_tool_result(self, record: dict):
         result = record.get("result")
         return self._tool_result(result if isinstance(result, dict) else {}, user=True)
+
+    def _model_tool_call(self, record: dict):
+        name = record.get("name") if isinstance(record.get("name"), str) else "?"
+        call_id = record.get("call_id") if isinstance(record.get("call_id"), str) else ""
+        label = f"[model-tool-call] {name}"
+        arguments = record.get("arguments_json")
+        if not isinstance(arguments, str) or not arguments.strip():
+            return "tool", label, call_id, ()
+        parsed = _loads(arguments)
+        if name == "google_search":
+            queries = _google_search_queries(parsed)
+            if queries:
+                return "tool", label, call_id, (Block(f"queries: {queries}"),)
+        return "tool", label, call_id, (Block(_arguments(parsed, arguments)),)
+
+    def _model_tool_result(self, record: dict):
+        call_id = record.get("call_id") if isinstance(record.get("call_id"), str) else ""
+        name = record.get("name") if isinstance(record.get("name"), str) and record.get("name").strip() else "model_tool"
+        status = "ok" if record.get("success", True) else "error"
+        label = f"[model-tool-ret] {name} [{status}]"
+        output = record.get("output")
+        text = output if isinstance(output, str) else ""
+        body = (Block(text),) if text.strip() else ()
+        return ("tool" if status == "ok" else "tool err"), label, call_id, body
 
     def _sample_metadata(self, record: dict):
         usage = _usage(record.get("usage"))
@@ -1002,6 +1092,8 @@ _RENDERERS: Dict[str, Callable] = {
     "reasoning": Renderer._reasoning,
     "tool_call": Renderer._tool_call,
     "tool_result": Renderer._tool_result,
+    "model_tool_call": Renderer._model_tool_call,
+    "model_tool_result": Renderer._model_tool_result,
     "user_tool_call": Renderer._user_tool_call,
     "user_tool_result": Renderer._user_tool_result,
     "sample_metadata": Renderer._sample_metadata,

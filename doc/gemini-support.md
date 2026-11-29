@@ -70,6 +70,32 @@ Other Gemini models need `--endpoint-api`, for example
   stays in the context for later requests, as the API requires.
 - **Images** aren't enabled for Gemini in the frontends yet.
 
+## Google Search
+
+The `gemini-interactions` adapter supports Google's API-side `google_search`
+grounding tool, opt-in and off by default:
+
+```sh
+python3 -m pythia.interaction.cli --model gemini-4-hydrogen --endpoint-google-search
+```
+
+It can also be configured per entry in `model-catalog.ini` with
+`endpoint.google_search = true` (or `false` / `null`); `--endpoint-google-search`
+is launch-only and overrides the catalog.
+
+- **Tool combinations & stateless replay.** `google_search` can run alongside
+  Pythia's local function tools on `/v1/interactions`. Returned
+  `google_search_call` and `google_search_result` steps are recorded as
+  `ModelToolCall` / `ModelToolResult` items with their verbatim wire payload
+  kept in the private log (`PREFIX._private/context.jsonl`) for stateless
+  replay and stripped from the public save log (`PREFIX.jsonl`).
+- **Citations.** Grounded `url_citation` annotations on `model_output` text
+  are converted from UTF-8 byte offsets to Unicode character spans and stored
+  on `Message.experimental_citations`, displayed as a `Sources:` list.
+- **Security & cost.** Search results are untrusted web content, search queries
+  leave the host, and Gemini 3+ bills per unique non-empty search query (retries
+  re-run searches). Frontends print a startup warning whenever enabled.
+
 ## Metadata and policy
 
 Google's model pages, checked on 2026-11-27, give Hydrogen, Neon, and Carbon
@@ -80,4 +106,4 @@ request that doesn't stream, as Pythia's don't. The presets compact at
 informational and policy values, and none is sent as a request parameter.
 
 Where Google's documentation and the API disagree, the code says so in
-comments that start `NB 20261127`.
+comments that start `NB 20261127` or `NB 20261129`.

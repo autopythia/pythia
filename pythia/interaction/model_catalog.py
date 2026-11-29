@@ -419,6 +419,9 @@ class EndpointSpec:
     # The User-Agent header's whole value (validate_user_agent), for HTTP APIs;
     # None is the default, _http.USER_AGENT. Not part of the connection identity.
     user_agent: Optional[str] = None
+    # Gemini Interactions only: whether API-side Google Search grounding is
+    # enabled (None/False is off). Not part of the connection identity.
+    google_search: Optional[bool] = None
 
     def __post_init__(self):
         object.__setattr__(self, "api", _normalize_profile(self.api))
@@ -465,6 +468,11 @@ class EndpointSpec:
             # The native CLI makes the requests, with its own.
             if self.api == "claude-relay":
                 raise ValueError("endpoint.user_agent does not apply to Claude Relay")
+        if self.google_search is not None:
+            if not isinstance(self.google_search, bool):
+                raise ValueError("endpoint.google_search must be true or false")
+            if self.api != "gemini-interactions":
+                raise ValueError("endpoint.google_search requires the Gemini Interactions API")
 
     @property
     def environment_variable(self):
@@ -1536,7 +1544,8 @@ class ModelCatalog:
              endpoint_prompt_caching=None, endpoint_error_retries=None,
              endpoint_rate_limit_error_retries=None, endpoint_timeout_error_retries=None,
              endpoint_refusal_error_retries=None, endpoint_auth_error_retries=None,
-             endpoint_token_trace=None, endpoint_user_agent=None):
+             endpoint_token_trace=None, endpoint_user_agent=None,
+             endpoint_google_search=None):
         if name is not None:
             if not isinstance(name, str):
                 raise TypeError("model name must be a string or None")
@@ -1587,6 +1596,12 @@ class ModelCatalog:
                                  "claude-relay")
             changes["user_agent"] = validate_user_agent(
                 endpoint_user_agent, "--endpoint-user-agent")
+        if endpoint_google_search is not None:
+            if not isinstance(endpoint_google_search, bool):
+                raise ValueError("--endpoint-google-search must be True or False")
+            if endpoint.api != "gemini-interactions":
+                raise ValueError("--endpoint-google-search requires --endpoint-api gemini-interactions")
+            changes["google_search"] = endpoint_google_search
         endpoint = replace(endpoint, **changes)
         binding = ModelBinding(
             name, endpoint, spec,
@@ -1631,6 +1646,7 @@ def binding_from_namespace(args, catalog=None):
            for name in ERROR_RETRY_FIELDS},
         endpoint_token_trace=getattr(args, "endpoint_token_trace", None),
         endpoint_user_agent=getattr(args, "endpoint_user_agent", None),
+        endpoint_google_search=getattr(args, "endpoint_google_search", None),
         extra_sample_params=getattr(args, "extra_sample_params", None),
     )
     if inferred_supplied and binding.api == "codex" and (

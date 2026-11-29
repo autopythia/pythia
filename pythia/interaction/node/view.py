@@ -314,14 +314,14 @@ def summary(context: Context, first: int, last: int) -> str:
         kind = index.kind(first + offset)[0]
         if hidden(kind):
             continue
-        if kind in ("tool_call", "user_tool_call"):
+        if kind in ("tool_call", "user_tool_call", "model_tool_call"):
             record = parse(raw)
             call = record.get("call") if kind == "user_tool_call" else record
             name = call.get("name") if isinstance(call, dict) else None
             named = isinstance(name, str) and name.strip()
             name = safe_text(_one_line(name)) if named else "a tool"
             calls[name] = calls.get(name, 0) + 1
-        elif kind in ("tool_result", "user_tool_result"):
+        elif kind in ("tool_result", "user_tool_result", "model_tool_result"):
             results += 1
         elif kind == "reasoning":
             reasoning += 1

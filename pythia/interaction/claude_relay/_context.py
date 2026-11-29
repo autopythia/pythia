@@ -10,7 +10,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 
-from ..items import Instructions, Message, Reasoning, ToolCall, ToolResult, OpaqueCompaction
+from ..items import (
+    Instructions,
+    Message,
+    ModelToolCall,
+    ModelToolResult,
+    OpaqueCompaction,
+    Reasoning,
+    ToolCall,
+    ToolResult,
+)
 from ..model import ModelConfigurationError, ModelResponseError
 from ..model_catalog import parse_json_value, thaw_json
 
@@ -43,6 +52,8 @@ def record(item):
         return canonical({'kind': 'call', 'id': item.call_id, 'name': item.name, 'arguments': args})
     if isinstance(item, ToolResult):
         return canonical({'kind': 'result', 'id': item.call_id, 'output': item.output, 'success': item.success})
+    if isinstance(item, (ModelToolCall, ModelToolResult)):
+        return None  # foreign provider-executed model tool steps are not imported
     if isinstance(item, OpaqueCompaction):
         raise ModelConfigurationError('Claude Relay cannot import opaque provider compaction')
     return None  # audit metadata/boundaries/tool snapshots are not model input

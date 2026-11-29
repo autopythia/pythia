@@ -16,6 +16,8 @@ from .items import Instructions
 from .items import InteractionItem
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import ToolCall
 from .items import ToolResult
 from .items import Tools
@@ -91,6 +93,14 @@ def _validate_tool_sequence(
                 results_started = False
             continue
 
+        if isinstance(item, (ModelToolCall, ModelToolResult)):
+            # Provider-executed model tool steps can appear interleaved with
+            # local ToolCalls inside the same model sample (e.g. Gemini parallel
+            # google_search + function_call -> google_search_result), but never
+            # after the sample boundary closes or local ToolResults start.
+            if not pending or (not call_batch_closed and not results_started):
+                continue
+
         if pending:
             call_ids = ", ".join(call.call_id for call in pending.values())
             raise ContextValidationError(
@@ -104,6 +114,37 @@ def _validate_tool_sequence(
             f"context contains unresolved tool calls: {call_ids}"
         )
     return pending_calls
+
+
+def _validate_model_tool_sequence(items: Sequence[InteractionItem]) -> None:
+    seen_call_ids = set()
+    unresolved: dict[str, ModelToolCall] = {}
+    for index, item in enumerate(items):
+        if isinstance(item, ModelToolCall):
+            if item.call_id in seen_call_ids:
+                raise ContextValidationError(
+                    f"duplicate model tool call id at item {index}: {item.call_id!r}"
+                )
+            seen_call_ids.add(item.call_id)
+            unresolved[item.call_id] = item
+            continue
+        if isinstance(item, ModelToolResult):
+            call = unresolved.get(item.call_id)
+            if call is None:
+                raise ContextValidationError(
+                    "model tool result does not match an unresolved model tool "
+                    f"call at item {index}: {item.call_id!r}"
+                )
+            if (
+                call.api is not None
+                and item.api is not None
+                and call.api != item.api
+            ):
+                raise ContextValidationError(
+                    f"model tool result api {item.api!r} does not match call "
+                    f"api {call.api!r} at item {index}: {item.call_id!r}"
+                )
+            del unresolved[item.call_id]
 
 
 def _validate_context_prefix(
@@ -133,6 +174,7 @@ def _validate_context_prefix(
                 "Init"
             )
     _validate_tool_sequence(prefix, allow_pending=False)
+    _validate_model_tool_sequence(prefix)
     return prefix
 
 
@@ -143,12 +185,14 @@ def _project_items(
     for item in items:
         if isinstance(item, ContextPrefix):
             _validate_tool_sequence(active, allow_pending=False)
+            _validate_model_tool_sequence(active)
             active = list(
                 _validate_context_prefix(item.prefix_items)
             )
         else:
             active.append(item)
     _validate_tool_sequence(active, allow_pending=True)
+    _validate_model_tool_sequence(active)
     return tuple(
         i
         for i in active

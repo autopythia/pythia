@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from .gemini_oauth_login import GeminiCredentials
     from .gemini_oauth_login import GeminiFileCredentialSource
 from .items import ContextPrefix
+from .items import ExperimentalCitation
 from .items import Init
 from .items import Instructions
 from .items import InteractionItem
@@ -85,6 +86,8 @@ from .items import MediaPart
 from .items import Message
 from .items import ModelFailure
 from .items import ModelSampleBoundary
+from .items import ModelToolCall
+from .items import ModelToolResult
 from .items import OpaqueCompaction
 from .items import Reasoning
 from .items import SampleMetadata
@@ -128,6 +131,9 @@ _LABEL = "Gemini Interactions"
 # the context already has. Neither has been seen: function_call.id is
 # required, and Gemini's are unique (call_<digits>).
 _MADE_UP_CALL_ID_PREFIX = "gemini_call_"
+_MADE_UP_MODEL_CALL_ID_PREFIX = "gemini_mcall_"
+# Search grounding modes supported by Gemini Interactions' google_search tool.
+GOOGLE_SEARCH_TYPES = ("web_search", "image_search")
 # The generation_config fields that typed SampleParams set: an extension may
 # not set them.
 _TYPED_GENERATION_FIELDS = frozenset((
@@ -148,6 +154,39 @@ _SAFETY_SETTINGS = tuple(
 
 
 @dataclass(frozen=True)
+class GeminiGoogleSearch:
+    """Google-executed search grounding for Gemini Interactions.
+
+    With ``search_types=()`` (default), emits ``{"type": "google_search"}``.
+    Setting ``search_types`` emits ``{"type": "google_search", "search_types": [...]}``.
+    """
+
+    search_types: Tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if isinstance(self.search_types, (str, bytes)):
+            raise TypeError("search_types must be an iterable of strings")
+        types = tuple(self.search_types)
+        seen: Set[str] = set()
+        for index, value in enumerate(types):
+            if not isinstance(value, str) or value not in GOOGLE_SEARCH_TYPES:
+                raise ModelConfigurationError(
+                    f"search_types[{index}] must be one of "
+                    + ", ".join(GOOGLE_SEARCH_TYPES)
+                )
+            if value in seen:
+                raise ModelConfigurationError(f"duplicate Google Search type: {value!r}")
+            seen.add(value)
+        object.__setattr__(self, "search_types", types)
+
+    def request_tool(self) -> Dict[str, Any]:
+        tool: Dict[str, Any] = {"type": "google_search"}
+        if self.search_types:
+            tool["search_types"] = list(self.search_types)
+        return tool
+
+
+@dataclass(frozen=True)
 class GeminiInteractionsEndpoint:
     """A gemini-interactions binding, its credential, and its HTTP timeout.
 
@@ -158,6 +197,7 @@ class GeminiInteractionsEndpoint:
     binding: ModelBinding = field(repr=False)
     api_key: Optional[str] = field(default=None, repr=False)
     request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS
+    model_tools: Tuple[GeminiGoogleSearch, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.binding, ModelBinding):
@@ -186,6 +226,20 @@ class GeminiInteractionsEndpoint:
         except ValueError as exc:
             raise ModelConfigurationError(str(exc)) from None
         object.__setattr__(self, "request_timeout_seconds", timeout)
+        if isinstance(self.model_tools, (str, bytes)):
+            raise TypeError("model_tools must be a sequence of Gemini model tool configs")
+        model_tools = tuple(self.model_tools)
+        seen_types: Set[str] = set()
+        for index, tool in enumerate(model_tools):
+            if not isinstance(tool, GeminiGoogleSearch):
+                raise TypeError(
+                    f"model_tools[{index}] must be GeminiGoogleSearch, got {type(tool).__name__}"
+                )
+            tool_type = tool.request_tool()["type"]
+            if tool_type in seen_types:
+                raise ModelConfigurationError(f"duplicate Gemini model tool: {tool_type!r}")
+            seen_types.add(tool_type)
+        object.__setattr__(self, "model_tools", model_tools)
 
     @property
     def model(self) -> str:
@@ -410,6 +464,14 @@ def _encode_context(
             built.result(item, index)
             continue
 
+        if isinstance(item, (ModelToolCall, ModelToolResult)):
+            if item.api == _PROVIDER and item.payload_json is not None:
+                # Replay verbatim in step order, including interleaved with
+                # function_call steps (probed 2026-11-29). answer=False keeps
+                # retried empty samples dropped together with their thoughts.
+                built.model(json.loads(item.payload_json))
+            continue
+
         if isinstance(item, OpaqueCompaction):
             raise ModelConfigurationError(f"{_LABEL} cannot encode OpaqueCompaction")
 
@@ -557,6 +619,87 @@ def _texts(value: Any, field_name: str) -> List[str]:
     return texts
 
 
+def _utf8_byte_to_char_map(text: str) -> Dict[int, int]:
+    """Map valid UTF-8 byte boundary offsets in ``text`` to Unicode char indices."""
+    offsets: Dict[int, int] = {0: 0}
+    byte_pos = 0
+    for char_index, char in enumerate(text):
+        byte_pos += len(char.encode("utf-8"))
+        offsets[byte_pos] = char_index + 1
+    return offsets
+
+
+def _clean_single_line(value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if not stripped or "\r" in stripped or "\n" in stripped:
+        return None
+    return stripped
+
+
+def _decode_block_citations(
+    block: Mapping,
+    block_text: str,
+    char_offset: int,
+) -> List[ExperimentalCitation]:
+    """Decode ``url_citation`` annotations from a text block, converting UTF-8
+    byte offsets (NB 20261129: proven on non-ASCII/emoji responses) to Unicode
+    character indices. Malformed or non-URL annotations are skipped defensively."""
+    raw_annotations = block.get("annotations")
+    if not isinstance(raw_annotations, list) or not raw_annotations:
+        return []
+    byte_map = _utf8_byte_to_char_map(block_text)
+    citations: List[ExperimentalCitation] = []
+    for annotation in raw_annotations:
+        if not isinstance(annotation, Mapping):
+            continue
+        if annotation.get("type") != "url_citation":
+            continue
+        raw_start = annotation.get("start_index")
+        raw_end = annotation.get("end_index")
+        if raw_start is None:
+            raw_start = 0
+        if (
+            isinstance(raw_start, bool)
+            or not isinstance(raw_start, int)
+            or isinstance(raw_end, bool)
+            or not isinstance(raw_end, int)
+        ):
+            continue
+        start_char = byte_map.get(raw_start)
+        end_char = byte_map.get(raw_end)
+        if start_char is None or end_char is None or end_char < start_char:
+            continue
+        url = _clean_single_line(annotation.get("url"))
+        title = _clean_single_line(annotation.get("title"))
+        if url is None and title is None:
+            continue
+        citations.append(
+            ExperimentalCitation(
+                start=char_offset + start_char,
+                end=char_offset + end_char,
+                url=url,
+                title=title,
+            )
+        )
+    return citations
+
+
+def _decode_model_output(
+    value: Any,
+    field_name: str,
+) -> Tuple[str, Tuple[ExperimentalCitation, ...]]:
+    blocks = _list_value(value, field_name)
+    texts = _texts(blocks, field_name)
+    citations: List[ExperimentalCitation] = []
+    char_offset = 0
+    for block, block_text in zip(blocks, texts):
+        citations.extend(_decode_block_citations(block, block_text, char_offset))
+        char_offset += len(block_text)
+    return "".join(texts), tuple(citations)
+
+
 def _decode_call(step: Mapping, index: int, call_ids: Set[str]) -> ToolCall:
     """A ``function_call`` step's call, with the model's argument order."""
     name = step.get("name")
@@ -584,28 +727,143 @@ def _decode_call(step: Mapping, index: int, call_ids: Set[str]) -> ToolCall:
     return ToolCall(name=name, call_id=call_id, arguments_json=arguments_json)
 
 
-def _decode_steps(steps: Sequence[Any], known_call_ids: AbstractSet[str]) -> List[InteractionItem]:
+def _canonical_step_json(step: Mapping, index: int) -> str:
+    try:
+        return json.dumps(
+            dict(step),
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ModelResponseError(f"steps[{index}] is not JSON-compatible") from exc
+
+
+def _decode_google_search_call(
+    step: Mapping,
+    index: int,
+    model_call_ids: Set[str],
+    unresolved_model_calls: List[Tuple[Optional[str], str]],
+) -> ModelToolCall:
+    arguments = step.get("arguments")
+    arguments_json: Optional[str] = None
+    if arguments is not None:
+        if not isinstance(arguments, Mapping):
+            raise ModelResponseError(f"steps[{index}].arguments must be an object")
+        try:
+            arguments_json = json.dumps(
+                dict(arguments),
+                ensure_ascii=False,
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ModelResponseError(
+                f"steps[{index}].arguments are not JSON-compatible"
+            ) from exc
+    raw_id = step.get("id")
+    valid_raw_id = (
+        raw_id
+        if isinstance(raw_id, str)
+        and raw_id.strip()
+        and "\r" not in raw_id
+        and "\n" not in raw_id
+        else None
+    )
+    if valid_raw_id is None or valid_raw_id in model_call_ids:
+        call_id = _MADE_UP_MODEL_CALL_ID_PREFIX + uuid.uuid4().hex
+    else:
+        call_id = valid_raw_id
+    model_call_ids.add(call_id)
+    unresolved_model_calls.append((valid_raw_id, call_id))
+    return ModelToolCall(
+        name="google_search",
+        call_id=call_id,
+        arguments_json=arguments_json,
+        api=_PROVIDER,
+        payload_json=_canonical_step_json(step, index),
+    )
+
+
+def _decode_google_search_result(
+    step: Mapping,
+    index: int,
+    unresolved_model_calls: List[Tuple[Optional[str], str]],
+) -> ModelToolResult:
+    _list_value(step.get("result"), f"steps[{index}].result")
+    is_error = step.get("is_error", False)
+    if is_error is None:
+        is_error = False
+    if not isinstance(is_error, bool):
+        raise ModelResponseError(f"steps[{index}].is_error must be a boolean")
+    raw_call_id = step.get("call_id")
+    match_index: Optional[int] = None
+    if isinstance(raw_call_id, str) and raw_call_id.strip():
+        for pos, (raw_id, resolved_id) in enumerate(unresolved_model_calls):
+            if raw_id == raw_call_id or resolved_id == raw_call_id:
+                match_index = pos
+                break
+    if match_index is None:
+        for pos, (raw_id, _resolved_id) in enumerate(unresolved_model_calls):
+            if raw_id is None:
+                match_index = pos
+                break
+    if match_index is None:
+        raise ModelResponseError(
+            f"steps[{index}] google_search_result has no matching call"
+        )
+    _, resolved_call_id = unresolved_model_calls.pop(match_index)
+    return ModelToolResult(
+        call_id=resolved_call_id,
+        output=None,
+        success=not is_error,
+        name="google_search",
+        api=_PROVIDER,
+        payload_json=_canonical_step_json(step, index),
+    )
+
+
+def _decode_steps(
+    steps: Sequence[Any],
+    known_call_ids: AbstractSet[str],
+    known_model_call_ids: AbstractSet[str] = frozenset(),
+) -> List[InteractionItem]:
     items: List[InteractionItem] = []
     call_ids: Set[str] = set(known_call_ids)
+    model_call_ids: Set[str] = set(known_model_call_ids)
+    unresolved_model_calls: List[Tuple[Optional[str], str]] = []
     for index, step in enumerate(steps):
         if not isinstance(step, Mapping):
             raise ModelResponseError(f"steps[{index}] must be an object")
         kind = step.get("type")
         if kind == "thought":
             signature = step.get("signature")
-            if not isinstance(signature, str) or not signature:
-                raise ModelResponseError(f"steps[{index}] thought has no signature")
+            if signature is not None and not isinstance(signature, str):
+                raise ModelResponseError(f"steps[{index}] thought signature must be a string")
             summary = _texts(step.get("summary"), f"steps[{index}].summary")
+            # NB 20261129: before a google_search_call, Gemini emits a thought
+            # step with signature="" (moving the signature onto google_search_call).
+            # Allow empty/absent signature when explicitly "" or carrying a summary.
+            if signature is None and not summary:
+                raise ModelResponseError(f"steps[{index}] thought has no signature")
             items.append(Reasoning(
                 content="",
                 summary=tuple(summary),
-                encrypted_content=THOUGHT_ENVELOPE + signature,
+                encrypted_content=THOUGHT_ENVELOPE + signature if signature else None,
             ))
         elif kind == "function_call":
             items.append(_decode_call(step, index, call_ids))
+        elif kind == "google_search_call":
+            items.append(
+                _decode_google_search_call(step, index, model_call_ids, unresolved_model_calls)
+            )
+        elif kind == "google_search_result":
+            items.append(
+                _decode_google_search_result(step, index, unresolved_model_calls)
+            )
         elif kind == "model_output":
-            text = "".join(_texts(step.get("content"), f"steps[{index}].content"))
-            items.append(Message(role="assistant", content=text))
+            text, citations = _decode_model_output(step.get("content"), f"steps[{index}].content")
+            items.append(Message(role="assistant", content=text, experimental_citations=citations))
         else:
             # Server tools' steps, among others: no request asks for them.
             raise ModelResponseError(f"unsupported Gemini step at steps[{index}]: {quoted(kind)}")
@@ -669,6 +927,7 @@ def _failed(payload: Mapping) -> ModelResponseError:
 def _decode_response(
     payload: Any,
     known_call_ids: AbstractSet[str] = frozenset(),
+    known_model_call_ids: AbstractSet[str] = frozenset(),
 ) -> ModelSample:
     if not isinstance(payload, Mapping):
         raise ModelResponseError(f"{_LABEL} response must be an object")
@@ -678,7 +937,11 @@ def _decode_response(
     # NB 20261127: the API reference marks steps required, but an incomplete
     # interaction (max_output_tokens reached while thinking) came without
     # them. Missing steps are none.
-    items = _decode_steps(_list_value(payload.get("steps"), "steps"), known_call_ids)
+    items = _decode_steps(
+        _list_value(payload.get("steps"), "steps"),
+        known_call_ids,
+        known_model_call_ids,
+    )
     calls = any(isinstance(item, ToolCall) for item in items)
 
     if status == "completed":
@@ -822,7 +1085,13 @@ class GeminiInteractionsModel:
         if system:
             payload["system_instruction"] = "\n\n".join(system)
         declarations = _encode_tools(tools)
-        if declarations is not None:
+        use_model_tools = bool(self.endpoint.model_tools) and (
+            sample_params is None or sample_params.enable_model_tools is not False
+        )
+        if use_model_tools:
+            declarations = list(declarations or ())
+            declarations.extend(tool.request_tool() for tool in self.endpoint.model_tools)
+        if declarations:
             # Sent with every request: the API keeps no tools between them.
             payload["tools"] = declarations
         generation_config = _generation_config(
@@ -853,6 +1122,7 @@ class GeminiInteractionsModel:
         attempts: int,
         recovery: Tuple[str, ...],
         known_call_ids: AbstractSet[str],
+        known_model_call_ids: AbstractSet[str] = frozenset(),
     ) -> ModelSample:
         """A successful response's body as a sample; ModelResponseError if it
         isn't one, or a ModelRefusal, with its failure."""
@@ -866,7 +1136,7 @@ class GeminiInteractionsModel:
         except json.JSONDecodeError as exc:
             raise ModelResponseError("response is not valid JSON") from exc
         try:
-            return _decode_response(decoded, known_call_ids)
+            return _decode_response(decoded, known_call_ids, known_model_call_ids)
         except ModelRefusal as exc:
             exc.failure = ModelFailure(
                 category="refusal",
@@ -1018,8 +1288,12 @@ class GeminiInteractionsModel:
             raise TypeError("sample_params must be SampleParams or None")
         payload = self._build_request_payload(context, tools, sample_params)
         # The calls' IDs so far: a new call can't take one (_decode_call).
+        model_items = context.model_items()
         known_call_ids = frozenset(
-            item.call_id for item in context.model_items() if isinstance(item, ToolCall)
+            item.call_id for item in model_items if isinstance(item, ToolCall)
+        )
+        known_model_call_ids = frozenset(
+            item.call_id for item in model_items if isinstance(item, ModelToolCall)
         )
         try:
             request_data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -1166,7 +1440,13 @@ class GeminiInteractionsModel:
                     raise self._failure(status, detail, info, attempts, recovery,
                                         response_headers)
                 try:
-                    sample = self._decode(raw, attempts, tuple(recovery), known_call_ids)
+                    sample = self._decode(
+                        raw,
+                        attempts,
+                        tuple(recovery),
+                        known_call_ids,
+                        known_model_call_ids,
+                    )
                 except ModelResponseError as exc:
                     # Nothing of it is kept: the turn loop may sample again.
                     _invalid_response(exc, label=_LABEL, provider=_PROVIDER,
@@ -1219,6 +1499,8 @@ class GeminiInteractionsModel:
 
 
 __all__ = [
+    "GOOGLE_SEARCH_TYPES",
+    "GeminiGoogleSearch",
     "GeminiInteractionsEndpoint",
     "GeminiInteractionsModel",
     "THOUGHT_ENVELOPE",
