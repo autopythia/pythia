@@ -573,6 +573,71 @@ class ResumeTests(_IcronControllerCase):
         self.assertIn(f"[cli] {cli._ICRON_RESTART_NOTICE}", _texts(terminal))
         self.assertNotIn(f"[cli] {cli._ICRON_YIELD_NOTICE}", _texts(terminal))
 
+    async def test_icron_compact_runs_coldstart_mid_turn_with_focus_and_continues(self):
+        exec_tool = Tool(ToolSpec("exec_command", "Run.", {"type": "object"}),
+                         lambda args, *, timeout_seconds=None: ToolOutcome("ok"))
+        model = _Model(
+            self.path,
+            _calls(_icron("c1", call="compact('Keep exact build failure.')")),
+            _answer("picked up after compaction"),
+        )
+        terminal = _Terminal(_once([(_idle_with("[assistant] picked up after compaction"), _exit)]))
+        self.assertEqual(await self._run(
+            model, terminal,
+            ["--prompt", "work on task", "--enable-auto-compaction=False",
+             "--compaction-mode", "coldstart"],
+            tools=(exec_tool,), icron=True,
+        ), 0)
+        self.assertEqual(len(model.calls), 2)
+        # Second sample receives the coldstart pointer with the requested focus.
+        second_items = model.calls[1][0].model_items()
+        pointers = [m.content_text for m in second_items
+                    if isinstance(m, Message) and m.role == "user"]
+        self.assertEqual(len(pointers), 1)
+        self.assertIn("This conversation was compacted.", pointers[0])
+        self.assertIn("Additional focus: Keep exact build failure.", pointers[0])
+        self.assertTrue(any(isinstance(item, CompactionMetadata) and item.protocol == "coldstart"
+                            for item in model.calls[1][0].items))
+
+    async def test_icron_compact_nothing_to_compact_notifies_and_continues(self):
+        model = _Model(
+            self.path,
+            _calls(_icron("c1", call="compact()")),
+            _answer("kept going"),
+        )
+        terminal = _Terminal(_once([(_idle_with("[assistant] kept going"), _exit)]))
+        self.assertEqual(await self._run(
+            model, terminal,
+            ["--prompt", "short task", "--compaction-mode", "pi",
+             "--compaction-pi-keep-recent-tokens", "20000"],
+            icron=True,
+        ), 0)
+        self.assertEqual(len(model.calls), 2)
+        self.assertTrue(any("Compaction skipped: nothing to compact" in text
+                            for text in _texts(terminal)), _texts(terminal))
+
+    async def test_icron_compact_triggers_coldstart_reboot_when_enabled(self):
+        exec_tool = Tool(ToolSpec("exec_command", "Run.", {"type": "object"}),
+                         lambda args, *, timeout_seconds=None: ToolOutcome("ok"))
+        model = _Model(
+            self.path,
+            _calls(_icron("c1", call="compact()")),
+            _answer("should run after reboot"),
+        )
+        terminal = _Terminal(lambda t, e, s: None)
+        with mock.patch.object(cli, "_reboot_argv", ["ipythia"]), \
+                mock.patch.object(cli, "_check_reboot", return_value=None):
+            with self.assertRaises(cli._Rebooting) as rebooting:
+                await self._run(
+                    model, terminal,
+                    ["--prompt", "work", "--compaction-mode", "coldstart",
+                     "--compaction-coldstart-reboot"],
+                    tools=(exec_tool,), icron=True,
+                )
+        self.assertEqual(rebooting.exception.state["cause"], "coldstart")
+        self.assertTrue(rebooting.exception.state["continues"])
+        self.assertEqual(len(model.calls), 1)
+
 
 class HeadlessTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

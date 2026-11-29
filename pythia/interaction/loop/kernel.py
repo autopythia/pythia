@@ -455,9 +455,11 @@ def run_turn(context, model, environment, config, host: TurnHost, *,
     (doc/claude-relay-warm-yield-plan.md). ``sample_params`` overrides
     ``config.sample_params()``.
 
-    ``control`` (only supervised main passes one) lets a tool end the turn:
-    after each batch is saved, ``control.request()`` returns the recorded
-    handoff note, if any. The loop never inspects tool names or output.
+    ``control`` (only supervised main passes one) lets a tool end the turn or
+    request compaction: after each batch is saved, ``control.request()``
+    returns the recorded handoff note, if any, and an optional
+    ``control.take_compact()`` returns a pending compaction request (with
+    optional ``focus``). The loop never inspects tool names or output.
     """
     try:
         result = _run_turn(context, model, environment, config, host, sample_params, control)
@@ -493,13 +495,28 @@ def _run_turn(context, model, environment, config, host, sample_params, control)
     # The failure that the current attempt retries, if it is an automatic
     # retry's: what the turn ends with if /cancel!! cancels the attempt.
     retried = None
+    # A compaction requested by a tool in the previous batch (control.take_compact).
+    pending_compact = None
     while config.max_samples is None or samples < config.max_samples:
         if host.stop_requested():
             return STOPPED
         # The compaction settings as they are at this point, which may have
         # changed since the turn started (TurnHost.compaction_config).
         current = host.compaction_config(config)
-        if auto_compaction_due(model, context, current):
+        if pending_compact is not None:
+            focus = getattr(pending_compact, "focus", None)
+            pending_compact = None
+            try:
+                compact(
+                    context, model, environment, current, host, sample_params,
+                    reason="manual", instructions=focus,
+                    on_nothing=lambda exc: host.notice(
+                        f"Compaction skipped: nothing to compact ({exc})."
+                    ),
+                )
+            except _CompactionStopped:
+                return STOPPED
+        elif auto_compaction_due(model, context, current):
             try:
                 compact(context, model, environment, current, host, sample_params)
             except _CompactionStopped:
@@ -663,6 +680,10 @@ def _run_turn(context, model, environment, config, host, sample_params, control)
             # A handoff takes effect only now, with the whole batch saved.
             _save_summary(context, host, started)
             return TurnResult("yielded", note=note)
+        if control is not None:
+            take_compact = getattr(control, "take_compact", None)
+            if callable(take_compact):
+                pending_compact = take_compact()
     if host.stop_requested():
         # The last allowed sample's batch finished under a stop: that is the
         # stop the user asked for, not a failure.
@@ -691,17 +712,18 @@ def _compacting(params, config, current):
 
 
 def compact(context, model, environment, config, host, sample_params, *,
-            reason="threshold") -> bool:
-    """Install one automatic compaction; False when there is nothing to compact.
+            reason="threshold", instructions=None, on_nothing=None) -> bool:
+    """Install one compaction; False when there is nothing to compact.
 
     It runs the config's compaction sequence (``run_compaction``), for the
-    ``threshold`` or for ``overflow`` recovery. Each failed attempt that the
-    sequence moves past is saved as a ``ModelFailure``, shown, and announced
-    with a notice. It is not a preemptible operation (see the module
+    ``threshold``, ``overflow`` recovery, or a ``manual`` (model-requested)
+    compaction with optional focus ``instructions``. Each failed attempt that
+    the sequence moves past is saved as a ``ModelFailure``, shown, and
+    announced with a notice. It is not a preemptible operation (see the module
     docstring). A compaction that fails while the host is stopping (as when a
     preempting stop closes the model) raises ``_CompactionStopped``, which the
-    turn loop treats as a stop, not a failure.
-    A compaction that succeeds is reported to ``host.compacted``.
+    turn loop treats as a stop, not a failure. A compaction that succeeds is
+    reported to ``host.compacted``.
     """
     host.phase("compacting")
 
@@ -719,10 +741,13 @@ def compact(context, model, environment, config, host, sample_params, *,
             result = run_compaction(
                 context, model, settings,
                 factory=create_default_compactor, tools=environment.tool_specs,
-                sample_params=sample_params, reason=reason, log=log,
-                stop_requested=host.stop_requested, on_failure=failed,
+                sample_params=sample_params, instructions=instructions,
+                reason=reason, log=log, stop_requested=host.stop_requested,
+                on_failure=failed,
             )
-    except NothingToCompact:
+    except NothingToCompact as exc:
+        if on_nothing is not None:
+            on_nothing(exc)
         return False
     except Exception:
         if host.stop_requested():

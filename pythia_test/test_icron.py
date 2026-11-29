@@ -18,7 +18,7 @@ from pythia.interaction.environment import current_call, results_due_scope
 from pythia.interaction.loop import Icron, IcronError, IcronLimits, TurnHost, Yield, run_turn
 from pythia.interaction.loop import turn_yield
 from pythia.interaction.loop.supervision import YieldTool
-from pythia.interaction.loop.icron import WAKE_HEADER, call_text, code_origin, log_state
+from pythia.interaction.loop.icron import CompactRequest, WAKE_HEADER, call_text, code_origin, log_state
 from pythia.interaction.loop.kernel import TurnResult
 from pythia.interaction.runtime_config import InteractionConfigSnapshot
 
@@ -597,6 +597,23 @@ class ToolTests(_IcronCase):
                 self.assertEqual(self.call(**arguments)[1][0],
                                  "Yielded: your turn ends once this tool batch is saved")
                 self.icron.handoff(_yield("ended"))
+        for arguments, shown, expected_focus in (
+            ({"call": "compact()"}, "icron.compact()", None),
+            ({"call": "icron.compact()"}, "icron.compact()", None),
+            ({"call": "compact('Keep errors.')"}, "icron.compact(focus='Keep errors.')", "Keep errors."),
+            ({"call": "icron.compact(focus='Keep errors.')"},
+             "icron.compact(focus='Keep errors.')", "Keep errors."),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(call_text(arguments), (shown, None))
+                self.icron.begin_turn()
+                ok, lines = self.call(**arguments)
+                self.assertTrue(ok)
+                self.assertTrue(lines[0].startswith("Compaction scheduled:"), lines)
+                if expected_focus is not None:
+                    self.assertIn("Focus:", lines)
+                self.assertEqual(self.icron.take_compact(), CompactRequest(focus=expected_focus))
+                self.icron.handoff(_yield("ended"))
         job_id = self.icron.jobs()[0].job_id
         for arguments in ({"call": f"cancel({job_id!r})"}, {"action": "cancel", "job_id": job_id}):
             self.assertEqual(call_text(arguments)[0], f"icron.cancel(job_id={job_id!r})")
@@ -847,7 +864,7 @@ class ToolTests(_IcronCase):
                           if line.startswith("- ")], [
             "- exec(wait=10)",
             "- schedule(message=None, *, after=None, at=None, every=None, count=None)",
-            "- yield_(note)", "- cancel(job_id)", "- jobs()", "- help(name=None)"])
+            "- yield_(note)", "- compact(focus=None)", "- cancel(job_id)", "- jobs()", "- help(name=None)"])
         self.assertIn("(at most 59)", description)
         self.assertIn('  {"code": "import os\\nprint(os.getloadavg())"}', description)
         # The bounds are the instance's.
@@ -881,15 +898,15 @@ class ToolTests(_IcronCase):
         lines = overview.splitlines()
         for title in ("Methods:", "In code:", "Messages:", "Limits:", "Results:"):
             self.assertIn(title, lines)
-        for signature in ("exec(wait=10)", "yield_(note)", "help(name=None)"):
+        for signature in ("exec(wait=10)", "yield_(note)", "compact(focus=None)", "help(name=None)"):
             self.assertIn(f"  {signature}", lines)
         self.assertIn("16 pending jobs and 16 undelivered messages each", overview)
-        for name in ("exec", "schedule", "yield_", "cancel", "jobs", "help", "icron", "main",
-                     "main.resume", "Job", "Run"):
+        for name in ("exec", "schedule", "yield_", "compact", "cancel", "jobs", "help", "icron",
+                     "main", "main.resume", "Job", "Run"):
             with self.subTest(name=name):
                 text = self.icron.help(name)
                 self.assertEqual(text.splitlines()[1][:2], "  ")
-                if name in ("exec", "schedule", "yield_", "cancel", "help"):
+                if name in ("exec", "schedule", "yield_", "compact", "cancel", "help"):
                     # Each keyword of the method has its sentence, so a new one needs one.
                     method = getattr(Icron, name)
                     for parameter in inspect.signature(method).parameters:
@@ -905,6 +922,46 @@ class ToolTests(_IcronCase):
                       "code stops at its next await\n", self.icron.help("cancel"))
         with self.assertRaisesRegex(IcronError, r"^icron\.help\(\): name must be text"):
             self.icron.help(5)
+
+    def test_compact_validation_mutual_exclusion_and_lifecycle(self):
+        self.start()
+        self.icron.schedule("Later.", after=60, by="main")
+        # Refused outside a turn.
+        with self.assertRaisesRegex(IcronError, "no turn is open"):
+            self.icron.compact()
+        # Refused for blank / invalid focus or code/text fields.
+        self.icron.begin_turn()
+        for bad in ("", "   ", 5, "\ud800", "x" * (self.icron.limits.max_chars + 1)):
+            with self.subTest(bad=repr(bad)[:20]):
+                with self.assertRaises(IcronError):
+                    self.icron.compact(bad)
+        handler = self.icron.tool().handler
+        with self.assertRaisesRegex(IcronError, "takes no code"):
+            handler({"call": "compact()", "code": "1"})
+        with self.assertRaisesRegex(IcronError, "takes no text"):
+            handler({"call": "compact()", "text": "hi"})
+        # Records once per batch, blocks duplicate compact() and yield_() in the same batch.
+        self.assertEqual(self.icron.compact("keep errors"), CompactRequest("keep errors"))
+        with self.assertRaisesRegex(IcronError, "already scheduled"):
+            self.icron.compact()
+        with self.assertRaisesRegex(IcronError, "compaction is already scheduled"):
+            self.icron.yield_("wait")
+        # Consuming clears the pending request so the next batch can compact or yield.
+        self.assertEqual(self.icron.take_compact(), CompactRequest("keep errors"))
+        self.assertIsNone(self.icron.take_compact())
+        self.icron.yield_("waiting now")
+        with self.assertRaisesRegex(IcronError, "yield is already recorded"):
+            self.icron.compact()
+        # handoff() and begin_turn() clear any unconsumed compact request.
+        self.icron.handoff(_yield("ended"))
+        self.icron.begin_turn()
+        self.icron.compact()
+        self.icron.handoff(_yield("stopped"))
+        self.assertIsNone(self.icron.take_compact())
+        # Code does not see compact on icron.
+        ok, lines = self.exec_lines(code="hasattr(icron, 'compact')")
+        self.assertTrue(ok)
+        self.assertIn("Value: False", lines)
 
     def test_code_s_help_prints_the_same_reference_or_python_s_help(self):
         self.start()
@@ -1442,6 +1499,8 @@ class LogTests(unittest.TestCase):
             self.assertEqual(log_state((_call("e", **arguments),
                                         ToolResult("e", "Script completed")), now=NOW), "jobs")
         self.assertIsNone(log_state((_call("j", call="jobs()"), ToolResult("j", "No jobs")),
+                                    now=NOW))
+        self.assertIsNone(log_state((_call("c", call="compact()"), ToolResult("c", "Compaction scheduled")),
                                     now=NOW))
 
 

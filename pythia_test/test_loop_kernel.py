@@ -11,7 +11,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock
 
-from pythia.interaction import Environment, Init, InteractionContext, Message
+from pythia.interaction import ContextPrefix, Environment, Init, InteractionContext, Message
 from pythia.interaction import InteractionItemRenderer
 from pythia.interaction import ModelSample, Tool, ToolCall, ToolOutcome, ToolResult, ToolSpec
 from pythia.interaction.claude_relay._cli_protocol import NativeStreamInterrupted, NativeToolInputRewritten
@@ -24,6 +24,7 @@ from pythia.interaction.loop import TurnHost, TurnResult, run_turn
 from pythia.interaction.loop import Urgency, command_urgency, escalated_stop
 from pythia.interaction.loop import kernel
 from pythia.interaction.loop.preemption import CANCEL_RETRY, CANCEL_STEER, CANCEL_STOP
+from pythia.interaction.compaction import CompactionResult, NothingToCompact
 from pythia.interaction.model import ModelCancelled, ModelContinuationExpired, ModelContextWindowError
 from pythia.interaction.model import ModelError, ModelRateLimitError, ModelRefusal, ModelResponseError
 from pythia.interaction.model import ModelAuthenticationError, ModelTimeoutError
@@ -582,6 +583,108 @@ class RunTurnTests(unittest.TestCase):
         self.assertEqual(result.final_text, "done")
         self.assertEqual([e for e in host.events if e[0] == "compacted"], [("compacted",)])
         self.assertEqual(host.notices, [kernel.OVERFLOW_NOTICE])
+
+    def test_control_compact_runs_after_batch_before_interrupt_and_next_sample(self):
+        seen = []
+        due_calls = 0
+        checkpoint = CompactionResult(
+            items=(ContextPrefix((Message("user", "compacted checkpoint"),)),),
+            protocol="coldstart",
+        )
+
+        class Control:
+            def __init__(self):
+                self.pending = None
+
+            def request(self):
+                return None
+
+            def take_compact(self):
+                req, self.pending = self.pending, None
+                return req
+
+        control = Control()
+
+        class Host(_SteeringHost):
+            def compacted(self, result):
+                self.events.append(("compacted", result.protocol))
+
+        host, context = Host(), _context()
+
+        def trigger(arguments, *, timeout_seconds=None):
+            control.pending = SimpleNamespace(focus="keep the trace")
+            host.steer("follow-up steer")
+            return ToolOutcome("Compaction scheduled")
+
+        env = Environment((Tool(ToolSpec("probe", "Probe.", {"type": "object"}), trigger),))
+        model = _Model(host, _calls(_call("c1")), _answer("done"))
+
+        class Compactor:
+            def compact(self, ctx, *, tools=(), sample_params=None, instructions=None):
+                seen.append((instructions, isinstance(ctx.items[-1], ToolResult)))
+                return checkpoint
+
+        def fake_due(model, ctx, cfg):
+            nonlocal due_calls
+            due_calls += 1
+            return False
+
+        with mock.patch.object(kernel, "auto_compaction_due", side_effect=fake_due), \
+                mock.patch.object(kernel, "create_default_compactor", return_value=Compactor()):
+            result = run_turn(
+                context, model, env,
+                _config(enable_auto_compaction=False),
+                host, control=control,
+            )
+        self.assertEqual(result.final_text, "done")
+        self.assertEqual(due_calls, 1)  # skipped on the requested-compaction iteration
+        self.assertEqual(seen, [("keep the trace", True)])
+        order = [e[0] if e[0] != "trace" else e for e in host.events
+                 if e[0] in ("compacted", "interrupt", "sample", "trace")]
+        self.assertEqual(order, [
+            "interrupt", ("trace", "sample"), "sample", ("trace", "tool_call"),
+            ("trace", "compact"), "compacted", "interrupt", ("trace", "sample"), "sample",
+        ])
+        # Second sample sees the checkpoint followed by the steer.
+        users = [m.content_text for m in context.model_items()
+                 if isinstance(m, Message) and m.role == "user"]
+        self.assertEqual(users, ["compacted checkpoint", "follow-up steer"])
+
+    def test_control_compact_nothing_to_compact_notifies_and_continues(self):
+        class Control:
+            def __init__(self):
+                self.pending = SimpleNamespace(focus=None)
+            def request(self):
+                return None
+            def take_compact(self):
+                req, self.pending = self.pending, None
+                return req
+
+        host, context = _Host(), _context()
+        model = _Model(host, _calls(_call("c1")), _answer("done"))
+        with mock.patch.object(kernel, "run_compaction", side_effect=NothingToCompact("too small")):
+            result = run_turn(context, model, _environment(host), _config(), host, control=Control())
+        self.assertEqual(result.final_text, "done")
+        self.assertIn("Compaction skipped: nothing to compact (too small).", host.notices)
+
+    def test_control_compact_does_not_run_when_stop_requested_after_batch(self):
+        class Control:
+            def request(self):
+                return None
+            def take_compact(self):
+                return SimpleNamespace(focus=None)
+
+        class Host(_Host):
+            def append(self, context, items):
+                super().append(context, items)
+                if any(isinstance(item, ToolResult) for item in items):
+                    self.stop = True
+
+        host, context = Host(), _context()
+        model = _Model(host, _calls(_call("c1")), _answer("never"))
+        with mock.patch.object(kernel, "run_compaction", side_effect=AssertionError("should not compact")):
+            result = run_turn(context, model, _environment(host), _config(), host, control=Control())
+        self.assertEqual(result.kind, "stopped")
 
     def test_compaction_pause_samples_again(self):
         host, context = _Host(), _context()

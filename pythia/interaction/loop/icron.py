@@ -205,6 +205,12 @@ class IcronStatus:
     stalled: Optional[Tuple[str, float]]  # what holds the watcher loop (a job ID, or "?"), and for how long
 
 
+@dataclass(frozen=True)
+class CompactRequest:
+    """A compaction requested by main's tool, run once its tool batch is saved."""
+    focus: Optional[str] = None
+
+
 class Run:
     """One run of a job's code, or of exec's: ``icron.current``, in code.
 
@@ -366,7 +372,7 @@ class _Wake:
 
 
 class _CodeIcron:
-    """The icron that code sees: bound to its origin, without exec or yield_."""
+    """The icron that code sees: bound to its origin, without exec, yield_, or compact."""
 
     def __init__(self, icron: "Icron", origin: str) -> None:
         self._icron, self._origin = icron, origin
@@ -433,6 +439,7 @@ class Icron:
         self._state = "quiescent"
         self._turn_open = False
         self._note: Optional[str] = None
+        self._compact: Optional[CompactRequest] = None
         self._suspended_on: Optional[JobId] = None
         self._last_yield: Optional[Yield] = None
         self._last_view: Tuple[InteractionItem, ...] = ()
@@ -777,6 +784,9 @@ class Icron:
             if self._note is not None:
                 raise IcronError(f"{call}: a yield is already recorded; your turn ends once "
                                  "this tool batch is saved.")
+            if self._compact is not None:
+                raise IcronError(f"{call}: a compaction is already scheduled; wait until it "
+                                 "finishes before yielding.")
             resumer = self._resumer_locked()
             if resumer is None and not self._wakes:
                 raise IcronError(f"{call}: nothing could resume you. Schedule a job first, or "
@@ -785,6 +795,30 @@ class Icron:
             if resumer is None:
                 resumer = next((wake.job for wake in self._wakes if wake.job is not None), None)
             return None if resumer is None else resumer.snapshot()
+
+    def compact(self, focus: Optional[str] = None) -> CompactRequest:
+        """Compact main's conversation once its tool batch is saved, before the next sample.
+
+        Uses the session's configured compaction mode (as ``/compact`` does),
+        even when automatic compaction is off. Optional ``focus`` says what to
+        preserve or emphasize. Only during a turn, once per tool batch, and not
+        in the same batch as ``yield_``.
+        """
+        call = "icron.compact()"
+        if focus is not None:
+            _check_text(call, "focus", focus, self._limits.max_chars)
+        with self._lock:
+            if not self._turn_open:
+                raise IcronError(f"{call}: no turn is open.")
+            if self._note is not None:
+                raise IcronError(f"{call}: a yield is already recorded; your turn ends once "
+                                 "this tool batch is saved.")
+            if self._compact is not None:
+                raise IcronError(f"{call}: a compaction is already scheduled; it runs once "
+                                 "this tool batch is saved.")
+            request = CompactRequest(focus=focus)
+            self._compact = request
+            return request
 
     def help(self, name: Optional[str] = None) -> str:
         """The reference that main's tool and code get, as text generated from
@@ -834,13 +868,19 @@ class Icron:
     def begin_turn(self) -> None:
         """Main starts a turn, whatever its input: it runs, and a suspension ends."""
         with self._lock:
-            self._turn_open, self._note = True, None
+            self._turn_open, self._note, self._compact = True, None, None
             self._state, self._suspended_on = "running", None
 
     def request(self) -> Optional[str]:
         """run_turn's control: the note that yield_ recorded in this turn."""
         with self._lock:
             return self._note
+
+    def take_compact(self) -> Optional[CompactRequest]:
+        """run_turn's control: consume the compaction compact() recorded in this batch."""
+        with self._lock:
+            request, self._compact = self._compact, None
+            return request
 
     def handoff(self, yield_: Yield, view: Sequence[InteractionItem] = ()) -> Optional[Job]:
         """Main's turn loop stopped, as yield_ says: loop.supervision's Yield,
@@ -855,7 +895,7 @@ class Icron:
             raise TypeError("handoff() requires a Yield.")
         view = tuple(view)
         with self._lock:
-            self._turn_open, self._note = False, None
+            self._turn_open, self._note, self._compact = False, None, None
             self._last_yield, self._last_view = yield_, view
             futures = [wake.future for wake in self._delivered] + self._handoff_waiters
             self._delivered, self._handoff_waiters = [], []
@@ -962,8 +1002,8 @@ class Icron:
         if call.name == "exec":
             return ToolOutcome(_exec_text(result, time.monotonic() - started, now),
                                success=result.state not in ("failed", "cancelled"))
-        text = {"schedule": _schedule_text, "yield_": _yield_text, "cancel": _cancel_text,
-                "jobs": _jobs_text}[call.name](result, now)
+        text = {"schedule": _schedule_text, "yield_": _yield_text, "compact": _compact_text,
+                "cancel": _cancel_text, "jobs": _jobs_text}[call.name](result, now)
         return ToolOutcome(text)
 
     # Internals. Methods ending in _locked run with the lock held.
@@ -1740,7 +1780,7 @@ def call_text(arguments) -> Optional[Tuple[str, Optional[str]]]:
 # Forms mixed together are refused. Nothing in a call is evaluated: its values
 # are literals, or numbers combined with + - * /.
 
-_METHODS = ("exec", "schedule", "yield_", "cancel", "jobs", "help")  # what main's tool calls
+_METHODS = ("exec", "schedule", "yield_", "compact", "cancel", "jobs", "help")  # what main's tool calls
 _TAKES_CODE = ("exec", "schedule")
 # The names that code sees from icron itself; the host can't give code these (provide).
 _CODE_NAMES = ("icron", "main", "asyncio", "print", "help", "text")
@@ -2064,6 +2104,18 @@ def _yield_text(job: Optional[Job], now: float) -> str:
     return f"Yielded: your turn ends once this tool batch is saved\n{how}\nNow: {_iso(now)}"
 
 
+def _compact_text(request: CompactRequest, now: float) -> str:
+    """compact's result: when compaction runs, with its optional focus."""
+    lines = [
+        "Compaction scheduled: runs once this tool batch is saved "
+        "(unless there is nothing to compact)",
+        f"Now: {_iso(now)}",
+    ]
+    if request.focus is not None:
+        lines += _block("Focus", request.focus)
+    return "\n".join(lines)
+
+
 def _cancel_text(job: Job, now: float) -> str:
     """cancel's result: the job, and, for code that was running, when it stops."""
     text = f"Cancelled job {job.job_id} ({_whose(job)})"
@@ -2121,6 +2173,9 @@ _SUMMARIES = {
                "what you're waiting for. It needs something that will resume you: a message "
                "job, yours or the user's, or code of yours that calls main.resume(text) or ends. "
                "The next message from icron resumes you, unless the user writes first."),
+    "compact": ("compact this conversation once this tool batch is saved, before your next "
+                "sample, using the session's configured compaction mode (as /compact does); "
+                "optional focus says what to preserve or emphasize."),
     "cancel": "end one of your jobs, and stop its running code.",
     "jobs": ("your jobs and the user's (the user schedules messages with /cron), with the "
              "current time and each job's latest output."),
@@ -2129,8 +2184,8 @@ _SUMMARIES = {
 }
 
 _DESCRIPTION_HEAD = (
-    "Run Python, schedule work, and pause your turn, through icron: this session's "
-    "in-process scheduler. call is one call of a method below, in Python with literal "
+    "Run Python, schedule work, pause your turn, or compact the conversation, through icron: "
+    "this session's in-process scheduler. call is one call of a method below, in Python with literal "
     "arguments; code holds the Python source for exec or for a code job, and code alone runs "
     "it now, as exec(). text, with code, is a string that the code sees as text, as is. "
     "For example:\n"
@@ -2194,7 +2249,7 @@ _HELP_REST = (
     "Limits:\n"
     "  {max_jobs} pending jobs and {max_jobs} undelivered messages each, for you and for the "
     "user; after from {min_delay} to {max_delay} seconds ({max_days}); `at` up to {max_days} "
-    "ahead; every from {min_every} to {max_delay} seconds; message, note, and main.resume's "
+    "ahead; every from {min_every} to {max_delay} seconds; message, note, focus, and main.resume's "
     "text up to {max_chars} characters; exec's wait up to {max_wait} seconds; a run's "
     "output, its last {max_output} characters.\n"
     "Results:\n"
@@ -2281,6 +2336,17 @@ _DETAILS = {
         "their message starts your next turn instead.\n"
         "Write yield_, since yield is a Python keyword; yield('…') is read as yield_('…').",
         ('{"call": "yield_(\'Waiting for CI run 123.\')"}',)),
+    "compact": (
+        "Arguments:\n"
+        "  focus: optional text saying what to preserve or emphasize, nonblank, up to "
+        "{max_chars} characters (default None).\n"
+        "Runs once this tool batch is saved, before your next sample, using the session's "
+        "configured compaction mode (coldstart, warmpi, pi, or provider), even when automatic "
+        "compaction is off. Cannot be combined with yield_() in the same tool batch, and at "
+        "most once per tool batch. If there is nothing to compact, compaction is skipped and "
+        "your turn continues.",
+        ('{"call": "compact()"}',
+         '{"call": "compact(\'Keep the failing test command and exact error trace.\')"}')),
     "cancel": (
         "Arguments:\n"
         "  job_id: the job's ID, from schedule's, exec's or jobs()'s result.\n"
@@ -2297,7 +2363,7 @@ _DETAILS = {
         ('{"call": "jobs()"}',)),
     "help": (
         "Arguments:\n"
-        "  name: a method (exec, schedule, yield_, cancel, jobs, help), or a name that code "
+        "  name: a method (exec, schedule, yield_, compact, cancel, jobs, help), or a name that code "
         "sees (icron, main, main.resume, Job, Run). Without it, the overview.\n"
         "In code, help() prints the same text to the run's output, and help(obj) of any other "
         "object prints Python's help for it.",
@@ -2309,7 +2375,7 @@ _DETAILS = {
         "  icron.jobs(): your jobs and the user's, as a tuple of Jobs.\n"
         "  icron.now(): the current time, as an aware local datetime.\n"
         "  icron.current: the Run of the code that asks; None outside a run.\n"
-        "exec and yield_ are for tool calls only.",
+        "exec, yield_, and compact are for tool calls only.",
         ("job = icron.schedule('Check the deploy.', after=900)\nprint(job.job_id, job.due)",)),
     "main": (
         "  main.resume(text): send you text as a message now; help('main.resume').\n"
@@ -2500,6 +2566,7 @@ def _help_samples() -> Dict[str, str]:
                                       reason=_REASON_WAIT), 30.0, now),
         "schedule": _schedule_text(repeat, now),
         "yield_": _yield_text(once, now),
+        "compact": _compact_text(CompactRequest("Keep the failing test command."), now),
         "cancel": _cancel_text(stopping, now),
         "jobs": _jobs_text((running, once), now),
     }
@@ -2525,7 +2592,7 @@ _PARAMETERS = {
 
 
 __all__ = [
-    "ACTIONS", "Code", "ContextHandle", "Delivery", "ExecResult", "Icron", "IcronError",
-    "IcronLimits", "IcronStatus", "Job", "MAIN", "ORIGINS", "Run", "TOOL_NAME", "WAKE_HEADER",
-    "Wakeup", "code_origin", "log_state",
+    "ACTIONS", "Code", "CompactRequest", "ContextHandle", "Delivery", "ExecResult", "Icron",
+    "IcronError", "IcronLimits", "IcronStatus", "Job", "MAIN", "ORIGINS", "Run", "TOOL_NAME",
+    "WAKE_HEADER", "Wakeup", "code_origin", "log_state",
 ]
