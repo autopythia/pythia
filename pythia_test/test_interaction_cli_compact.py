@@ -171,15 +171,29 @@ class AfterCompactTests(_Case):
         # The checkpoint is saved, unanswered; a typed /continue follows it later.
         self.assertIsInstance(load_interaction_save(self.path).items[-1], CompactionMetadata)
 
-    async def test_after_an_icron_yield_the_pointer_waits_for_main_to_be_resumed(self):
+    async def test_after_an_icron_yield_compact_follows_the_pointer_at_once(self):
         seed_cli_save(self.path, InteractionContext(_yielded()))
-        model = _Model(self.path)
-        note = ("Note: main yielded to icron, so the model follows the coldstart pointer when "
-                "a wake-up or your message resumes it.")
-        terminal = _compact_then((_idle_with(note), _exit))
-        code, _ = await self._session(model, terminal)
-        self.assertEqual((code, model.calls), (0, []))
+        model = _Model(self.path, _answer("summary updated"))
+        terminal = _compact_then((_idle_with(_ANSWERED), _exit))
+        code, seeded = await self._session(model, terminal)
+        self.assertEqual(code, 0)
+        self.assertFollowedThePointer(model, seeded)
         self.assertFalse(any(text.startswith("Nothing to continue") for text in _notices(terminal.items)))
+
+    async def test_after_an_icron_yield_coldstart_reboot_follows_the_pointer(self):
+        seed_cli_save(self.path, InteractionContext(_yielded()))
+        with _rebootable(), self.assertRaises(cli._Rebooting) as caught:
+            await self._session(_Model(self.path), _compact_then(),
+                                argv=("--resume", "--compaction-coldstart-reboot"))
+        carried = caught.exception.state
+        self.assertEqual((carried["cause"], carried["queue"]), ("coldstart", []))
+        rebooted = cli._parse_reboot_state(carried)
+        model = _Model(self.path, _answer("summary updated"))
+        terminal = _Terminal(_steps((_idle_with(_ANSWERED), _exit)))
+        code, seeded = await self._session(model, terminal, rebooted=rebooted)
+        self.assertEqual(code, 0)
+        self.assertFollowedThePointer(model, seeded)
+        self.assertNotIn(cli._ICRON_YIELD_NOTICE, _notices(terminal.items))
 
     async def test_with_the_reboot_option_but_no_reboot_the_pointer_is_followed_here(self):
         # This process's command line isn't known in a test, so it can't reboot.
@@ -243,6 +257,30 @@ class TypedContinueTests(_Case):
         # The pointer, once; then the turn it started has ended.
         self.assertFollowedThePointer(model, seeded, typed=True)
 
+    async def test_typed_continue_follows_pointer_after_icron_yield_and_failed_compact(self):
+        # Reproduces rustc-dev-1: yielded to icron -> coldstart /compact ->
+        # manual restart -> failed second /compact ("Nothing to compact") -> /continue.
+        first_compact = ToolCall("compact", "user_1", "{}")
+        failed_compact = cli._record(
+            cli._user_call("compact", {}),
+            "Nothing to compact: there is nothing to compact beyond a coldstart pointer.",
+            success=False,
+        )
+        items = (*_yielded(), UserToolCall(first_compact),
+                 UserToolResult(ToolResult("user_1", "compacted")),
+                 ContextPrefix((Message("user", _POINTER),)),
+                 CompactionMetadata(TokenUsage(), "coldstart"),
+                 *failed_compact)
+        seed_cli_save(self.path, InteractionContext(items))
+        model = _Model(self.path, _answer("summary updated"))
+        terminal = _Terminal(_steps((lambda t, s: s == "idle", lambda t: t.submit("/continue")),
+                                    (_idle_with(_ANSWERED), _exit)))
+        code, seeded = await self._session(model, terminal)
+        self.assertEqual(code, 0)
+        self.assertIn(_RESUMED, _notices(terminal.items))
+        self.assertNotIn(cli._ICRON_YIELD_NOTICE, _notices(terminal.items))
+        self.assertFollowedThePointer(model, seeded, typed=True, after=("compact",))
+
 
 class LogTailTests(unittest.TestCase):
     def test_records_after_the_checkpoint_leave_its_pointer_unanswered(self):
@@ -254,10 +292,17 @@ class LogTailTests(unittest.TestCase):
         context = InteractionContext((*_compacted(), *records, Tools()))
         self.assertTrue(cli._ends_with_coldstart_compact(context))
         self.assertEqual(cli._resume_notice(context), _RESUMED)
-        # Another /compact's records are the log's last step, as before.
-        again = cli._record(cli._user_call("compact", {}), "failed", success=False)
+        # A failed /compact changes nothing, so the coldstart pointer stays unanswered.
+        failed_compact = cli._record(cli._user_call("compact", {}), "Nothing to compact.", success=False)
+        self.assertTrue(cli._ends_with_coldstart_compact(
+            InteractionContext((*_compacted(), *failed_compact))))
+        # A later successful non-coldstart compaction replaces the coldstart pointer.
+        pi_call = ToolCall("compact", "user_2", "{}")
         self.assertFalse(cli._ends_with_coldstart_compact(
-            InteractionContext((*_compacted(), *again))))
+            InteractionContext((*_compacted(), UserToolCall(pi_call),
+                                UserToolResult(ToolResult("user_2", "compacted")),
+                                ContextPrefix((Message("user", "pi summary"),)),
+                                CompactionMetadata(TokenUsage(), "pi")))))
         # An answer after the records answers the pointer.
         self.assertFalse(cli._ends_with_coldstart_compact(InteractionContext((
             *_compacted(), *records, Message("assistant", "updated")))))

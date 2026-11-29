@@ -57,6 +57,7 @@ from ..environment import ToolSpec
 from ..environment import current_call
 from ..environment import current_cancel
 from ..environment import current_results_due
+from ..items import ContextPrefix
 from ..items import InteractionItem
 from ..items import ToolCall
 from ..items import ToolResult
@@ -920,13 +921,20 @@ class Icron:
 
     @staticmethod
     def yield_recorded_in(items: Sequence[InteractionItem]) -> bool:
-        """True when a raw log's last turn has a successful icron yield.
+        """True when a log's active last turn ends with a successful icron yield.
 
         Like YieldTool.recorded_in, but it reads the action from the call's
-        arguments. The last turn is the log after its last
-        UserInteractionBoundary (steers add none).
+        arguments. Projects past the latest ContextPrefix so a compaction
+        checkpoint (such as a coldstart pointer) replaces an earlier yield,
+        while preserving a yield that a checkpoint kept at the active tail.
         """
         items = tuple(items)
+        prefix_index = max(
+            (index for index, item in enumerate(items) if isinstance(item, ContextPrefix)),
+            default=None,
+        )
+        if prefix_index is not None:
+            items = (*items[prefix_index].prefix_items, *items[prefix_index + 1:])
         start = max((index + 1 for index, item in enumerate(items)
                      if isinstance(item, UserInteractionBoundary)), default=0)
         turn = items[start:]

@@ -2580,8 +2580,6 @@ _POINTER_RESUME_NOTICE = (
     "Note: resumed save ends with /compact's coldstart pointer, which the model hasn't "
     "followed yet. No model request was started; enter /continue to have the model "
     "follow it, or a query to continue with a new message.")
-_ICRON_POINTER_NOTICE = ("Note: main yielded to icron, so the model follows the coldstart "
-                         "pointer when a wake-up or your message resumes it.")
 
 
 def _follow_pointer(state: _UIState, context: InteractionContext) -> None:
@@ -2595,14 +2593,11 @@ def _follow_pointer(state: _UIState, context: InteractionContext) -> None:
     input).
 
     An exit wins, and a reboot that is to follow the pointer does so itself
-    (_coldstart_reboot). After an icron yield, a wake-up or the user's message
-    resumes main instead, and its turn starts with the pointer, as after a
-    coldstart reboot (_rebooted_goes_on).
+    (_coldstart_reboot). Even after an icron yield, /compact's coldstart
+    pointer runs at once so the model updates the summary on the fresh prefix
+    and picks up where it left off (any live icron jobs stay intact).
     """
     if state.closing or (state.reboot is not None and state.reboot.pointer):
-        return
-    if Icron.yield_recorded_in(context.items):
-        state.notice(_ICRON_POINTER_NOTICE)
         return
     _queue_front(state, _ContinueIntent())
     state.changed.set()
@@ -2875,8 +2870,9 @@ def _rebooted_goes_on(rebooted: Optional[_Rebooted],
     caused the reboot, and the model follows it: it updates the summary and
     picks up where the log left off, as after an automatic compaction. The
     cause and the save decide this, not _Reboot.pointer, so that a process on
-    older code, which doesn't mark it, gets the same. Neither applies after
-    an icron yield, which only a wake-up resumes.
+    older code, which doesn't mark it, gets the same. A plain /reboot never
+    continues an uncompacted icron yield, while a coldstart checkpoint replaces
+    the prior yield and proceeds with its pointer.
     """
     if rebooted is None or Icron.yield_recorded_in(context.items):
         return None
@@ -3402,13 +3398,14 @@ async def _reload_retry_model(
 def _log_tail(context: InteractionContext) -> tuple:
     """The raw log, without tool snapshots, and without the records of other
     commands after its last step (a /continue, /retry, /reboot, or /config
-    change after /compact's checkpoint, say): they change nothing there.
-    /compact's own records stay."""
+    change, or a failed /compact after /compact's checkpoint, say): they
+    change nothing there. A successful /compact's own records stay."""
     items = tuple(item for item in context.items if not isinstance(item, Tools))
     end = len(items)
     while (end >= 2 and isinstance(items[end - 1], UserToolResult)
            and isinstance(items[end - 2], UserToolCall)
-           and items[end - 2].call.name != "compact"
+           and not (items[end - 2].call.name == "compact"
+                    and items[end - 1].result.success)
            and items[end - 1].result.call_id == items[end - 2].call.call_id):
         end -= 2
     return items[:end]

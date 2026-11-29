@@ -12,11 +12,12 @@ import time
 import unittest
 
 from pythia.interaction import Environment, Init, InteractionContext, Message, ModelSample
-from pythia.interaction import ToolCall, ToolResult, UserInteractionBoundary
+from pythia.interaction import ContextPrefix, ToolCall, ToolResult, UserInteractionBoundary
 from pythia.interaction.environment import CancelToken, call_scope, cancel_scope
 from pythia.interaction.environment import current_call, results_due_scope
 from pythia.interaction.loop import Icron, IcronError, IcronLimits, TurnHost, Yield, run_turn
 from pythia.interaction.loop import turn_yield
+from pythia.interaction.loop.supervision import YieldTool
 from pythia.interaction.loop.icron import WAKE_HEADER, call_text, code_origin, log_state
 from pythia.interaction.loop.kernel import TurnResult
 from pythia.interaction.runtime_config import InteractionConfigSnapshot
@@ -1371,6 +1372,30 @@ class LogTests(unittest.TestCase):
                 self.assertFalse(Icron.yield_recorded_in((*user, _call("a", **arguments),
                                                           ToolResult("a", "…"))))
 
+    def test_yield_recorded_in_respects_context_prefix_and_later_messages(self):
+        yielded = (_call("a", call="yield_('waiting')"), ToolResult("a", "Yielded: …"))
+        user = (Message("user", "q"), UserInteractionBoundary())
+        # A coldstart ContextPrefix replaces the yielded turn with a fresh pointer.
+        coldstart = ContextPrefix((Message("user", "compacted pointer"),))
+        self.assertFalse(Icron.yield_recorded_in((*user, *yielded, coldstart)))
+        # A pi ContextPrefix that drops the yielded turn clears it too.
+        self.assertFalse(Icron.yield_recorded_in((*user, *yielded, ContextPrefix((Message("user", "summary"),)))))
+        # A pi ContextPrefix that keeps the yielded turn at the active tail preserves it.
+        kept = ContextPrefix((Message("user", "summary"), Message("user", "q"), *yielded))
+        self.assertTrue(Icron.yield_recorded_in((*user, *yielded, kept)))
+        # A later turn (after UserInteractionBoundary) inside a ContextPrefix clears it.
+        after_turn = ContextPrefix((Message("user", "summary"), *user, *yielded,
+                                    Message("user", "follow-up"), UserInteractionBoundary()))
+        self.assertFalse(Icron.yield_recorded_in((*user, *yielded, after_turn)))
+        # A fresh yield after coldstart sets it again.
+        again = (_call("b", call="yield_('again')"), ToolResult("b", "Yielded: …"))
+        self.assertTrue(Icron.yield_recorded_in((*user, *yielded, coldstart, *again)))
+        # YieldTool.recorded_in follows the same ContextPrefix rule.
+        auto_yield = (ToolCall(YieldTool.NAME, "y1", '{"content":"note"}'), ToolResult("y1", "ok"))
+        self.assertTrue(YieldTool.recorded_in((*user, *auto_yield)))
+        self.assertFalse(YieldTool.recorded_in((*user, *auto_yield, coldstart)))
+        self.assertTrue(YieldTool.recorded_in((*user, *auto_yield, ContextPrefix((Message("user", "q"), *auto_yield)))))
+
     def test_log_state_names_what_a_restart_lost(self):
         def scheduled(due, every=None):  # a result as saved before October 25: JSON
             return (_call("s", action="schedule", message="x", after=5),
@@ -1384,6 +1409,13 @@ class LogTests(unittest.TestCase):
                                     ToolResult("e", "{}")), now=NOW), "jobs")
         self.assertEqual(log_state((_call("y", action="yield", note="x"),
                                     ToolResult("y", "{}")), now=NOW), "yielded")
+        # After coldstart compaction clears the active yield, earlier repeating jobs
+        # are still reported as "jobs" (not "yielded").
+        coldstart = ContextPrefix((Message("user", "compacted pointer"),))
+        self.assertEqual(log_state(
+            (*scheduled(NOW - 60, every=60), _call("y", action="yield", note="x"),
+             ToolResult("y", "{}"), coldstart),
+            now=NOW), "jobs")
 
     def test_log_state_reads_the_schedule_results_that_main_gets(self):
         icron = Icron(clock=lambda: NOW)

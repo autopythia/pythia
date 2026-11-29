@@ -19,7 +19,9 @@ import warnings
 from pythia.interaction import Environment, Icron, IcronLimits, Init, InteractionContext, Message
 from pythia.interaction import ModelSample, ModelSampleBoundary, ModelTransportError, Tool
 from pythia.interaction import ToolCall, ToolOutcome, ToolResult, ToolSpec, Tools
-from pythia.interaction import UserInteractionBoundary, cli, save_interaction_save
+from pythia.interaction import CompactionMetadata, ContextPrefix, TokenUsage, TurnSummary
+from pythia.interaction import UserInteractionBoundary, UserToolCall, UserToolResult
+from pythia.interaction import cli, save_interaction_save
 from pythia.interaction._cli_editor import Editor
 from pythia.interaction.loop.icron import WAKE_HEADER, Job
 from pythia.interaction.loop.supervision import Yield
@@ -546,6 +548,30 @@ class ResumeTests(_IcronControllerCase):
         terminal = _Terminal(_once([(lambda t, s: _phase(s) == "idle", _exit)]))
         self.assertEqual(await self._run(_Model(self.path), terminal, ["--resume"]), 0)
         self.assertIn(f"[cli] {cli._ICRON_RESTART_NOTICE}", _texts(terminal))
+
+    async def test_resumed_coldstart_after_icron_yield_allows_continue_and_notes_lost_jobs(self):
+        due = datetime.fromtimestamp(time.time() + 3600).astimezone().isoformat()
+        compact_call = ToolCall("compact", "u1", "{}")
+        items = (
+            Init("old"), Tools(), Message("user", "q"), UserInteractionBoundary(),
+            _icron("s", action="schedule", message="x", after=3600), ModelSampleBoundary(),
+            ToolResult("s", json.dumps({"job_id": "k-1", "due": due, "every": 120})),
+            _icron("y", action="yield", note="Waiting."), ModelSampleBoundary(),
+            ToolResult("y", "Yielded."), TurnSummary(sample_count=2),
+            UserToolCall(compact_call), UserToolResult(ToolResult("u1", "compacted")),
+            ContextPrefix((Message("user", "coldstart pointer"),)),
+            CompactionMetadata(TokenUsage(), "coldstart"),
+        )
+        seed_cli_save(self.path, InteractionContext(items))
+        model = _Model(self.path, _answer("summary updated"))
+        terminal = _Terminal(_once([
+            (lambda t, s: _phase(s) == "idle", lambda t: t.submit("/continue")),
+            (_idle_with("[assistant] summary updated"), _exit)]))
+        self.assertEqual(await self._run(model, terminal, ["--resume"], icron=True), 0)
+        self.assertEqual(len(model.calls), 1)
+        self.assertIn(f"[cli] {cli._POINTER_RESUME_NOTICE}", _texts(terminal))
+        self.assertIn(f"[cli] {cli._ICRON_RESTART_NOTICE}", _texts(terminal))
+        self.assertNotIn(f"[cli] {cli._ICRON_YIELD_NOTICE}", _texts(terminal))
 
 
 class HeadlessTests(unittest.IsolatedAsyncioTestCase):

@@ -23,7 +23,7 @@ from typing import Awaitable, Callable, Optional, Sequence, Tuple
 
 from ..display import render_interaction_items
 from ..environment import Tool, ToolOutcome, ToolSpec
-from ..items import InteractionItem, Message, ModelFailure, ToolCall, ToolResult
+from ..items import ContextPrefix, InteractionItem, Message, ModelFailure, ToolCall, ToolResult
 from ..items import UserInteractionBoundary
 from ..media import split_leading_references
 from ..model import ModelError
@@ -438,14 +438,21 @@ class YieldTool:
 
     @classmethod
     def recorded_in(cls, items: Sequence[InteractionItem]) -> bool:
-        """True when a raw log's last turn has a successful ``yield`` result.
+        """True when a log's active last turn ends with a successful ``yield`` result.
 
-        The last turn is the log after its last ``UserInteractionBoundary``
-        (steers and ``/continue`` add none). Such a turn handed off, or would
-        have once its batch was saved (a stop can cut the batch short), so its
-        next step is a reply to the note, not a sample.
+        Projects past the latest ``ContextPrefix`` so a compaction checkpoint
+        replaces an earlier yield, while preserving a yield kept at the active
+        tail. Such a turn handed off, or would have once its batch was saved
+        (a stop can cut the batch short), so its next step is a reply to the
+        note, not a sample.
         """
         items = tuple(items)
+        prefix_index = max(
+            (index for index, item in enumerate(items) if isinstance(item, ContextPrefix)),
+            default=None,
+        )
+        if prefix_index is not None:
+            items = (*items[prefix_index].prefix_items, *items[prefix_index + 1:])
         start = max((index + 1 for index, item in enumerate(items)
                      if isinstance(item, UserInteractionBoundary)), default=0)
         turn = items[start:]
