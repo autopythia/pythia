@@ -1427,10 +1427,13 @@ class ViewTests(WorkspaceTest):
         # Nothing that its policy refuses: no script but those, no style in the page.
         self.assertEqual(index.body.count("<script"), len(view.SCRIPTS))
         self.assertNotRegex(index.body, r"<style|style=|javascript:")
+        # Log look is deprecated and hidden; node view serves Native look alone.
+        self.assertNotIn("log.css", view.STYLESHEETS)
+        self.assertNotIn("log.css", view.FILES)
         tabs = (f'data-index="/{TOKEN}/lem/facts/" data-tab="/{TOKEN}/lem/tab/{{id}}" '
                 f'data-log="/{TOKEN}/c/{{id}}" data-home="/{TOKEN}/"')
         for shown in (f'<html lang=en data-facts="/{TOKEN}/lem/facts/" '
-                      f'data-store="/{TOKEN}/lem/store/session" {tabs}>',
+                      f'data-store="/{TOKEN}/lem/store/session" {tabs} data-plain="{PLAIN}/">',
                       "<title>root contexts · node</title>",
                       f'<noscript><p>The glui view runs in JavaScript; <a href="{PLAIN}/">the '
                       "plain pages</a> need none.</p></noscript>"):
@@ -1438,7 +1441,7 @@ class ViewTests(WorkspaceTest):
         log = self.get("c/1")
         self.assertEqual((log.status, log.csp), (200, view.PAGE_CSP))
         for shown in (f'<html lang=en data-facts="/{TOKEN}/lem/facts/c/1" '
-                      f'data-store="/{TOKEN}/lem/store/session" {tabs} data-open="1" '
+                      f'data-store="/{TOKEN}/lem/store/session" {tabs} data-plain="{PLAIN}/c/1" data-open="1" '
                       f'data-before="/{TOKEN}/lem/rows/1/before/{{line}}" '
                       f'data-after="/{TOKEN}/lem/rows/1/after/{{line}}" '
                       f'data-around="/{TOKEN}/lem/rows/1/around/{{line}}" '

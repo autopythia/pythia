@@ -46,12 +46,8 @@
 var contexts = (function () {
   "use strict";
 
-  // The looks and themes, each [name, what the bar calls it], the first the
-  // default.
-  var LOOKS = [
-    ["native", "Native"],
-    ["log", "Log"]
-  ];
+  // Themes, each [name, what the menu calls it], the first the default.
+  // The Native look is always used; the Log look is deprecated and hidden.
   var THEMES = [
     ["dark", "dark"],
     ["light", "light"]
@@ -80,6 +76,20 @@ var contexts = (function () {
   var TEXT = [
     ["markdown", "markdown"],
     ["plain", "plain"]
+  ];
+  // Whether the navigation sidebar starts expanded or collapsed.
+  var SIDEBAR = [
+    ["open", "expanded"],
+    ["collapsed", "collapsed"]
+  ];
+  // State-dot filter pills for the contexts index: [hue, label, css hue].
+  var STATE_PILLS = [
+    ["all", "All", null],
+    ["Green", "Active", "green"],
+    ["Yellow", "Waiting", "yellow"],
+    ["Orange", "Retrying", "orange"],
+    ["Red", "Error", "red"],
+    ["Gray", "Idle", "gray"]
   ];
   // The tabs that the session keeps, as words of the store's (store.py):
   // the open tabs' words, oldest first, a context's its number and a wiki
@@ -473,6 +483,9 @@ var contexts = (function () {
         });
         length = lengthOf(steps, length);
         facts = log ? null : byText(steps);
+        if (!log && o.on_facts) {
+          o.on_facts(steps, view);
+        }
         if (o.shown) {
           o.shown();
         }
@@ -562,6 +575,9 @@ var contexts = (function () {
         length = lengthOf(steps, length);
       } else {
         facts = byText(steps);
+        if (o.on_facts) {
+          o.on_facts(steps, view);
+        }
       }
       if (soon) {
         soon = false;
@@ -691,6 +707,18 @@ var contexts = (function () {
     // A tab's address, and what the browser's history keeps of it where it
     // is: its number; for a wiki tab, its page too, and how far back in its
     // history that is.
+    function ordered() {
+      return order.map(function (n) {
+        return all.get(n);
+      });
+    }
+
+    function notifyTabs() {
+      if (o.on_tabs) {
+        o.on_tabs(ordered(), current);
+      }
+    }
+
     function addressOf(tab) {
       if (tab.n === 0) {
         return o.home;
@@ -744,6 +772,11 @@ var contexts = (function () {
         post: o.post,
         get: o.get,
         status: o.status,
+        on_facts: log ? null : function (steps, view) {
+          if (o.on_index) {
+            o.on_index(steps, tab, view);
+          }
+        },
         every: function (tick) {
           tab.tick = tick;
         },
@@ -884,6 +917,7 @@ var contexts = (function () {
                 ["-", "Open", was],
                 ["+", "Open", fact(tab)]
               ]);
+              notifyTabs();
             }
             begin(tab, urls);
           });
@@ -891,6 +925,7 @@ var contexts = (function () {
         if (!andShow) {
           keep();
         }
+        notifyTabs();
       }
       if (n !== 0 && place) {
         tab.restore = typeof place.line === "number" ? ["Jump", place.line] : ["Visit", place.turn];
@@ -928,6 +963,7 @@ var contexts = (function () {
       } else {
         keep();
       }
+      notifyTabs();
       return tab;
     }
 
@@ -958,6 +994,7 @@ var contexts = (function () {
         o.go(0);
         o.title(tab.title);
       }
+      notifyTabs();
     }
 
     // Takes wiki tab `n` to page `page`, as a click on a link does: the page
@@ -1056,6 +1093,7 @@ var contexts = (function () {
         tab.tick();
       }
       keep();
+      notifyTabs();
     }
 
     // Closes tab `n`, but the index's: then the next shows, if it showed,
@@ -1085,6 +1123,7 @@ var contexts = (function () {
       if (tab.wiki) {
         keepWiki();
       }
+      notifyTabs();
     }
 
     // Moves tab `n` to where tab `m` is: after it, if it was before it, or
@@ -1109,6 +1148,7 @@ var contexts = (function () {
       });
       strip.update(steps);
       keep();
+      notifyTabs();
     }
 
     function keep() {
@@ -1331,6 +1371,7 @@ var contexts = (function () {
       each: function (f) {
         all.forEach(f);
       },
+      ordered: ordered,
       tick: function () {
         if (current !== null && current.tick !== null) {
           current.tick();
@@ -1434,6 +1475,127 @@ var contexts = (function () {
       }
     });
     return steps;
+  }
+
+  // Toggles CSS class `name` on element `el` (works in browsers and stand-in DOM).
+  function setClass(el, name, on) {
+    if (el.classList) {
+      el.classList.toggle(name, on);
+      return;
+    }
+    var raw = el.getAttribute("class") || "";
+    var list = raw === "" ? [] : raw.split(/\s+/);
+    var at = list.indexOf(name);
+    if (on && at < 0) {
+      list.push(name);
+    } else if (!on && at >= 0) {
+      list.splice(at, 1);
+    }
+    el.setAttribute("class", list.join(" "));
+  }
+
+  // Extracts live index metadata (contexts, activity hues, remote nodes) from
+  // index fact steps for the sidebar and client-side index filtering.
+  function summarizeIndex(steps) {
+    var contextsMap = new Map();
+    var activities = new Map();
+    var nodes = [];
+    var counts = { all: 0, Green: 0, Yellow: 0, Orange: 0, Red: 0, Gray: 0 };
+    var localCount = 0;
+    var nodeCounts = new Map();
+    (steps || []).forEach(function (step) {
+      if (!Array.isArray(step) || step[0] !== "+") {
+        return;
+      }
+      var kind = step[1];
+      var f = step[2] || {};
+      if (kind === "Activity" && typeof f.id === "string") {
+        activities.set(f.id, f.hue || "Gray");
+      } else if (kind === "Context" && typeof f.id === "string") {
+        var node = typeof f.node === "string" ? f.node : "";
+        var search = [f.id, f.label || "", f.title || "", f.model || "", f.tags || "", node].join(" ").toLowerCase();
+        contextsMap.set(f.id, { id: f.id, node: node, search: search, hue: "Gray" });
+        if (node === "") {
+          localCount++;
+        } else {
+          nodeCounts.set(node, (nodeCounts.get(node) || 0) + 1);
+        }
+      } else if (kind === "Node" && typeof f.name === "string") {
+        nodes.push({
+          name: f.name,
+          title: typeof f.title === "string" ? f.title : "",
+          reached: Boolean(f.reached),
+          to: typeof f.to === "string" ? f.to : "",
+          count: 0
+        });
+      }
+    });
+    contextsMap.forEach(function (ctx, id) {
+      var hue = activities.has(id) ? activities.get(id) : "Gray";
+      ctx.hue = hue;
+      counts.all++;
+      if (Object.prototype.hasOwnProperty.call(counts, hue)) {
+        counts[hue]++;
+      }
+    });
+    nodes.forEach(function (node) {
+      node.count = nodeCounts.get(node.name) || 0;
+    });
+    return { contexts: contextsMap, counts: counts, nodes: nodes, localCount: localCount };
+  }
+
+  // Applies text + state-dot filter to a rendered index view without modifying
+  // lem's facts. Returns { shown, total, active }.
+  function applyIndexFilter(view, meta, filter) {
+    if (!view || !meta) {
+      return { shown: 0, total: 0, active: false };
+    }
+    var query = (filter && typeof filter.text === "string" ? filter.text : "").trim().toLowerCase();
+    var hue = filter && typeof filter.hue === "string" ? filter.hue : "all";
+    var active = query !== "" || hue !== "all";
+    var matchedIds = new Set();
+    var matchedByNode = new Map();
+    meta.contexts.forEach(function (ctx, id) {
+      var ok = (hue === "all" || ctx.hue === hue) && (query === "" || ctx.search.indexOf(query) >= 0);
+      if (ok) {
+        matchedIds.add(id);
+        matchedByNode.set(ctx.node, (matchedByNode.get(ctx.node) || 0) + 1);
+      }
+    });
+    var matchedByGroup = new Map();
+    var matchedUntagged = 0;
+    view.elements.forEach(function (w, el) {
+      if (Array.isArray(w.id) && w.id[0] === "Ctx") {
+        var g = w.id[1];
+        var c = w.id[2];
+        var visible = !active || matchedIds.has(c);
+        setClass(el, "contexts-filtered-out", !visible);
+        if (visible) {
+          if (g !== "") {
+            matchedByGroup.set(g, (matchedByGroup.get(g) || 0) + 1);
+          } else {
+            var ctx = meta.contexts.get(c);
+            if (!ctx || ctx.node === "") {
+              matchedUntagged++;
+            }
+          }
+        }
+      }
+    });
+    view.elements.forEach(function (w, el) {
+      if (Array.isArray(w.id) && w.id[0] === "Editor") {
+        setClass(el, "contexts-filtered-out", active && !matchedIds.has(w.id[1]));
+      } else if (Array.isArray(w.id) && w.id[0] === "TagRow") {
+        setClass(el, "contexts-filtered-out", active && !(matchedByGroup.get(w.id[1]) > 0));
+      } else if (Array.isArray(w.id) && w.id[0] === "UntaggedRow") {
+        setClass(el, "contexts-filtered-out", active && matchedUntagged === 0);
+      } else if (Array.isArray(w.id) && w.id[0] === "NodeRow") {
+        var nodeName = w.id[1];
+        var has = (matchedByNode.get(nodeName) || 0) > 0 || (hue === "all" && query !== "" && nodeName.toLowerCase().indexOf(query) >= 0);
+        setClass(el, "contexts-filtered-out", active && !has);
+      }
+    });
+    return { shown: matchedIds.size, total: meta.contexts.size, active: active };
   }
 
   // In a browser.
@@ -1603,8 +1765,8 @@ var contexts = (function () {
   }
 
   // A menu of choices, in the bar, which calls `chosen` with the value
-  // that's chosen.
-  function menu(bar, label, choices, value, chosen) {
+  // that's chosen. Returns the <select> element so it can stay synced.
+  function menu(bar, label, choices, value, onChoose) {
     var wrap = document.createElement("label");
     var select = document.createElement("select");
     choices.forEach(function (choice) {
@@ -1615,11 +1777,12 @@ var contexts = (function () {
     });
     select.value = value;
     select.addEventListener("change", function () {
-      chosen(select.value);
+      onChoose(select.value);
     });
     wrap.appendChild(document.createTextNode(label + " "));
     wrap.appendChild(select);
     bar.appendChild(wrap);
+    return select;
   }
 
   // The page: its settings, as the server's store keeps them, if it does;
@@ -1657,6 +1820,10 @@ var contexts = (function () {
     // on a line of their own at the top, the bar at its right however many
     // rows the tabs take (contexts.css); else one page, the bar over it.
     var tabbing = html.getAttribute("data-tab") !== null;
+    var homeUrl = html.getAttribute("data-home") || "#";
+    var plainUrl = html.getAttribute("data-plain");
+    var hasWiki = html.getAttribute("data-wiki") !== null;
+    var brandName = html.getAttribute("data-brand") || "pythia node";
     var bar = document.createElement("nav");
     // The bar's settings, in a menu that its button, a trigram, unfolds
     // below it, with a line of status at its end; and, in the bar, what went
@@ -1669,12 +1836,17 @@ var contexts = (function () {
     var root = document.createElement("div");
     var stripRoot = document.createElement("div");
     var top = null;
+    var sidebarEl = null;
+    var sidebarBody = null;
+    var settingsPage = null;
+    var settingsOpen = false;
     bar.setAttribute("class", "contexts-bar");
+    bar.setAttribute("aria-label", "View settings");
     root.setAttribute("class", "contexts-page");
     menus.setAttribute("class", "contexts-menus");
-    button.textContent = "\u2630";
-    button.setAttribute("title", "the view's settings");
-    button.setAttribute("aria-label", "the view's settings");
+    button.textContent = "\u22ef";
+    button.setAttribute("title", "Display settings");
+    button.setAttribute("aria-label", "Display settings");
     settings.setAttribute("class", "contexts-menu");
     menus.appendChild(button);
     menus.appendChild(settings);
@@ -1694,18 +1866,85 @@ var contexts = (function () {
         button.focus();
       }
     });
+    function makeBrand(href) {
+      var a = document.createElement("a");
+      a.setAttribute("class", "contexts-brand");
+      a.setAttribute("href", href);
+      a.setAttribute("title", brandName);
+      var d = document.createElement("span");
+      d.setAttribute("class", "g-dot g-hue-green");
+      d.setAttribute("aria-hidden", "true");
+      var t = document.createElement("span");
+      t.setAttribute("class", "contexts-brand-text");
+      t.textContent = brandName;
+      a.appendChild(d);
+      a.appendChild(t);
+      return a;
+    }
+    var setSidebarCollapsed = function () {};
     if (tabbing) {
-      top = document.createElement("div");
+      var shell = document.createElement("div");
+      shell.setAttribute("class", "contexts-shell");
+      sidebarEl = document.createElement("aside");
+      sidebarEl.setAttribute("class", "contexts-sidebar");
+      sidebarEl.setAttribute("aria-label", "Navigation");
+      var sideHead = document.createElement("div");
+      sideHead.setAttribute("class", "contexts-sidebar-head");
+      var sideBrand = makeBrand(homeUrl);
+      sideBrand.addEventListener("click", function (event) {
+        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          openContextsHome();
+        }
+      });
+      var collapseBtn = document.createElement("button");
+      collapseBtn.setAttribute("type", "button");
+      collapseBtn.setAttribute("class", "contexts-sidebar-toggle");
+      collapseBtn.setAttribute("title", "Collapse navigation sidebar");
+      collapseBtn.setAttribute("aria-label", "Collapse navigation sidebar");
+      collapseBtn.textContent = "\u00ab";
+      collapseBtn.addEventListener("click", function () {
+        setSidebarCollapsed(true);
+      });
+      sideHead.appendChild(sideBrand);
+      sideHead.appendChild(collapseBtn);
+      sidebarBody = document.createElement("div");
+      sidebarBody.setAttribute("class", "contexts-sidebar-body");
+      sidebarEl.appendChild(sideHead);
+      sidebarEl.appendChild(sidebarBody);
+
+      var workspace = document.createElement("div");
+      workspace.setAttribute("class", "contexts-workspace");
+      top = document.createElement("header");
       top.setAttribute("class", "contexts-strip");
+      var openBtn = document.createElement("button");
+      openBtn.setAttribute("type", "button");
+      openBtn.setAttribute("class", "contexts-strip-open");
+      openBtn.setAttribute("title", "Show navigation sidebar");
+      openBtn.setAttribute("aria-label", "Show navigation sidebar");
+      openBtn.textContent = "\u2630";
+      openBtn.addEventListener("click", function () {
+        setSidebarCollapsed(false);
+      });
       stripRoot.setAttribute("class", "contexts-tabs");
+      top.appendChild(openBtn);
       top.appendChild(stripRoot);
       top.appendChild(bar);
-      document.body.appendChild(top);
+      settingsPage = document.createElement("div");
+      settingsPage.setAttribute("class", "contexts-settings");
+      settingsPage.setAttribute("hidden", "");
+      workspace.appendChild(top);
+      workspace.appendChild(root);
+      workspace.appendChild(settingsPage);
+      shell.appendChild(sidebarEl);
+      shell.appendChild(workspace);
+      document.body.appendChild(shell);
       html.classList.add("contexts-tabbed");
+      html.style.setProperty("--contexts-topbar", "36px");
     } else {
       document.body.appendChild(bar);
+      document.body.appendChild(root);
     }
-    document.body.appendChild(root);
     // How tall the strip of tabs is, if there's one, under which a page's
     // title stays, and how tall the two are with the title of the page
     // shown, under which a row that goes to the top of the screen goes
@@ -1719,7 +1958,9 @@ var contexts = (function () {
     var heads = function () {
       var strip = top !== null ? Math.floor(top.getBoundingClientRect().height) : 0;
       var holder = !tabbing ? root : shown !== null && shown.shown() !== null ? shown.shown().root : null;
-      var title = holder !== null ? holder.querySelector(".g-window > .g-row") : null;
+      var title = settingsOpen && settingsPage !== null
+        ? settingsPage.querySelector(".contexts-settings-head")
+        : holder !== null ? holder.querySelector(".g-window > .g-row") : null;
       var head = title !== null ? Math.ceil(title.getBoundingClientRect().height) : 0;
       html.style.setProperty("--contexts-strip", strip + "px");
       html.style.setProperty("--contexts-head", strip + head + "px");
@@ -1731,16 +1972,16 @@ var contexts = (function () {
       watched.observe(top);
     }
     window.addEventListener("resize", heads);
+    var settingsStatus = null;
     var status = function (text, wrong) {
       line.textContent = text;
       line.setAttribute("class", wrong ? "contexts-status contexts-wrong" : "contexts-status");
       alarm.textContent = wrong ? text : "";
       alarm.setAttribute("title", wrong ? text : "");
-    };
-    var look = function (name) {
-      LOOKS.forEach(function (one) {
-        html.classList.toggle("g-" + one[0], one[0] === name);
-      });
+      if (settingsStatus !== null) {
+        settingsStatus.textContent = text || "Ready.";
+        setClass(settingsStatus, "contexts-wrong", Boolean(wrong));
+      }
     };
     var theme = function (name) {
       get(new URL("compiled/theme-" + name + ".json", here).href, function (why, form) {
@@ -1754,11 +1995,11 @@ var contexts = (function () {
       });
     };
     var chosen = {
-      look: remembered("look", LOOKS, kept.look),
       theme: remembered("theme", THEMES, kept.theme),
       runs: remembered("runs", RUNS, kept.runs),
       panel: remembered("panel", PANEL, kept.panel),
       text: remembered("text", TEXT, kept.text),
+      sidebar: remembered("sidebar", SIDEBAR, kept.sidebar),
       starred: remembered("starred", SECTION, kept.starred),
       turns: remembered("turns", SECTION, kept.turns),
       width: rememberedWord("width", WIDTH, kept.width),
@@ -1838,8 +2079,8 @@ var contexts = (function () {
     };
     var aside = function (name) {
       var tab = tabShown();
-      var now = tabbing ? tab !== null && tab.n > 0 : log;
-      var wiki = tab !== null && tab.wiki;
+      var now = !settingsOpen && (tabbing ? tab !== null && tab.n > 0 : log);
+      var wiki = !settingsOpen && tab !== null && tab.wiki;
       html.classList.toggle("contexts-wiki", wiki);
       html.classList.toggle("contexts-aside", wiki || (now && name === "shown"));
       html.classList.toggle("contexts-log", now);
@@ -1883,16 +2124,27 @@ var contexts = (function () {
         ]);
       });
     };
-    menu(settings, "Look", LOOKS, chosen.look, function (value) {
-      save("look", value);
-      look(value);
-    });
-    menu(settings, "Theme", THEMES, chosen.theme, function (value) {
-      save("theme", value);
-      theme(value);
-    });
-    if (log) {
-      menu(settings, "Runs", RUNS, chosen.runs, function (value) {
+    var selects = {};
+    var syncSelect = function (key, value) {
+      (selects[key] || []).forEach(function (sel) {
+        if (sel.value !== value) {
+          sel.value = value;
+        }
+      });
+    };
+    var registerSelect = function (key, sel) {
+      if (!selects[key]) {
+        selects[key] = [];
+      }
+      selects[key].push(sel);
+    };
+    var applySetting = {
+      theme: function (value) {
+        save("theme", value);
+        theme(value);
+        syncSelect("theme", value);
+      },
+      runs: function (value) {
         var was = chosen.runs;
         logs(function (view) {
           view.update([
@@ -1901,8 +2153,9 @@ var contexts = (function () {
           ]);
         });
         save("runs", value);
-      });
-      menu(settings, "Panel", PANEL, chosen.panel, function (value) {
+        syncSelect("runs", value);
+      },
+      panel: function (value) {
         var was = chosen.panel;
         logs(function (view) {
           view.update([
@@ -1912,8 +2165,9 @@ var contexts = (function () {
         });
         save("panel", value);
         aside(value);
-      });
-      menu(settings, "Text", TEXT, chosen.text, function (value) {
+        syncSelect("panel", value);
+      },
+      text: function (value) {
         var was = chosen.text;
         logs(function (view) {
           view.update([
@@ -1922,9 +2176,424 @@ var contexts = (function () {
           ]);
         });
         save("text", value);
-      });
+        syncSelect("text", value);
+      },
+      sidebar: function (value) {
+        save("sidebar", value);
+        html.classList.toggle("contexts-sidebar-collapsed", value === "collapsed");
+        syncSelect("sidebar", value);
+        heads();
+      }
+    };
+    setSidebarCollapsed = function (collapsed) {
+      applySetting.sidebar(collapsed ? "collapsed" : "open");
+    };
+    registerSelect("theme", menu(settings, "Theme", THEMES, chosen.theme, applySetting.theme));
+    if (log) {
+      registerSelect("runs", menu(settings, "Runs", RUNS, chosen.runs, applySetting.runs));
+      registerSelect("panel", menu(settings, "Panel", PANEL, chosen.panel, applySetting.panel));
+      registerSelect("text", menu(settings, "Text", TEXT, chosen.text, applySetting.text));
+    }
+    if (plainUrl !== null) {
+      var sep = document.createElement("div");
+      sep.setAttribute("class", "contexts-menu-rule");
+      settings.appendChild(sep);
+      var plainLink = document.createElement("a");
+      plainLink.setAttribute("href", plainUrl);
+      plainLink.textContent = "Plain pages";
+      settings.appendChild(plainLink);
     }
     settings.appendChild(line);
+
+    // In-place Settings page (when tabbing + sidebar are active).
+    var indexMeta = null;
+    var indexView = null;
+    var indexRoot = null;
+    var indexFilter = { text: "", hue: "all" };
+    var filterBar = null;
+    var filterInput = null;
+    var filterPills = null;
+    var filterMeta = null;
+    var filterClear = null;
+
+    function ensureFilterBar(container) {
+      if (filterBar === null) {
+        filterBar = document.createElement("div");
+        filterBar.setAttribute("class", "contexts-filter-bar");
+        filterInput = document.createElement("input");
+        filterInput.setAttribute("type", "search");
+        filterInput.setAttribute("class", "contexts-filter-input");
+        filterInput.setAttribute("placeholder", "Filter contexts by name, label, title, model, tag...");
+        filterInput.setAttribute("aria-label", "Filter contexts");
+        filterInput.addEventListener("input", function () {
+          indexFilter.text = filterInput.value;
+          refreshIndexFilter();
+        });
+        filterPills = document.createElement("div");
+        filterPills.setAttribute("class", "contexts-state-pills");
+        filterMeta = document.createElement("div");
+        filterMeta.setAttribute("class", "contexts-filter-meta");
+        filterBar.appendChild(filterInput);
+        filterBar.appendChild(filterPills);
+        filterBar.appendChild(filterMeta);
+      }
+      var win = container ? container.querySelector(".g-window") : null;
+      var table = win ? win.querySelector(".g-table") : null;
+      if (win && table && filterBar.parentNode !== win) {
+        win.appendChild(filterBar);
+      }
+    }
+
+    function refreshIndexFilter() {
+      if (!indexView || !indexMeta || !indexRoot) {
+        return;
+      }
+      ensureFilterBar(indexRoot);
+      if (filterBar !== null) {
+        if (indexMeta.contexts.size === 0) {
+          filterBar.setAttribute("hidden", "");
+        } else {
+          filterBar.removeAttribute("hidden");
+        }
+      }
+      var res = applyIndexFilter(indexView, indexMeta, indexFilter);
+      if (filterPills !== null) {
+        while (filterPills.childNodes.length > 0) {
+          filterPills.removeChild(filterPills.childNodes[0]);
+        }
+        STATE_PILLS.forEach(function (spec) {
+          var hue = spec[0];
+          var label = spec[1];
+          var cssHue = spec[2];
+          var count = indexMeta.counts[hue] || 0;
+          if (hue !== "all" && count === 0 && indexFilter.hue !== hue) {
+            return;
+          }
+          var pill = document.createElement("button");
+          pill.setAttribute("type", "button");
+          pill.setAttribute("class", "contexts-state-pill" + (indexFilter.hue === hue ? " is-active" : ""));
+          if (cssHue !== null) {
+            var d = document.createElement("span");
+            d.setAttribute("class", "g-dot g-hue-" + cssHue);
+            d.setAttribute("aria-hidden", "true");
+            pill.appendChild(d);
+          }
+          pill.appendChild(document.createTextNode(label + " " + count));
+          pill.addEventListener("click", function () {
+            indexFilter.hue = indexFilter.hue === hue ? "all" : hue;
+            refreshIndexFilter();
+          });
+          filterPills.appendChild(pill);
+        });
+      }
+      if (filterMeta !== null) {
+        while (filterMeta.childNodes.length > 0) {
+          filterMeta.removeChild(filterMeta.childNodes[0]);
+        }
+        var span = document.createElement("span");
+        span.textContent = res.active ? res.shown + " / " + res.total : res.total + " contexts";
+        filterMeta.appendChild(span);
+        if (res.active) {
+          filterClear = document.createElement("button");
+          filterClear.setAttribute("type", "button");
+          filterClear.setAttribute("class", "contexts-filter-clear");
+          filterClear.textContent = "Clear";
+          filterClear.addEventListener("click", function () {
+            indexFilter.text = "";
+            indexFilter.hue = "all";
+            if (filterInput !== null) {
+              filterInput.value = "";
+            }
+            refreshIndexFilter();
+          });
+          filterMeta.appendChild(filterClear);
+        }
+      }
+    }
+
+    function setSettingsOpen(on) {
+      if (!tabbing || settingsPage === null) {
+        return;
+      }
+      settingsOpen = Boolean(on);
+      if (settingsOpen) {
+        root.setAttribute("hidden", "");
+        settingsPage.removeAttribute("hidden");
+      } else {
+        root.removeAttribute("hidden");
+        settingsPage.setAttribute("hidden", "");
+      }
+      aside(chosen.panel);
+      renderSidebar();
+      heads();
+      if (settingsOpen) {
+        document.title = "Settings \u00b7 " + brandName;
+      } else if (shown !== null && shown.shown() !== null) {
+        var cur = shown.shown();
+        document.title = cur.heading || cur.title;
+      }
+    }
+
+    function openContextsHome() {
+      setSettingsOpen(false);
+      if (shown !== null) {
+        shown.show(0);
+      }
+    }
+
+    function openWikiTab() {
+      setSettingsOpen(false);
+      if (shown === null) {
+        return;
+      }
+      var firstWiki = null;
+      shown.ordered().forEach(function (t) {
+        if (firstWiki === null && t.wiki) {
+          firstWiki = t;
+        }
+      });
+      if (firstWiki !== null) {
+        shown.show(firstWiki.n);
+      } else {
+        shown.wiki("Index", true);
+      }
+    }
+
+    function buildSettingsPage() {
+      if (settingsPage === null) {
+        return;
+      }
+      var head = document.createElement("div");
+      head.setAttribute("class", "contexts-settings-head");
+      var h1 = document.createElement("h1");
+      h1.setAttribute("class", "contexts-settings-title");
+      h1.textContent = "Settings";
+      var sub = document.createElement("span");
+      sub.setAttribute("class", "contexts-settings-sub");
+      sub.textContent = "display preferences and node view";
+      head.appendChild(h1);
+      head.appendChild(sub);
+      settingsPage.appendChild(head);
+
+      var grid = document.createElement("div");
+      grid.setAttribute("class", "contexts-settings-grid");
+
+      var dispCard = document.createElement("section");
+      dispCard.setAttribute("class", "contexts-settings-card");
+      var dispTitle = document.createElement("h2");
+      dispTitle.textContent = "Appearance & Reading";
+      dispCard.appendChild(dispTitle);
+      function addSettingRow(key, labelText, helpText, choices, value, onChange) {
+        var row = document.createElement("label");
+        row.setAttribute("class", "contexts-settings-row");
+        var desc = document.createElement("span");
+        desc.setAttribute("class", "contexts-settings-desc");
+        var nameSpan = document.createElement("span");
+        nameSpan.textContent = labelText;
+        desc.appendChild(nameSpan);
+        if (helpText) {
+          var helpSpan = document.createElement("span");
+          helpSpan.setAttribute("class", "contexts-settings-help");
+          helpSpan.textContent = helpText;
+          desc.appendChild(helpSpan);
+        }
+        var sel = document.createElement("select");
+        choices.forEach(function (choice) {
+          var opt = document.createElement("option");
+          opt.value = choice[0];
+          opt.textContent = choice[1];
+          sel.appendChild(opt);
+        });
+        sel.value = value;
+        sel.addEventListener("change", function () {
+          onChange(sel.value);
+        });
+        registerSelect(key, sel);
+        row.appendChild(desc);
+        row.appendChild(sel);
+        dispCard.appendChild(row);
+      }
+      addSettingRow("theme", "Theme", "Dark or light glui palette.", THEMES, chosen.theme, applySetting.theme);
+      addSettingRow("sidebar", "Sidebar", "Keep the navigation sidebar expanded or collapsed.", SIDEBAR, chosen.sidebar, applySetting.sidebar);
+      addSettingRow("runs", "Tool runs", "Fold or expand non-assistant tool runs by default.", RUNS, chosen.runs, applySetting.runs);
+      addSettingRow("panel", "Side panel", "Show starred lines and turns beside context logs.", PANEL, chosen.panel, applySetting.panel);
+      addSettingRow("text", "Assistant text", "Render Markdown or show plain text.", TEXT, chosen.text, applySetting.text);
+      grid.appendChild(dispCard);
+
+      var nodeCard = document.createElement("section");
+      nodeCard.setAttribute("class", "contexts-settings-card");
+      var nodeTitle = document.createElement("h2");
+      nodeTitle.textContent = "Node & Status";
+      nodeCard.appendChild(nodeTitle);
+      settingsStatus = document.createElement("div");
+      settingsStatus.setAttribute("class", "contexts-settings-help");
+      settingsStatus.textContent = "Ready.";
+      nodeCard.appendChild(settingsStatus);
+      var linksRow = document.createElement("div");
+      linksRow.setAttribute("class", "contexts-settings-links");
+      if (plainUrl !== null) {
+        var aPlain = document.createElement("a");
+        aPlain.setAttribute("href", plainUrl);
+        aPlain.textContent = "Open plain HTML pages";
+        linksRow.appendChild(aPlain);
+      }
+      if (hasWiki) {
+        var aWiki = document.createElement("a");
+        aWiki.setAttribute("href", html.getAttribute("data-wiki").split("{path}").join("Index"));
+        aWiki.textContent = "Open wiki";
+        aWiki.addEventListener("click", function (event) {
+          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            openWikiTab();
+          }
+        });
+        linksRow.appendChild(aWiki);
+      }
+      if (linksRow.childNodes.length > 0) {
+        nodeCard.appendChild(linksRow);
+      }
+      grid.appendChild(nodeCard);
+      settingsPage.appendChild(grid);
+    }
+
+    function renderSidebar() {
+      if (!tabbing || sidebarBody === null) {
+        return;
+      }
+      while (sidebarBody.childNodes.length > 0) {
+        sidebarBody.removeChild(sidebarBody.childNodes[0]);
+      }
+      var cur = shown !== null ? shown.shown() : null;
+      var makeItem = function (label, countText, active, onClick, opts) {
+        opts = opts || {};
+        var btn = document.createElement(opts.href ? "a" : "button");
+        btn.setAttribute("class", "contexts-sidebar-item" + (active ? " is-active" : ""));
+        if (opts.href) {
+          btn.setAttribute("href", opts.href);
+        } else {
+          btn.setAttribute("type", "button");
+          btn.addEventListener("click", onClick);
+        }
+        if (opts.title) {
+          btn.setAttribute("title", opts.title);
+        }
+        var mainSpan = document.createElement("span");
+        mainSpan.setAttribute("class", "contexts-sidebar-item-main");
+        if (opts.hue) {
+          var d = document.createElement("span");
+          d.setAttribute("class", "g-dot g-hue-" + opts.hue);
+          d.setAttribute("aria-hidden", "true");
+          mainSpan.appendChild(d);
+        }
+        var textSpan = document.createElement("span");
+        textSpan.setAttribute("class", "contexts-sidebar-item-text" + (opts.mono ? " contexts-sidebar-mono" : ""));
+        textSpan.textContent = label;
+        mainSpan.appendChild(textSpan);
+        btn.appendChild(mainSpan);
+        if (countText !== null && countText !== "") {
+          var cSpan = document.createElement("span");
+          cSpan.setAttribute("class", "contexts-sidebar-count");
+          cSpan.textContent = countText;
+          btn.appendChild(cSpan);
+        }
+        return btn;
+      };
+
+      // Section 1: primary views (no section header).
+      var navSec = document.createElement("div");
+      navSec.setAttribute("class", "contexts-sidebar-section");
+      var ctxCount = indexMeta !== null ? String(indexMeta.counts.all) : "";
+      navSec.appendChild(makeItem("Contexts", ctxCount, !settingsOpen && cur !== null && cur.n === 0, openContextsHome));
+      if (hasWiki) {
+        navSec.appendChild(makeItem("Wiki", "", !settingsOpen && cur !== null && cur.wiki, openWikiTab));
+      }
+      sidebarBody.appendChild(navSec);
+
+      // Section 2: Settings.
+      var setSec = document.createElement("div");
+      setSec.setAttribute("class", "contexts-sidebar-section");
+      setSec.appendChild(makeItem("Settings", "", settingsOpen, function () {
+        setSettingsOpen(!settingsOpen);
+      }));
+      sidebarBody.appendChild(setSec);
+
+      // Section 3: Nodes quick-list (shown when remote nodes are configured).
+      if (indexMeta !== null && indexMeta.nodes.length > 0) {
+        var nodesSec = document.createElement("div");
+        nodesSec.setAttribute("class", "contexts-sidebar-section");
+        var upCount = 1 + indexMeta.nodes.filter(function (n) { return n.reached; }).length;
+        var nodesLbl = document.createElement("div");
+        nodesLbl.setAttribute("class", "contexts-sidebar-label");
+        var nl1 = document.createElement("span");
+        nl1.textContent = "Nodes";
+        var nl2 = document.createElement("span");
+        nl2.textContent = upCount + "/" + (1 + indexMeta.nodes.length);
+        nodesLbl.appendChild(nl1);
+        nodesLbl.appendChild(nl2);
+        nodesSec.appendChild(nodesLbl);
+        nodesSec.appendChild(makeItem("local", String(indexMeta.localCount), false, openContextsHome, {
+          hue: "green",
+          mono: true,
+          title: "Local node (" + indexMeta.localCount + " contexts)"
+        }));
+        indexMeta.nodes.forEach(function (node) {
+          nodesSec.appendChild(makeItem(node.name, node.reached ? String(node.count) : "off", false, null, {
+            href: node.to || null,
+            hue: node.reached ? "green" : "red",
+            mono: true,
+            title: node.title || node.name
+          }));
+        });
+        sidebarBody.appendChild(nodesSec);
+      }
+
+      // Section 4: Open tabs.
+      var tabsSec = document.createElement("div");
+      tabsSec.setAttribute("class", "contexts-sidebar-section");
+      var openTabs = shown !== null ? shown.ordered().filter(function (t) { return t.n !== 0; }) : [];
+      var tabsLbl = document.createElement("div");
+      tabsLbl.setAttribute("class", "contexts-sidebar-label");
+      var tl1 = document.createElement("span");
+      tl1.textContent = "Open tabs";
+      var tl2 = document.createElement("span");
+      tl2.textContent = String(openTabs.length);
+      tabsLbl.appendChild(tl1);
+      tabsLbl.appendChild(tl2);
+      tabsSec.appendChild(tabsLbl);
+      if (openTabs.length === 0) {
+        var none = document.createElement("div");
+        none.setAttribute("class", "contexts-sidebar-empty");
+        none.textContent = "None open";
+        tabsSec.appendChild(none);
+      } else {
+        openTabs.forEach(function (t) {
+          var row = document.createElement("div");
+          row.setAttribute("class", "contexts-sidebar-tab-row");
+          var isCur = !settingsOpen && cur !== null && cur.n === t.n;
+          var item = makeItem(t.title, "", isCur, function () {
+            setSettingsOpen(false);
+            shown.show(t.n);
+          }, { title: t.heading || t.title });
+          var x = document.createElement("button");
+          x.setAttribute("type", "button");
+          x.setAttribute("class", "contexts-sidebar-tab-close");
+          x.setAttribute("title", "Close " + t.title);
+          x.setAttribute("aria-label", "Close " + t.title);
+          x.textContent = "\u00d7";
+          x.addEventListener("click", function () {
+            shown.close(t.n);
+          });
+          row.appendChild(item);
+          row.appendChild(x);
+          tabsSec.appendChild(row);
+        });
+      }
+      sidebarBody.appendChild(tabsSec);
+    }
+
+    if (tabbing) {
+      buildSettingsPage();
+    }
     if (log) {
       edged(html, chosen.width, function (px) {
         save("width", px);
@@ -1955,9 +2624,15 @@ var contexts = (function () {
       });
       document.body.appendChild(ends);
     }
-    look(chosen.look);
+    // Always use the Native look; the Log look is deprecated and hidden.
+    html.classList.add("g-native");
+    html.classList.remove("g-log");
+    if (tabbing) {
+      html.classList.toggle("contexts-sidebar-collapsed", chosen.sidebar === "collapsed");
+    }
     theme(chosen.theme);
     aside(chosen.panel);
+    renderSidebar();
     var page = document.scrollingElement;
     var every = function (tick) {
       var showing = function () {
@@ -2105,8 +2780,22 @@ var contexts = (function () {
               window.history.pushState(state, "", url);
             },
             showing: function () {
+              if (settingsOpen) {
+                setSettingsOpen(false);
+              }
               aside(chosen.panel);
               heads();
+              renderSidebar();
+            },
+            on_tabs: function () {
+              renderSidebar();
+            },
+            on_index: function (steps, tab0, view0) {
+              indexMeta = summarizeIndex(steps);
+              indexView = view0;
+              indexRoot = tab0.root;
+              refreshIndexFilter();
+              renderSidebar();
             },
             top: function () {
               return page ? page.scrollTop : 0;
@@ -2171,6 +2860,12 @@ var contexts = (function () {
         body: html.getAttribute("data-body"),
         get: get,
         status: status,
+        on_facts: log ? null : function (steps, view0) {
+          indexMeta = summarizeIndex(steps);
+          indexView = view0;
+          indexRoot = root;
+          refreshIndexFilter();
+        },
         keep: function (update) {
           keepRows(document, update);
         },
@@ -2192,5 +2887,5 @@ var contexts = (function () {
     }
   }
 
-  return { start: start, tabs: tabs, placeOf: placeOf, LOOKS: LOOKS, THEMES: THEMES, RUNS: RUNS, PANEL: PANEL, SECTION: SECTION, TEXT: TEXT };
+  return { start: start, tabs: tabs, placeOf: placeOf, summarizeIndex: summarizeIndex, applyIndexFilter: applyIndexFilter, THEMES: THEMES, RUNS: RUNS, PANEL: PANEL, SECTION: SECTION, TEXT: TEXT, SIDEBAR: SIDEBAR };
 })();

@@ -93,7 +93,6 @@ FILES = {
     "contexts.js": "web/contexts.js",
     "glui.css": "web/glui.css",
     "native.css": "web/native.css",
-    "log.css": "web/log.css",
     "contexts.css": "web/contexts.css",
     # contexts.js fetches these beside itself.
     "compiled/contexts.json": "web/compiled/contexts.json",
@@ -104,7 +103,7 @@ FILES = {
 }
 TYPES = {".js": "text/javascript", ".css": "text/css", ".json": "application/json"}
 SCRIPTS = ("lem.js", "glem.js", "glui.js", "contexts.js")
-STYLESHEETS = ("glui.css", "native.css", "log.css", "contexts.css")
+STYLESHEETS = ("glui.css", "native.css", "contexts.css")
 # The view's pages run this server's scripts, styles and fetches, and draw images from
 # data: URLs alone, such as Prose's figures of SVG (glui.js); its data, nothing at all.
 PAGE_CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; "
@@ -470,9 +469,10 @@ class View:
         files = f"{pages.base}/lem/files/"
         home = f"{h(pages.base)}/"
         lem = f"{home}lem/"
+        plain = f"{pages.plain}/" if plain is None else plain
         data = (f' data-facts="{h(facts)}" data-store="{lem}store/session"'
                 f' data-index="{lem}facts/" data-tab="{lem}tab/{{id}}"'
-                f' data-log="{home}c/{{id}}" data-home="{home}"'
+                f' data-log="{home}c/{{id}}" data-home="{home}" data-plain="{h(plain)}"'
                 + ("" if opens is None else f' data-open="{h(opens)}"'))
         csp = PAGE_CSP
         if self.wiki is not None:
@@ -489,7 +489,6 @@ class View:
             "" if grow is None else f' data-grow="{h(grow)}"') + (
             "" if stars is None else f' data-stars="{h(stars)}"') + (
             "" if pins is None else f' data-pins="{h(pins)}"')
-        plain = f"{pages.plain}/" if plain is None else plain
         return Response(200, (
             f"<!doctype html>\n<html lang=en{data}>\n<head>\n<meta charset=utf-8>\n"
             '<meta name=viewport content="width=device-width, initial-scale=1">\n'

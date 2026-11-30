@@ -1522,6 +1522,124 @@
         return it.said;
       },
       ["wrong: couldn't load the page: 500 Internal Server Error"]
+    ],
+    [
+      "Log look is deprecated and hidden; sidebar setting is exported",
+      function () {
+        return [
+          "LOOKS=" + String(contexts.LOOKS),
+          "SIDEBAR=" + contexts.SIDEBAR.map(function (p) { return p[0]; }).join(",")
+        ];
+      },
+      ["LOOKS=undefined", "SIDEBAR=open,collapsed"]
+    ],
+    [
+      "summarizeIndex and applyIndexFilter filter rows by text and state hue, hiding empty tag and node headers",
+      function () {
+        var indexSteps = [
+          ["+", "Page", { title: "Root contexts" }],
+          ["+", "Tag", { name: "ml", rank: 0, count: 1 }],
+          ["+", "Tag", { name: "ui", rank: 1, count: 1 }],
+          ["+", "Context", { id: "a (1)", title: "Train model", model: "gpt", turns: 1, lines: 10, size: "1K", changed: "now", rank: 0, to: "/c/1", label: "trainer", tags: "ml", keep: "/roots/1", node: "" }],
+          ["+", "Tagged", { id: "a (1)", tag: "ml" }],
+          ["+", "Activity", { id: "a (1)", hue: "Green", why: "running" }],
+          ["+", "Context", { id: "b (2)", title: "Sidebar CSS", model: "claude", turns: 2, lines: 20, size: "2K", changed: "now", rank: 1, to: "/c/2", label: "web", tags: "ui", keep: "/roots/2", node: "" }],
+          ["+", "Tagged", { id: "b (2)", tag: "ui" }],
+          ["+", "Activity", { id: "b (2)", hue: "Yellow", why: "waiting" }],
+          ["+", "Context", { id: "c (3)", title: "Untagged idle", model: "gpt", turns: 1, lines: 5, size: "1K", changed: "now", rank: 2, to: "/c/3", label: "", tags: "", keep: "/roots/3", node: "" }],
+          ["+", "Node", { name: "gpu-1", rank: 3, title: "gpu-1: 1 root context", reached: true, to: "/n/gpu-1/lem/" }],
+          ["+", "Context", { id: "gpu-1/r (4)", title: "Eval job", model: "gpt", turns: 3, lines: 30, size: "3K", changed: "now", rank: 4, to: "/n/gpu-1/c/4", label: "", tags: "", keep: "", node: "gpu-1" }],
+          ["+", "Activity", { id: "gpu-1/r (4)", hue: "Red", why: "failed" }]
+        ];
+        var it = page({ grow: null });
+        var meta = null;
+        it = page({
+          grow: null,
+          on_facts: function (steps) {
+            meta = contexts.summarizeIndex(steps);
+          }
+        });
+        answer(it, "/f/page", null, indexSteps);
+        var hiddenIds = function () {
+          var out = [];
+          it.view.elements.forEach(function (w, el) {
+            var cls = el.getAttribute("class") || "";
+            if (cls.split(/\s+/).indexOf("contexts-filtered-out") >= 0) {
+              out.push(Array.isArray(w.id) ? w.id.join(":") : String(w.id));
+            }
+          });
+          out.sort();
+          return out.join(",");
+        };
+        var r1 = contexts.applyIndexFilter(it.view, meta, { text: "", hue: "Green" });
+        var h1 = hiddenIds();
+        var r2 = contexts.applyIndexFilter(it.view, meta, { text: "eval", hue: "all" });
+        var h2 = hiddenIds();
+        var r3 = contexts.applyIndexFilter(it.view, meta, { text: "", hue: "all" });
+        var h3 = hiddenIds();
+        return [
+          "counts=" + [meta.counts.all, meta.counts.Green, meta.counts.Yellow, meta.counts.Red, meta.counts.Gray, meta.localCount, meta.nodes[0].count].join("/"),
+          "r1=" + r1.shown + "/" + r1.total + " hidden=" + h1,
+          "r2=" + r2.shown + "/" + r2.total + " hidden=" + h2,
+          "r3=" + r3.shown + "/" + r3.total + " hidden=" + h3
+        ];
+      },
+      [
+        "counts=4/1/1/1/1/3/1",
+        "r1=1/4 hidden=Ctx::c (3),Ctx::gpu-1/r (4),Ctx:ui:b (2),NodeRow:gpu-1,TagRow:ui,UntaggedRow",
+        "r2=1/4 hidden=Ctx::c (3),Ctx:ml:a (1),Ctx:ui:b (2),TagRow:ml,TagRow:ui,UntaggedRow",
+        "r3=4/4 hidden="
+      ]
+    ],
+    [
+      "tabs notifies on_tabs and on_index and exposes ordered() for sidebar sync",
+      function () {
+        var doc = new standInDom.Document();
+        var events = [];
+        var indexSeen = [];
+        var waiting = new Map();
+        var strip = contexts.tabs({
+          holder: doc.createElement("div"),
+          strip: doc.createElement("div"),
+          program: CONTEXTS_TESTS.program,
+          strip_program: CONTEXTS_TESTS.tabs,
+          index: "/f/index",
+          tab: "/f/tab/{id}",
+          log: "/c/{id}",
+          home: "/",
+          kept: { tabs: [], tab: "0", places: {} },
+          keep_tabs: function () {},
+          keep_place: function () {},
+          at: function () { return null; },
+          get: function (url, done) { waiting.set(url, done); },
+          status: function () {},
+          settings: function () { return {}; },
+          title: function () {},
+          address: function () {},
+          showing: function () {},
+          top: function () { return 0; },
+          go: function () {},
+          end: function () {},
+          keep: function (r, u) { u(); },
+          on_tabs: function (list, cur) {
+            events.push(list.map(function (t) { return t.n + ":" + t.title; }).join(",") + "@" + (cur ? cur.n : "-"));
+          },
+          on_index: function (steps) {
+            indexSeen.push(steps.length);
+          }
+        });
+        waiting.get("/f/index")(null, [["+", "Page", { title: "Root contexts" }]]);
+        strip.open(5, true);
+        waiting.get("/f/tab/5")(null, { id: "5", title: "ctx-5", facts: "/f/c/5" });
+        strip.close(5);
+        return [
+          "index=" + indexSeen.join(","),
+          "ordered=" + strip.ordered().map(function (t) { return t.n; }).join(","),
+          "last=" + events[events.length - 1],
+          "sawTitle=" + events.some(function (e) { return e.indexOf("5:ctx-5") >= 0; })
+        ];
+      },
+      ["index=1", "ordered=0", "last=0:Index@0", "sawTitle=true"]
     ]
   ];
 
