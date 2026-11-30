@@ -614,12 +614,13 @@ class View:
         version: one from before the view took the plain pages' place shows it there, and
         one since sends it on to its place."""
         node = listing.remote
+        link_base = getattr(listing, "link_base", node.base)
         roots, busy, gone = listing.roots(), listing.doing(), listing.away()
         host = (node.hello or {}).get("host")
         title = listing.why or (f"{host if isinstance(host, str) else node.name}: "
                                 f"{len(roots)} root context{'' if len(roots) == 1 else 's'}")
         steps = [["+", "Node", {"name": node.name, "rank": rank, "title": safe_text(title),
-                                "reached": listing.why is None, "to": f"{node.base}/lem/"}]]
+                                "reached": listing.why is None, "to": f"{link_base}/lem/"}]]
         for fields in roots:
             rank += 1
             mine = {name: value for name, value in fields.items() if name not in ("tags", "keep")}

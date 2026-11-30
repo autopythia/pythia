@@ -26,6 +26,7 @@ from ..registry import abbreviate, registry_path, save_prefix_of
 from .contexts import Roots, shown_path
 from .pages import _KEY, LEGACY, absent_note, when
 from . import config, remote, stdio, unix
+from .http_client import TokenError, read_token_file
 from .server import ADDRESS, App, Server
 from .store import Store
 from .styles import DEFAULT_STYLE, Styles
@@ -137,6 +138,13 @@ def build_parser() -> argparse.ArgumentParser:
         "the settings to read, in place of ~/.pythia/node.ini, as below; 'none' reads none. "
         f"A relative path is from the launch directory (default: ${config.ENV}, else "
         "~/.pythia/node.ini, if it's there)"))
+    parser.add_argument("--token-file", metavar="FILE", default=None, help=(
+        "enable the internal Bearer-authenticated HTTP/1.1 API (/v1/ and X-Pythia-Base "
+        "proxy mode) using the private secret in FILE (created 0600 if missing); 'none' "
+        "disables it"))
+    parser.add_argument("--public-origin", metavar="ORIGIN", action="append", default=[], help=(
+        "trusted browser Origin (e.g. https://autopythia.cloud) allowed on POST when "
+        "proxied through an edge server with --token-file; repeatable"))
     return parser
 
 
@@ -283,7 +291,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         finally:
             signal.signal(signal.SIGTERM, previous)
     port = next(each for each in (args.port, settings.port, DEFAULT_PORT) if each is not None)
-    app = App(roots, style=style, styles=styles, store=store, remotes=remotes)
+    said = roots.problem() or _counted(roots)
+    token_opt = args.token_file if args.token_file is not None else settings.token_file
+    api_token: Optional[str] = None
+    token_path: Optional[Path] = None
+    if token_opt and token_opt != "none":
+        token_path = Path(token_opt).expanduser().absolute()
+        try:
+            api_token = read_token_file(token_path, create=True)
+        except TokenError as exc:
+            _error(f"{exc}.")
+            return 1
+    app = App(roots, style=style, styles=styles, store=store, remotes=remotes,
+              api_token=api_token, public_origins=args.public_origin, said=said)
     try:
         server = Server(app, port)
     except OSError as exc:
@@ -291,17 +311,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                "or --port 0 for a free one.")
         return 1
     try:
-        return _serve(server, roots, settings.path)
+        return _serve(server, roots, settings.path, token_path=token_path)
     finally:
         app.close()
 
 
-def _serve(server: Server, roots: Roots, settings: Optional[Path] = None) -> int:
+def _serve(server: Server, roots: Roots, settings: Optional[Path] = None, *,
+           token_path: Optional[Path] = None) -> int:
     with server:
         if settings is not None:
             _say(f"settings: {shown_path(settings)}")
         _say(roots.problem() or _counted(roots))
         _say(server.url)
+        if token_path is not None:
+            _say(f"internal HTTP API: http://{ADDRESS}:{server.server_port}/v1/ "
+                 f"(token file: {shown_path(token_path)})")
         files = server.app.view.files
         if files.missing():
             _say(f"glui's view can't be shown: it needs files that aren't in "

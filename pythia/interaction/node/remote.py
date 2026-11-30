@@ -31,9 +31,14 @@ import shlex
 import subprocess
 import threading
 import time
-from typing import Deque, Dict, List, NamedTuple, Optional, Sequence
+from pathlib import Path
+from typing import Callable, Deque, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from .activity import GRAY, GREEN, ORANGE, RED, YELLOW
+from .http_client import (BASE_HEADER, FORWARDED_HOST_HEADER, FORWARDED_PROTO_HEADER,
+                          PROTOCOL_NAME, HttpPool, TokenError, UpstreamProtocolError,
+                          UpstreamTimeout, UpstreamUnreachable, build_client_ssl_context,
+                          read_token_file, validate_upstream_url)
 from .pages import Response
 
 # The protocol of a node on its standard streams, which its first line says.
@@ -74,11 +79,16 @@ HUES = frozenset((GRAY, GREEN, YELLOW, ORANGE, RED))
 
 class Way(NamedTuple):
     """A remote node, as the server reaches it: its name, the command that does, and how
-    long a request waits for it (``Remote``)."""
+    long a request waits for it (``Remote``), or an HTTP/HTTPS origin URL and token file
+    (``HttpRemote``)."""
 
     name: str
-    argv: List[str]
+    argv: Sequence[str] = ()
     timeout: float = TIMEOUT
+    url: Optional[str] = None
+    token_file: Optional[str] = None
+    ca_file: Optional[str] = None
+    allow_insecure_http: bool = False
 
 
 def node_words(pythia: str = PYTHIA, python: Sequence[str] = PYTHON,
@@ -331,13 +341,187 @@ class Remote:
             answer.put(self._unreachable(why))
 
 
+_TEXT_TYPES = frozenset(("text/html", "text/plain", "application/json",
+                         "text/javascript", "text/css"))
+_FORWARD_RESPONSE_HEADERS = frozenset(("allow", "content-disposition"))
+
+
+class HttpRemote:
+    """A remote node reached by HTTP/1.1 over TCP (local loopback, ``ssh -L``, ``ssh -R``,
+    or ``https://``), authenticated with ``Authorization: Bearer`` from ``token_file``."""
+
+    def __init__(self, name: str, url: str, base: str, *,
+                 token_file: Optional[str] = None, token: Optional[str] = None,
+                 ca_file: Optional[str] = None, allow_insecure_http: bool = False,
+                 timeout: float = TIMEOUT, retry: float = RETRY) -> None:
+        self.name = name
+        self.url = url
+        self.base = base
+        self.token_file = token_file
+        self._explicit_token = token
+        self.ca_file = ca_file
+        self.allow_insecure_http = allow_insecure_http
+        self.timeout = timeout
+        self.retry = retry
+        self.hello: Optional[dict] = None
+        self.why: Optional[str] = None
+        self._target = validate_upstream_url(url, allow_insecure_http=allow_insecure_http)
+        self._ssl_context = (build_client_ssl_context(ca_file)
+                             if self._target.scheme == "https" else None)
+        self._lock = threading.Lock()
+        self._pool: Optional[HttpPool] = None
+        self._closed = False
+
+    def _get_pool(self) -> HttpPool:
+        with self._lock:
+            if self._closed:
+                raise UpstreamUnreachable("the server is stopping")
+            if self._pool is not None:
+                return self._pool
+            if self._explicit_token is not None:
+                token = self._explicit_token
+            elif self.token_file is not None:
+                token = read_token_file(Path(self.token_file))
+            else:
+                raise TokenError("no token_file configured for HTTP remote")
+            pool = HttpPool(
+                self._target, token=token, timeout=self.timeout,
+                max_bytes=MAX_ANSWER, ssl_context=self._ssl_context,
+            )
+            self._pool = pool
+            return pool
+
+    def _reset_pool(self) -> None:
+        with self._lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.close()
+
+    def _unreachable(self, why: Optional[str]) -> Response:
+        return _plain(502, f"The remote node {self.name} can't be reached: {why}.")
+
+    def health(self, *, wait: Optional[float] = None) -> Optional[dict]:
+        """Probe ``GET /v1/health`` on the remote node and cache the result in ``self.hello``."""
+        waits = self.timeout if wait is None else min(wait, self.timeout)
+        try:
+            pool = self._get_pool()
+            resp = pool.request("GET", "/v1/health", timeout=waits)
+        except (TokenError, UpstreamUnreachable, UpstreamTimeout, UpstreamProtocolError) as exc:
+            self.why = str(exc)
+            return None
+        if resp.status != 200:
+            if resp.status == 401:
+                self._reset_pool()
+            self.why = f"health returned HTTP {resp.status}"
+            return None
+        data = _json(resp.body)
+        if not isinstance(data, dict) or data.get("protocol") != PROTOCOL_NAME:
+            self.why = "it didn't answer as a pythia-http/1 node"
+            return None
+        self.hello = data
+        self.why = None
+        return data
+
+    def contexts(self, *, wait: Optional[float] = None) -> Optional[dict]:
+        """Fetch base-path-free ``GET /v1/contexts`` JSON from the remote node."""
+        waits = self.timeout if wait is None else min(wait, self.timeout)
+        try:
+            pool = self._get_pool()
+            resp = pool.request("GET", "/v1/contexts", timeout=waits)
+        except (TokenError, UpstreamUnreachable, UpstreamTimeout, UpstreamProtocolError) as exc:
+            self.why = str(exc)
+            return None
+        if resp.status != 200:
+            if resp.status == 401:
+                self._reset_pool()
+            self.why = f"contexts returned HTTP {resp.status}"
+            return None
+        data = _json(resp.body)
+        if not isinstance(data, dict):
+            self.why = "contexts returned non-object JSON"
+            return None
+        self.why = None
+        return data
+
+    def request(self, method: str, target: str, host: str, *, origins: Sequence[str] = (),
+                marked: bool = False, content_type: Optional[str] = None,
+                body: Optional[bytes] = None, wait: Optional[float] = None,
+                base: Optional[str] = None, forwarded_proto: Optional[str] = None,
+                forwarded_host: Optional[str] = None) -> Response:
+        effective_base = self.base if base is None else base
+        if target == effective_base or target.startswith(effective_base + "?"):
+            return Response(308, location=f"{effective_base}/")
+        if not target.startswith(effective_base + "/"):
+            return _plain(404, "Not found.")
+        upstream_target = target[len(effective_base):]
+        headers: List[Tuple[str, str]] = [(BASE_HEADER, effective_base)]
+        if method == "POST":
+            for origin in origins:
+                headers.append(("Origin", origin))
+            if marked:
+                headers.append(("X-Pythia-View", "1"))
+            if content_type is not None:
+                headers.append(("Content-Type", content_type))
+            headers.append((FORWARDED_PROTO_HEADER, forwarded_proto or "http"))
+            headers.append((FORWARDED_HOST_HEADER, forwarded_host or host))
+        waits = self.timeout if wait is None else min(wait, self.timeout)
+        try:
+            pool = self._get_pool()
+            resp = pool.request(method, upstream_target, headers=headers, body=body,
+                                timeout=waits)
+        except TokenError as exc:
+            self.why = str(exc)
+            return self._unreachable(str(exc))
+        except UpstreamTimeout:
+            return _plain(504, f"The remote node {self.name} didn't answer in {waits:g} s.")
+        except (UpstreamUnreachable, UpstreamProtocolError) as exc:
+            self.why = str(exc)
+            return self._unreachable(str(exc))
+        if resp.status == 401:
+            self._reset_pool()
+        kept_headers = [(k, v) for k, v in resp.headers
+                        if k.lower() in _FORWARD_RESPONSE_HEADERS]
+        disposition = next((v for k, v in kept_headers
+                            if k.lower() == "content-disposition"), "")
+        is_text = (resp.content_type in _TEXT_TYPES
+                   and not disposition.lower().startswith("attachment"))
+        if is_text:
+            return Response(resp.status, resp.body.decode("utf-8", "replace"),
+                            content_type=resp.content_type, location=resp.location,
+                            headers=kept_headers, csp=resp.csp)
+        return Response(resp.status, content_type=resp.content_type, location=resp.location,
+                        headers=kept_headers, csp=resp.csp, raw=resp.body)
+
+
+def make_remote(way: Way, base: str) -> Union[Remote, HttpRemote]:
+    """Build either an ``HttpRemote`` (TCP HTTP/1.1) or legacy stdio ``Remote`` from ``way``."""
+    if way.url is not None:
+        return HttpRemote(
+            way.name, way.url, base, token_file=way.token_file, ca_file=way.ca_file,
+            allow_insecure_http=way.allow_insecure_http, timeout=way.timeout,
+        )
+    return Remote(way.name, way.argv, base, timeout=way.timeout)
+
+
 class Listing(NamedTuple):
     """What a remote node's view's index says of its roots (``view.py``): its steps, or
     why it says nothing."""
 
-    remote: Remote
+    remote: Union[Remote, HttpRemote]
     steps: list
     why: Optional[str]
+    base: Optional[str] = None
+
+    @property
+    def link_base(self) -> str:
+        return self.remote.base if self.base is None else self.base
 
     def _facts(self, name: str, types: Dict[str, type],
                too: Optional[Dict[str, type]] = None) -> List[dict]:
@@ -359,7 +543,7 @@ class Listing(NamedTuple):
         at ``c/N`` past its base, or at ``lem/c/N`` on a node from before the view took
         the plain pages' place."""
         roots: Dict[str, dict] = {}
-        logs = (f"{self.remote.base}/c/", f"{self.remote.base}/lem/c/")
+        logs = (f"{self.link_base}/c/", f"{self.link_base}/lem/c/")
         for fields in sorted(self._facts("Context", ROOT, ROOT_TOO),
                              key=lambda each: each["rank"]):
             if fields["to"].startswith(logs):
@@ -377,22 +561,33 @@ class Listing(NamedTuple):
         return {fields["id"]: fields for fields in self._facts("Away", AWAY)}
 
 
-def listings(remotes: Sequence[Remote], wait: float = LISTING_WAIT) -> List[Listing]:
+def listings(remotes: Sequence[Union[Remote, HttpRemote]], wait: float = LISTING_WAIT, *,
+             base_for: Optional[Callable[[Union[Remote, HttpRemote]], str]] = None
+             ) -> List[Listing]:
     """Each remote's listing, asked for at once, in their order."""
     found: List[Optional[Listing]] = [None] * len(remotes)
 
-    def ask(at: int, remote: Remote) -> None:
+    def ask(at: int, remote: Union[Remote, HttpRemote]) -> None:
+        link_base = (base_for(remote) if base_for is not None and isinstance(remote, HttpRemote)
+                     else remote.base)
         try:
-            answer = remote.request("GET", f"{remote.base}/lem/facts/", "127.0.0.1", wait=wait)
+            if isinstance(remote, HttpRemote):
+                if remote.hello is None:
+                    remote.health(wait=wait)
+                answer = remote.request("GET", f"{link_base}/lem/facts/", "127.0.0.1",
+                                        wait=wait, base=link_base)
+            else:
+                answer = remote.request("GET", f"{remote.base}/lem/facts/", "127.0.0.1",
+                                        wait=wait)
         except Exception as exc:  # a bug of its, which shouldn't take the index with it
             found[at] = Listing(remote, [], f"The remote node {remote.name} couldn't be asked: "
-                                f"{type(exc).__name__}: {exc}")
+                                f"{type(exc).__name__}: {exc}", link_base)
             return
         steps = _json(answer.body.encode("utf-8", "replace")) if answer.status == 200 else None
         why = None if isinstance(steps, list) else (
             answer.body.strip() if answer.status != 200 else
             f"The remote node {remote.name} answered with what isn't an index.")
-        found[at] = Listing(remote, steps if why is None else [], why)
+        found[at] = Listing(remote, steps if why is None else [], why, link_base)
 
     threads = [threading.Thread(target=ask, args=(at, remote), daemon=True)
                for at, remote in enumerate(remotes)]

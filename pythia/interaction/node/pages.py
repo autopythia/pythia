@@ -1145,13 +1145,17 @@ class Pages:
         self.listings: Callable[[], list] = list
 
     def view(self, *, style: Optional[str] = None,
-             here: Optional[Tuple[str, List[Tuple[str, str]]]] = None) -> "Pages":
-        """A copy of these pages for one request: in ``style``, at ``here``."""
+             here: Optional[Tuple[str, List[Tuple[str, str]]]] = None,
+             base: Optional[str] = None) -> "Pages":
+        """A copy of these pages for one request: in ``style``, at ``here``, under ``base``."""
         view = copy.copy(self)
         if style is not None:
             view.style = style
         if here is not None:
             view.here = (here[0], list(here[1]))
+        if base is not None:
+            view.base = base
+            view.plain = f"{base}/{LEGACY}"
         return view
 
     # URLs. A context's path is its ID, its number, percent-encoded as any ID would be.
@@ -1290,15 +1294,16 @@ class Pages:
         node from before the glui view took their place, and its view's since; and to its
         view at ``lem/``, which is its view on a node of any version (``view.moved``)."""
         node = listing.remote
-        pages = self._a(f"{node.base}/", "Its pages")
-        view = self._a(f"{node.base}/lem/", "in glui's view")
+        link_base = getattr(listing, "link_base", node.base)
+        pages = self._a(f"{link_base}/", "Its pages")
+        view = self._a(f"{link_base}/lem/", "in glui's view")
         head = f"<h2>Remote node {h(node.name)}</h2>\n<p>{pages} · {view}</p>\n"
         if listing.why is not None:
             return head + f"<p class=dim>{h(listing.why)}</p>\n"
         roots = listing.roots()
         rows = []
         for root in roots:
-            link = self._a(f"{node.base}/c/{root['to'].rsplit('/', 1)[1]}", root["id"])
+            link = self._a(f"{link_base}/c/{root['to'].rsplit('/', 1)[1]}", root["id"])
             rows.append(f"<tr><td class=nw>{link}</td><td>{h(root['model'])}</td>"
                         f"<td class=r>{root['turns']:,}</td><td class=r>{root['lines']:,}</td>"
                         f"<td class=r>{h(root['size'])}</td><td class=nw>{h(root['changed'])}"

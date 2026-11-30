@@ -109,8 +109,9 @@ timeout = 5
     def test_what_isnt_a_setting(self):
         name = "isn't a node's name: letters, digits, '.', '_' and '-', from a letter or a digit"
         keys = ("its keys are host, user, port, identity, options, pythia, python, registry, "
-                "timeout and command")
-        sections = "give [node], [remote NAME], [gateway] ([https] is an alias) or [acme]"
+                "timeout, command, url, token_file, ca_file and allow_insecure_http")
+        sections = ("give [node], [remote NAME], [gateway] ([https] is an alias), [acme] "
+                    "or [edge]")
         for text, why in (
                 ("port = 1\n", "line 1: 'port = 1' comes before any [section]"),
                 ("[node]\nhost\n", "line 2: 'host' isn't a [section], or a key = value"),
@@ -124,7 +125,7 @@ timeout = 5
                 ("[remote a@b]\n", f"[remote a@b]: 'a@b' {name}"),
                 ("[remote a]\n[remote  a]\n", "[remote  a]: remote a comes twice"),
                 ("[node]\nPort = 1\n", "[node] has no Port: its keys are registry, store, "
-                                       "port and style"),
+                                       "port, style and token_file"),
                 ("[remote a]\nhosts = b\n", f"[remote a] has no hosts: {keys}"),
                 ("[node]\nport = x\n", "[node] port: 'x' isn't a port: give 0 to 65535"),
                 ("[node]\nport = 65536\n", "[node] port: '65536' isn't a port: give 0 to "

@@ -91,6 +91,7 @@ stops the server, which says where.
 from __future__ import annotations
 
 import configparser
+import ipaddress
 import os
 import re
 import shlex
@@ -101,19 +102,51 @@ from .._config_file import read_config_bytes
 from .contexts import shown_path
 from .gateway import config as gateway_config
 from ._settings import OFF, Invalid, here as _here, known as _known, listed as _listed
+from .http_client import validate_upstream_url
 from .remote import NAME, PYTHIA, PYTHON, TIMEOUT, Way, ssh_command
 
 # What names the settings' file in place of ~/.pythia/node.ini, or none.
 ENV = "PYTHIA_NODE_CONFIG"
 MAX_BYTES = 64 * 1024
-NODE_KEYS = ("registry", "store", "port", "style")
+NODE_KEYS = ("registry", "store", "port", "style", "token_file")
 REMOTE_KEYS = ("host", "user", "port", "identity", "options", "pythia", "python",
-               "registry", "timeout", "command")
+               "registry", "timeout", "command", "url", "token_file", "ca_file",
+               "allow_insecure_http")
+_HTTP_REMOTE_KEYS = ("url", "token_file", "ca_file", "allow_insecure_http")
+EDGE_KEYS = ("bind", "port", "upstream", "upstream_token_file", "secret_file", "static_dir",
+             "public_hosts", "behind_tls", "cert", "key", "acme_state", "acme_name",
+             "allow_cidrs", "allow_cidrs_file", "ca_file", "allow_insecure_http", "timeout",
+             "max_requests")
 MAX_TIMEOUT = 3600.0
+MAX_EDGE_REQUESTS = 1024
 _DIGITS = re.compile(r"[0-9]+\Z")
 _SECONDS = re.compile(r"[0-9]+(?:\.[0-9]+)?\Z")
 # A host or a user, as ssh takes one: a word, which doesn't start as an option does.
 _SSH_WORD = re.compile(r"[^\s-]\S*\Z")
+_HOST_PORT = re.compile(r"(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9._-]+)(?::[0-9]{1,5})?\Z")
+
+
+class EdgeSettings(NamedTuple):
+    """``[edge]``: settings for the proxy variant of the node server (``edge.py``)."""
+
+    bind: Optional[str] = None
+    port: Optional[int] = None
+    upstream: Optional[str] = None
+    upstream_token_file: Optional[str] = None
+    secret_file: Optional[str] = None
+    static_dir: Optional[str] = None
+    public_hosts: Tuple[str, ...] = ()
+    behind_tls: bool = False
+    cert: Optional[str] = None
+    key: Optional[str] = None
+    acme_state: Optional[str] = None
+    acme_name: Optional[str] = None
+    allow_cidrs: Tuple[str, ...] = ()
+    allow_cidrs_file: Optional[str] = None
+    ca_file: Optional[str] = None
+    allow_insecure_http: bool = False
+    timeout: Optional[float] = None
+    max_requests: Optional[int] = None
 
 
 class Settings(NamedTuple):
@@ -127,6 +160,8 @@ class Settings(NamedTuple):
     remotes: Tuple[Way, ...] = ()
     gateway: Optional[gateway_config.Gateway] = None
     acme: Optional[gateway_config.Acme] = None
+    token_file: Optional[str] = None
+    edge: Optional[EdgeSettings] = None
 
 
 def default_path() -> Path:
@@ -178,6 +213,7 @@ def parse(text: str, source: str = "node.ini", home: Optional[Path] = None,
     remotes: Dict[str, Way] = {}
     gateway: Optional[gateway_config.Gateway] = None
     acme: Optional[gateway_config.Acme] = None
+    edge: Optional[EdgeSettings] = None
     for section in parser.sections():
         values = {key: parser.get(section, key) for key in parser.options(section)}
         where, words = f"{source}: [{section}]", section.split()
@@ -201,10 +237,15 @@ def parse(text: str, source: str = "node.ini", home: Optional[Path] = None,
             if acme is not None:
                 raise Invalid(f"{where}: [acme] comes twice")
             acme = gateway_config.acme(values, where, home)
+        elif words == ["edge"]:
+            if edge is not None:
+                raise Invalid(f"{where}: [edge] comes twice")
+            edge = _edge(values, where, home)
         else:
             raise Invalid(f"{where} isn't a section of node.ini: give [node], [remote NAME], "
-                          "[gateway] ([https] is an alias) or [acme]")
-    return Settings(remotes=tuple(remotes.values()), gateway=gateway, acme=acme, **(node or {}))
+                          "[gateway] ([https] is an alias), [acme] or [edge]")
+    return Settings(remotes=tuple(remotes.values()), gateway=gateway, acme=acme, edge=edge,
+                    **(node or {}))
 
 
 def _syntax(exc: configparser.Error, lines: Sequence[str]) -> str:
@@ -230,7 +271,7 @@ def _node(values: Dict[str, str], where: str, home: Path) -> dict:
     """[node]'s settings, by name."""
     _known(values, NODE_KEYS, where)
     node: dict = {}
-    for key in ("registry", "store"):
+    for key in ("registry", "store", "token_file"):
         if key in values:
             node[key] = _here(values[key], f"{where} {key}", home, off=True)
     if "port" in values:
@@ -248,6 +289,26 @@ def _remote(name: str, values: Dict[str, str], where: str, home: Path) -> Way:
     _known(values, REMOTE_KEYS, where)
     timeout = (_seconds(values["timeout"], f"{where} timeout") if "timeout" in values
                else TIMEOUT)
+    if any(key in values for key in _HTTP_REMOTE_KEYS):
+        also = [key for key in REMOTE_KEYS if key in values
+                and key not in (*_HTTP_REMOTE_KEYS, "timeout")]
+        if also:
+            raise Invalid(f"{where}: HTTP url reaches it in the place of {_listed(also)}: "
+                          "give one or the other")
+        if "url" not in values:
+            raise Invalid(f"{where}: give url = http://127.0.0.1:PORT (or https://...)")
+        if "token_file" not in values:
+            raise Invalid(f"{where}: give token_file = FILE for an HTTP remote")
+        allow_insecure = _yes_no(values["allow_insecure_http"],
+                                 f"{where} allow_insecure_http") \
+            if "allow_insecure_http" in values else False
+        try:
+            target = validate_upstream_url(values["url"], allow_insecure_http=allow_insecure)
+        except ValueError as exc:
+            raise Invalid(f"{where} url: {exc}") from None
+        token_file = _here(values["token_file"], f"{where} token_file", home)
+        ca_file = _here(values["ca_file"], f"{where} ca_file", home) if "ca_file" in values else None
+        return Way(name, (), timeout, target.base_url, token_file, ca_file, allow_insecure)
     if "command" in values:
         also = [key for key in REMOTE_KEYS if key in values and key not in
                 ("command", "timeout")]
@@ -269,6 +330,76 @@ def _remote(name: str, values: Dict[str, str], where: str, home: Path) -> Way:
     return Way(name, ssh_command(host, user=user, port=port, identity=identity,
                                  options=options, pythia=pythia, python=python,
                                  registry=registry), timeout)
+
+
+def _edge(values: Dict[str, str], where: str, home: Path) -> EdgeSettings:
+    """[edge]'s settings for the proxy variant of the node server."""
+    _known(values, EDGE_KEYS, where)
+    bind = values.get("bind")
+    if bind is not None:
+        bind = bind.strip()
+        if not bind or any(ch.isspace() for ch in bind):
+            raise Invalid(f"{where} bind: give a host or IP address")
+    port = _port(values["port"], f"{where} port", lowest=0) if "port" in values else None
+    allow_insecure = (_yes_no(values["allow_insecure_http"], f"{where} allow_insecure_http")
+                      if "allow_insecure_http" in values else False)
+    upstream = None
+    if "upstream" in values:
+        try:
+            upstream = validate_upstream_url(values["upstream"],
+                                             allow_insecure_http=allow_insecure).base_url
+        except ValueError as exc:
+            raise Invalid(f"{where} upstream: {exc}") from None
+    paths = {}
+    for key in ("upstream_token_file", "secret_file", "static_dir", "cert", "key",
+                "acme_state", "allow_cidrs_file", "ca_file"):
+        paths[key] = _here(values[key], f"{where} {key}", home) if key in values else None
+    public_hosts: Tuple[str, ...] = ()
+    if "public_hosts" in values:
+        hosts = values["public_hosts"].split()
+        for host in hosts:
+            if not _HOST_PORT.match(host):
+                raise Invalid(f"{where} public_hosts: {host!r} isn't a valid host[:port]")
+        public_hosts = tuple(hosts)
+    behind_tls = (_yes_no(values["behind_tls"], f"{where} behind_tls")
+                  if "behind_tls" in values else False)
+    acme_name = values.get("acme_name")
+    if acme_name is not None:
+        acme_name = acme_name.strip()
+        if not acme_name or any(ch.isspace() for ch in acme_name):
+            raise Invalid(f"{where} acme_name: give a certificate name")
+    allow_cidrs: Tuple[str, ...] = ()
+    if "allow_cidrs" in values:
+        cidrs = values["allow_cidrs"].split()
+        for cidr in cidrs:
+            try:
+                ipaddress.ip_network(cidr, strict=False)
+            except ValueError:
+                raise Invalid(f"{where} allow_cidrs: {cidr!r} isn't an IP or CIDR") from None
+        allow_cidrs = tuple(cidrs)
+    timeout = (_seconds(values["timeout"], f"{where} timeout") if "timeout" in values else None)
+    max_requests = None
+    if "max_requests" in values:
+        raw = values["max_requests"]
+        num = int(raw) if _DIGITS.match(raw) else 0
+        if not 1 <= num <= MAX_EDGE_REQUESTS:
+            raise Invalid(f"{where} max_requests: {raw!r} isn't 1 to {MAX_EDGE_REQUESTS}")
+        max_requests = num
+    return EdgeSettings(
+        bind=bind, port=port, upstream=upstream, public_hosts=public_hosts,
+        behind_tls=behind_tls, acme_name=acme_name, allow_cidrs=allow_cidrs,
+        allow_insecure_http=allow_insecure, timeout=timeout, max_requests=max_requests,
+        **paths,
+    )
+
+
+def _yes_no(value: str, where: str) -> bool:
+    low = value.strip().lower()
+    if low == "yes":
+        return True
+    if low == "no":
+        return False
+    raise Invalid(f"{where}: give yes or no")
 
 
 def _there(value: str, where: str, *, empty: bool = False) -> str:
