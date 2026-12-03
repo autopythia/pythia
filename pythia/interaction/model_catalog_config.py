@@ -19,10 +19,12 @@ from .model_catalog import ModelCatalog, ModelLimits, ModelSpec, ModelTimeouts
 from .model_catalog import DISPLAY_ASSISTANT_VALUES, DISPLAY_FIELDS, DisplayDefaults
 from .model_catalog import EndpointSpec
 from .model_catalog import MODEL_TIMEOUT_FIELDS
-from .model_catalog import PROMPT_CACHING_VALUES
+from .model_catalog import LEGACY_PROMPT_CACHING
+from .model_catalog import PREFIX_CACHING_VALUES
 from .model_catalog import ERROR_RETRIES_UNBOUNDED, ERROR_RETRY_FIELDS
 from .model_catalog import LEGACY_RATE_LIMIT_RETRIES
 from .model_catalog import RESPONSES_DEFAULT_FIELDS
+from .model_catalog import validate_prefix_caching
 from .model_catalog import ResponsesDefaults
 from .model_catalog import SAMPLE_PARAM_DEFAULT_FIELDS, SampleParamDefaults
 from .model_catalog import TOKEN_TRACE_LEVELS
@@ -54,6 +56,7 @@ _LIMIT_FIELDS = frozenset(("auto_compaction_context_tokens", "max_context_tokens
 _RENAMED_KEYS = {
     "limits.auto_compact_context_tokens": "limits.auto_compaction_context_tokens",
     "endpoint." + LEGACY_RATE_LIMIT_RETRIES: "endpoint.rate_limit_error_retries",
+    "endpoint." + LEGACY_PROMPT_CACHING: "endpoint.prefix_caching",
 }
 _ERROR_RETRY_KEYS = frozenset("endpoint." + name for name in ERROR_RETRY_FIELDS)
 _RESPONSES_FIELDS = frozenset(("reasoning_effort", "reasoning_summary", "text_verbosity"))
@@ -192,12 +195,12 @@ def _entry(section, values, base):
             endpoint[key[9:]] = _text(value)
             if key == "endpoint.auth":
                 endpoint["auth_file"] = None
-        elif key == "endpoint.prompt_caching":
-            # null restores the default, 5m; none sends no cache_control.
+        elif key == "endpoint.prefix_caching":
+            # null restores the API default; none disables explicit caching.
             caching = _text(value)
-            if caching is not None and caching not in PROMPT_CACHING_VALUES:
-                raise _FieldError(f"{key} must be 5m, 1h, none, or null")
-            endpoint["prompt_caching"] = caching
+            if caching is not None and caching not in PREFIX_CACHING_VALUES:
+                raise _FieldError(f"{key} must be {', '.join(PREFIX_CACHING_VALUES)}, or null")
+            endpoint["prefix_caching"] = caching
         elif key in _ERROR_RETRY_KEYS:
             # null unsets it: a class follows endpoint.error_retries, and that
             # is the default; unbounded retries until cancelled.
@@ -291,8 +294,12 @@ def _entry(section, values, base):
             and endpoint["url"] != original.endpoint.url and original.endpoint.auth != "none"
             and "endpoint.auth" not in values):
         raise ValueError("Changing a credentialed endpoint URL requires endpoint.auth.")
-    if endpoint.get("prompt_caching") is not None and endpoint.get("api") != "messages":
-        raise _FieldError("endpoint.prompt_caching requires endpoint.api messages")
+    if endpoint.get("prefix_caching") is not None:
+        try:
+            validate_prefix_caching(endpoint["prefix_caching"], api=endpoint.get("api"),
+                                    name="endpoint.prefix_caching")
+        except ValueError as exc:
+            raise _FieldError(str(exc)) from None
     if (endpoint.get("rate_limit_error_retries") is not None
             and endpoint.get("api") == "claude-relay"):
         raise _FieldError("endpoint.rate_limit_error_retries does not apply to endpoint.api "

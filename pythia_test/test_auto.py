@@ -388,6 +388,7 @@ class ConfigTests(unittest.TestCase):
             self.assertIsNone(snapshot.max_samples)
             self.assertEqual(snapshot.sample_params(), SampleParams(
                 enable_auto_compaction=True,
+                prefix_caching="none",
                 request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
             ))
 
@@ -2407,6 +2408,7 @@ class RuntimeTests(unittest.TestCase):
             # The turn loop's own samples ask for no transient retries.
             self.assertTrue(all(options == SampleParams(
                 enable_auto_compaction=True, request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
+                prefix_caching="none",
                 transient_retries=0,
             ) for options in self.options[index]))
 

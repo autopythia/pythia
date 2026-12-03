@@ -14,6 +14,7 @@ from typing import Sequence
 from typing import TYPE_CHECKING
 from typing import Tuple
 from typing import Mapping
+import warnings
 
 from .context import InteractionContext
 from .items import InteractionItem
@@ -30,7 +31,7 @@ from .items import _validate_elapsed_seconds
 from .tokens import TokenRecord
 from .usage import TokenUsage
 from .model_catalog import ERROR_RETRY_CLASSES
-from .model_catalog import PROMPT_CACHING_VALUES
+from .model_catalog import PREFIX_CACHING_VALUES
 from .model_catalog import SAMPLE_PARAM_DEFAULT_FIELDS
 from .model_catalog import TOKEN_TRACE_LEVELS
 from .model_catalog import freeze_extra_sample_params
@@ -323,10 +324,12 @@ class SampleParams:
     ``sample_params.*``). Adapters reject typed fields that their API cannot
     send.
 
-    ``prompt_caching`` is the Messages prompt-caching policy of this call's
-    requests (``5m``, ``1h``, or ``none``, which sends no ``cache_control``);
-    ``None`` uses the endpoint's. The CLI projects ``/config
-    endpoint_prompt_caching``. Other adapters ignore it.
+    ``prefix_caching`` (deprecated alias ``prompt_caching``) is the
+    prefix-caching policy of this call's requests: on Messages, ``5m``, ``1h``,
+    or ``none`` (omits ``cache_control``); on Responses, Codex, and Chat
+    Completions, ``auto`` (sends explicit ``Init.prefix_id`` as
+    ``prompt_cache_key``) or ``none`` (omits ``prompt_cache_key``). ``None``
+    uses the endpoint's policy. The CLI projects ``/config endpoint_prefix_caching``.
 
     ``token_trace`` is the Chat Completions token-trace level of this call
     (``TOKEN_TRACE_LEVELS``): how much of its tokens a vLLM server returns,
@@ -358,7 +361,7 @@ class SampleParams:
     top_p: Optional[float] = None
     stop: Tuple[str, ...] = ()
     seed: Optional[int] = None
-    prompt_caching: Optional[str] = None
+    prefix_caching: Optional[str] = None
     token_trace: Optional[str] = None
     extra: Optional[Mapping] = None
     # Host/provider context-management control, never a sampling wire field.
@@ -400,8 +403,10 @@ class SampleParams:
             isinstance(self.seed, bool) or not isinstance(self.seed, int)
         ):
             raise TypeError("seed must be an integer or None")
-        if self.prompt_caching is not None and self.prompt_caching not in PROMPT_CACHING_VALUES:
-            raise ValueError("prompt_caching must be 5m, 1h, none, or None")
+        if self.prefix_caching is not None and self.prefix_caching not in PREFIX_CACHING_VALUES:
+            raise ValueError(
+                f"prefix_caching must be {', '.join(PREFIX_CACHING_VALUES)}, or None"
+            )
         if self.token_trace is not None and self.token_trace not in TOKEN_TRACE_LEVELS:
             raise ValueError(f"token_trace must be {', '.join(TOKEN_TRACE_LEVELS)}, or None")
         if self.extra is not None:
@@ -435,6 +440,29 @@ class SampleParams:
             or self.transient_retries < 0
         ):
             raise ValueError("transient_retries must be a nonnegative integer or None")
+
+    @property
+    def prompt_caching(self) -> Optional[str]:
+        """Deprecated alias for ``prefix_caching``."""
+        return self.prefix_caching
+
+
+_SAMPLE_PARAMS_UNSET = object()
+_SAMPLE_PARAMS_INIT = SampleParams.__init__
+
+
+def _sample_params_init(self, *args, prompt_caching=_SAMPLE_PARAMS_UNSET, **kwargs):
+    if prompt_caching is not _SAMPLE_PARAMS_UNSET:
+        warnings.warn(
+            "SampleParams.prompt_caching is deprecated; use prefix_caching.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        kwargs["prefix_caching"] = prompt_caching
+    _SAMPLE_PARAMS_INIT(self, *args, **kwargs)
+
+
+SampleParams.__init__ = _sample_params_init
 
 
 def _request_timeout_seconds(endpoint, sample_params: Optional[SampleParams]) -> float:

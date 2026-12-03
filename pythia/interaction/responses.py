@@ -91,6 +91,8 @@ from .model import _with_sample_param_defaults
 from .model_catalog import ModelSpec
 from .model_catalog import ModelBinding
 from .model_catalog import RESPONSES_DEFAULT_FIELDS
+from .model_catalog import default_prefix_caching_for_api
+from .model_catalog import validate_prefix_caching
 from .timeouts import DEFAULT_REQUEST_TIMEOUT_SECONDS
 from .timeouts import validate_timeout_seconds
 from .usage import TokenUsage
@@ -1998,8 +2000,25 @@ class _ResponsesModelBase:
             payload["reasoning"] = reasoning
         if defaults is not None and defaults.text_verbosity is not None:
             payload["text"] = {"verbosity": defaults.text_verbosity}
-        if provider_state.session_id is not None:
-            payload["prompt_cache_key"] = provider_state.session_id
+        prefix_caching = (
+            None if sample_params is None else sample_params.prefix_caching
+        )
+        if prefix_caching is None:
+            prefix_caching = self.binding.endpoint.prefix_caching
+        if prefix_caching is None:
+            prefix_caching = default_prefix_caching_for_api(self.binding.api) or "auto"
+        try:
+            prefix_caching = validate_prefix_caching(
+                prefix_caching, api=self.binding.api, name="prefix_caching",
+            )
+        except ValueError as exc:
+            raise ModelConfigurationError(str(exc)) from None
+        if prefix_caching != "none":
+            cache_key = provider_state.session_id
+            if cache_key is None and not codex and context.items and isinstance(context.items[0], Init):
+                cache_key = context.items[0].prefix_id
+            if cache_key is not None:
+                payload["prompt_cache_key"] = cache_key
         _apply_sample_params(payload, _with_sample_param_defaults(self.binding, sample_params),
                              generic=not codex)
         # An extra sample param replaces the typed reasoning or text whole.

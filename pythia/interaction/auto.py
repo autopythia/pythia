@@ -62,6 +62,7 @@ from .model_config import MESSAGES_FIELDS, google_search_warning, relay_endpoint
 from .model import close_model
 from .model_config import frontend_catalog, render_model_catalog
 from .model_catalog import BUILTIN_MODEL_CATALOG
+from .model_catalog import prefix_caching_values_for_api
 from .model_catalog import DEFAULT_DISPLAY_ASSISTANT
 from .model_catalog import DISPLAY_ASSISTANT_VALUES
 from .compaction import coldstart_unavailable
@@ -558,12 +559,17 @@ class _Session:
         # Role index -> (compaction_mode it runs, why coldstart was dropped).
         self._coldstart_dropped = {}
         self.bindings = {i: namespace(self.settings[i], self.catalog).model_binding for i in self.roles}
-        caching = self._messages_options.get("endpoint_prompt_caching")
+        caching = self._messages_options.get("endpoint_prefix_caching")
+        if caching is None:
+            caching = self._messages_options.get("endpoint_prompt_caching")
         if caching is not None:
-            # Launch-only: every Messages role's endpoint takes it, and the
-            # other roles ignore it.
-            self.bindings = {i: (replace(b, endpoint=replace(b.endpoint, prompt_caching=caching))
-                                 if b.api == "messages" else b) for i, b in self.bindings.items()}
+            # Launch-only: every role whose API accepts the chosen policy takes it,
+            # and roles on other APIs ignore it.
+            self.bindings = {
+                i: (replace(b, endpoint=replace(b.endpoint, prefix_caching=caching))
+                    if caching in prefix_caching_values_for_api(b.api) else b)
+                for i, b in self.bindings.items()
+            }
         retries = self._http_options.get("endpoint_rate_limit_error_retries")
         if retries is not None:
             # Launch-only too: every HTTP role's endpoint takes it, and Claude

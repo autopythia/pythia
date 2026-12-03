@@ -125,7 +125,7 @@ class UserToolValueTests(unittest.TestCase):
             "max_samples = None",
             "max_output_tokens = None",
             "timeouts_request_seconds = None",
-            "endpoint_prompt_caching = None",
+            "endpoint_prefix_caching = None",
             "endpoint_error_retries = None",
             "endpoint_rate_limit_error_retries = None",
             "endpoint_timeout_error_retries = None",
@@ -539,6 +539,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(model.calls), 1)
         self.assertEqual(model.calls[0][2], SampleParams(
             max_output_tokens=17, enable_auto_compaction=True,
+            prefix_caching="auto",
             request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS, transient_retries=0,
         ))
         self.assertFalse(any(
@@ -571,7 +572,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
             "max_samples": None,
             "max_output_tokens": None,
             "timeouts_request_seconds": DEFAULT_REQUEST_TIMEOUT_SECONDS,
-            "endpoint_prompt_caching": None,  # Messages only
+            "endpoint_prefix_caching": "auto",  # Codex default
             "endpoint_error_retries": 7,
             "endpoint_rate_limit_error_retries": None,  # each follows endpoint_error_retries
             "endpoint_timeout_error_retries": None,
@@ -685,6 +686,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(model.calls[0][2], SampleParams(
             enable_auto_compaction=True, request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
+            prefix_caching="auto",
             transient_retries=0,
         ))
         self.assertTrue(any(
@@ -732,6 +734,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             model.calls[0][2],
             SampleParams(enable_auto_compaction=False, auto_compaction_context_tokens=100,
+                         prefix_caching="auto",
                          request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
                          transient_retries=0),
         )
@@ -1182,10 +1185,12 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(seen["answered during the sample"])
         # The running turn kept the config it started with; the next one has the change.
         params = SampleParams(enable_auto_compaction=True,
+                              prefix_caching="auto",
                               request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
                               transient_retries=0)
         self.assertEqual([call[2] for call in model.calls], [
             params, params, SampleParams(max_output_tokens=17, enable_auto_compaction=True,
+                                         prefix_caching="auto",
                                          request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
                                          transient_retries=0)])
         # The change's record went in at the turn's next pause between steps,
@@ -1389,6 +1394,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
                                        reason="manual")
         self.assertEqual(parameters, [(SampleParams(
             enable_auto_compaction=True, request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
+            prefix_caching="auto",
         ), None)])
         self.assertEqual(len(observations), 1)
         source_items, tools, persisted_items = observations[0]
@@ -1489,6 +1495,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
         # Pi summaries inherit the turn's request timeout.
         self.assertEqual(params, SampleParams(
             max_output_tokens=512, enable_auto_compaction=False, enable_model_tools=False,
+            prefix_caching="auto",
             request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
         ))
         prompt = request.model_items()[-1].content

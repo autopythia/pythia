@@ -2,7 +2,7 @@
 catalog's endpoint.error_retries and endpoint.<class>_error_retries (for rate
 limits, timeouts, refusals and auth errors; endpoint.rate_limit_retries is the
 rate limit's old name), their launch options and /config keys, and
-endpoint_prompt_caching.
+endpoint_prefix_caching.
 
 How the turn loop uses the counts is test_loop_kernel's ErrorClassTests and
 RateLimitRetryTests; how each adapter classifies its errors is in its own test
@@ -46,7 +46,7 @@ _CATALOG = (
     + "endpoint.error_retries = 8\n"
     "[model.patient]\nendpoint.api = messages\n" + _http("messages")
     + "endpoint.rate_limit_error_retries = unbounded\nendpoint.timeout_error_retries = 1\n"
-    "endpoint.prompt_caching = 1h\nlimits.max_output_tokens = 100\n"
+    "endpoint.prefix_caching = 1h\nlimits.max_output_tokens = 100\n"
     "[model.quick]\nendpoint.api = messages\n" + _http("messages")
     + "limits.max_output_tokens = 100\n"
     "[model.plain]\nendpoint.api = responses\n" + _http("responses")
@@ -116,7 +116,7 @@ class ErrorRetriesCatalogTests(unittest.TestCase):
         listing = render_model_catalog(catalog).splitlines()
         line = {entry.split(":", 1)[0]: entry for entry in listing}
         self.assertIn("auth=none, error_retries=8, source=user", line["chat"])
-        self.assertIn("auth=none, prompt_caching=1h, rate_limit_error_retries=unbounded, "
+        self.assertIn("auth=none, prefix_caching=1h, rate_limit_error_retries=unbounded, "
                       "timeout_error_retries=1, source=user", line["patient"])
         self.assertNotIn("retries", line["plain"])
         self.assertEqual(
@@ -342,17 +342,17 @@ class ErrorRetriesConfigTests(unittest.TestCase):
         config = _config(catalog, "--model", "patient")
         config.set("endpoint_rate_limit_error_retries", 2)
         config.set("endpoint_error_retries", "unbounded")
-        config.set("endpoint_prompt_caching", "none")
+        config.set("endpoint_prefix_caching", "none")
         carried = cli._reboot_state(cli._UIState(reboot=cli._Reboot("/reboot")), config)
         self.assertEqual(carried["config"], {"endpoint_error_retries": "unbounded",
                                              "endpoint_rate_limit_error_retries": 2,
-                                             "endpoint_prompt_caching": "none"})
+                                             "endpoint_prefix_caching": "none"})
         rebooted = cli._parse_reboot_state(json.loads(json.dumps(carried)))
         state, restarted = cli._UIState(), _config(catalog, "--model", "patient")
         cli._carry_over(state, restarted, rebooted)
         self.assertEqual(restarted.get("endpoint_rate_limit_error_retries"), 2)
         self.assertEqual(restarted.get("endpoint_error_retries"), "unbounded")
-        self.assertEqual(restarted.get("endpoint_prompt_caching"), "none")
+        self.assertEqual(restarted.get("endpoint_prefix_caching"), "none")
         self.assertFalse(any("didn't carry over" in item.text for item in state.displays))
 
 
@@ -361,34 +361,44 @@ class PromptCachingConfigTests(unittest.TestCase):
         catalog = parse_model_catalog(_CATALOG)
         for model, flags, expected, restored in (
             ("patient", [], "1h", "1h"),
-            ("patient", ["--endpoint-prompt-caching", "none"], "none", "1h"),
+            ("patient", ["--endpoint-prefix-caching", "none"], "none", "1h"),
             ("quick", [], "5m", "5m"),  # no catalog value: 5m
-            ("quick", ["--endpoint-prompt-caching", "1h"], "1h", "5m"),
+            ("quick", ["--endpoint-prefix-caching", "1h"], "1h", "5m"),
+            ("plain", [], "auto", "auto"),  # responses default: auto
+            ("plain", ["--endpoint-prefix-caching", "none"], "none", "auto"),
+            ("chat", [], "none", "none"),  # chat-completions default: none
+            ("chat", ["--endpoint-prefix-caching", "auto"], "auto", "none"),
         ):
             with self.subTest(model=model, flags=flags):
                 config = _config(catalog, "--model", model, *flags)
-                self.assertEqual(config.get("endpoint_prompt_caching"), expected)
+                self.assertEqual(config.get("endpoint_prefix_caching"), expected)
                 # Each request of a turn gets it.
-                self.assertEqual(config.snapshot().sample_params().prompt_caching, expected)
-                self.assertEqual(config.set("endpoint_prompt_caching", "none"), "none")
-                self.assertEqual(config.set("endpoint_prompt_caching", None), restored)
+                self.assertEqual(config.snapshot().sample_params().prefix_caching, expected)
+                self.assertEqual(config.set("endpoint_prefix_caching", "none"), "none")
+                self.assertEqual(config.set("endpoint_prefix_caching", None), restored)
 
     def test_only_messages_has_it(self):
         catalog = parse_model_catalog(_CATALOG)
-        for model in ("chat", "plain", "relay"):
+        relay = _config(catalog, "--model", "relay")
+        self.assertIsNone(relay.get("endpoint_prefix_caching"))
+        self.assertIsNone(relay.snapshot().sample_params().prefix_caching)
+        with self.assertRaisesRegex(
+                ConfigError,
+                r"^endpoint_prefix_caching applies only to the Messages, Responses, Codex, and Chat Completions APIs\.$"):
+            relay.set("endpoint_prefix_caching", "none")
+        for model in ("chat", "plain"):
             with self.subTest(model=model):
                 config = _config(catalog, "--model", model)
-                self.assertIsNone(config.get("endpoint_prompt_caching"))
-                self.assertIsNone(config.snapshot().sample_params().prompt_caching)
                 with self.assertRaisesRegex(
-                        ConfigError, r"^endpoint_prompt_caching applies only to the Messages API\.$"):
-                    config.set("endpoint_prompt_caching", "1h")
-        for literal, value in (("5m", "5m"), ("1h", "1h"), ("none", "none"), ("null", None)):
+                        ConfigError,
+                        r"^endpoint_prefix_caching requires auto, none, or null for this API\.$"):
+                    config.set("endpoint_prefix_caching", "1h")
+        for literal, value in (("auto", "auto"), ("5m", "5m"), ("1h", "1h"), ("none", "none"), ("null", None)):
             with self.subTest(literal=literal):
-                self.assertEqual(parse_config_literal("endpoint_prompt_caching", literal), value)
+                self.assertEqual(parse_config_literal("endpoint_prefix_caching", literal), value)
         with self.assertRaisesRegex(
-                ConfigError, r"^endpoint_prompt_caching requires 5m, 1h, none, or null\.$"):
-            parse_config_literal("endpoint_prompt_caching", "2h")
+                ConfigError, r"^endpoint_prefix_caching requires auto, 5m, 1h, none, or null\.$"):
+            parse_config_literal("endpoint_prefix_caching", "2h")
 
 
 if __name__ == "__main__":

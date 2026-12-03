@@ -74,6 +74,8 @@ from .model import _timeout_message
 from .model import _transient_retries
 from .model import _with_sample_param_defaults
 from .model_catalog import ModelBinding
+from .model_catalog import default_prefix_caching_for_api
+from .model_catalog import validate_prefix_caching
 from .model import TokenUsage
 from .model import _timed_sample
 from .timeouts import DEFAULT_REQUEST_TIMEOUT_SECONDS
@@ -731,6 +733,21 @@ class ChatCompletionsModel:
         if encoded_tools:
             payload["tools"] = encoded_tools
             payload["parallel_tool_calls"] = False
+        prefix_caching = (
+            None if sample_params is None else sample_params.prefix_caching
+        )
+        if prefix_caching is None:
+            prefix_caching = self.binding.endpoint.prefix_caching
+        if prefix_caching is None:
+            prefix_caching = default_prefix_caching_for_api(self.binding.api) or "none"
+        try:
+            prefix_caching = validate_prefix_caching(
+                prefix_caching, api=self.binding.api, name="prefix_caching",
+            )
+        except ValueError as exc:
+            raise ModelConfigurationError(str(exc)) from None
+        if prefix_caching != "none" and context.items and isinstance(context.items[0], Init):
+            payload["prompt_cache_key"] = context.items[0].prefix_id
         _apply_sample_params(payload, _with_sample_param_defaults(self.binding, sample_params))
         # The token trace's vLLM fields, which extensions can't set (TOKEN_TRACE_FIELDS).
         payload.update(_trace_request_fields(

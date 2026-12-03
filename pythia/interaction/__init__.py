@@ -140,6 +140,7 @@ from .messages import DEFAULT_ANTHROPIC_VERSION
 from .messages import MESSAGES_COMPACTION_BETA
 from .messages import MessagesEndpoint
 from .messages import MessagesModel
+from .messages import MessagesPrefixCaching
 from .messages import MessagesPromptCaching
 from .messages import MessagesServerCompaction
 from .model import Model
@@ -309,6 +310,7 @@ __all__ = [
     "prepare_hydrogen_google_search",
     "MessagesEndpoint",
     "MessagesModel",
+    "MessagesPrefixCaching",
     "MessagesPromptCaching",
     "MessagesServerCompaction",
     "Model",

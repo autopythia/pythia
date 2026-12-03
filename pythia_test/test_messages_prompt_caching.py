@@ -21,6 +21,7 @@ from pythia.interaction import MESSAGES_COMPACTION_BETA
 from pythia.interaction import Message
 from pythia.interaction import MessagesEndpoint
 from pythia.interaction import MessagesModel
+from pythia.interaction import MessagesPrefixCaching
 from pythia.interaction import MessagesPromptCaching
 from pythia.interaction import MessagesServerCompaction
 from pythia.interaction import ModelConfigurationError
@@ -55,7 +56,7 @@ _CACHED_CATALOG = (
     "[catalog]\nversion = 4\n"
     "[model.cached]\nendpoint.api = messages\n"
     "endpoint.url = http://127.0.0.1:9/v1/messages\nendpoint.model = fixture\n"
-    "endpoint.auth = none\nendpoint.prompt_caching = 1h\nlimits.max_output_tokens = 100\n"
+    "endpoint.auth = none\nendpoint.prefix_caching = 1h\nlimits.max_output_tokens = 100\n"
 )
 
 def _response(*, content=None, usage=None, stop_reason="end_turn"):
@@ -110,11 +111,11 @@ class MessagesPromptCachingTests(unittest.TestCase):
                     MessagesPromptCaching(ttl=ttl)
         for policy in (True, False, "5m", {}, {"type": "ephemeral"}):
             with self.subTest(policy=policy):
-                with self.assertRaisesRegex(TypeError, "prompt_caching"):
+                with self.assertRaisesRegex(TypeError, "prefix_caching"):
                     messages_endpoint(
                         api_url="http://localhost", model="model",
                         max_output_tokens=100,
-                        prompt_caching=policy,
+                        prefix_caching=policy,
                     )
 
     def test_direct_endpoint_caching_is_off_by_default(self):
@@ -140,7 +141,7 @@ class MessagesPromptCachingTests(unittest.TestCase):
         model = MessagesModel(messages_endpoint(
             api_url="http://localhost", model="model",
             max_output_tokens=100,
-            prompt_caching=MessagesPromptCaching(),
+            prefix_caching=MessagesPrefixCaching(),
         ), opener=opener)
         with self.assertRaisesRegex(ModelTransportError, "cache_control"):
             model.sample(InteractionContext((Message("user", "Hello."),)))
@@ -161,10 +162,10 @@ class MessagesPromptCachingTests(unittest.TestCase):
             with self.subTest(endpoint=endpoint_caching, call=call_caching):
                 model = MessagesModel(messages_endpoint(
                     api_url="http://localhost", model="model", max_output_tokens=100,
-                    prompt_caching=endpoint_caching,
+                    prefix_caching=endpoint_caching,
                 ), opener=_ScriptedOpener())
                 payload = model._build_request_payload(
-                    context, (), SampleParams(prompt_caching=call_caching))
+                    context, (), SampleParams(prefix_caching=call_caching))
                 block = {"type": "text", "text": "Hello."}
                 if expected is None:
                     self.assertNotIn("cache_control", payload)
@@ -173,8 +174,8 @@ class MessagesPromptCachingTests(unittest.TestCase):
                     self.assertEqual(payload["cache_control"], control)
                     block["cache_control"] = control
                 self.assertEqual(payload["messages"], [{"role": "user", "content": [block]}])
-        with self.assertRaisesRegex(ValueError, "^prompt_caching must be 5m, 1h, none, or None$"):
-            SampleParams(prompt_caching="2h")
+        with self.assertRaisesRegex(ValueError, "^prefix_caching must be auto, 5m, 1h, none, or None$"):
+            SampleParams(prefix_caching="2h")
 
     def test_caching_across_tool_turns_advances_breakpoint_and_preserves_blocks(self):
         for ttl in ("5m", "1h"):
@@ -189,10 +190,10 @@ class MessagesPromptCachingTests(unittest.TestCase):
                 endpoint = messages_endpoint(
                     api_url="http://localhost", model="model",
                     max_output_tokens=100,
-                    prompt_caching=MessagesPromptCaching(ttl=ttl),
+                    prefix_caching=MessagesPrefixCaching(ttl=ttl),
                 )
                 model = MessagesModel(endpoint, opener=opener)
-                uncached = MessagesModel(replace(endpoint, prompt_caching=None))
+                uncached = MessagesModel(replace(endpoint, prefix_caching=None))
                 context = InteractionContext((
                     Instructions("Be concise."), Message("user", "Check facts."),
                 ))
@@ -280,10 +281,10 @@ class MessagesPromptCachingTests(unittest.TestCase):
                     endpoint = messages_endpoint(
                         api_url="http://localhost", model="model",
                         max_output_tokens=100,
-                        prompt_caching=MessagesPromptCaching(ttl=ttl),
+                        prefix_caching=MessagesPrefixCaching(ttl=ttl),
                     )
                     uncached = MessagesModel(
-                        replace(endpoint, prompt_caching=None),
+                        replace(endpoint, prefix_caching=None),
                     )._build_request_payload(context, tools, None)
                     MessagesModel(endpoint, opener=opener).sample(context, tools=tools)
                     payload = _payload(opener)
@@ -315,7 +316,7 @@ class MessagesPromptCachingTests(unittest.TestCase):
                 model = MessagesModel(messages_endpoint(
                     api_url="http://localhost", model="model",
                     max_output_tokens=100,
-                    prompt_caching=MessagesPromptCaching(ttl="1h"),
+                    prefix_caching=MessagesPrefixCaching(ttl="1h"),
                     server_compaction=MessagesServerCompaction(),
                 ), opener=opener)
                 model.sample(context)
@@ -365,7 +366,7 @@ class MessagesPromptCachingTests(unittest.TestCase):
                 model = MessagesModel(messages_endpoint(
                     api_url="http://localhost", model="model",
                     max_output_tokens=100,
-                    prompt_caching=MessagesPromptCaching(),
+                    prefix_caching=MessagesPrefixCaching(),
                 ), opener=opener)
                 sample = model.sample(InteractionContext((Message("user", "Hello."),)))
                 self.assertEqual(sample.usage, expected)
@@ -394,7 +395,7 @@ class MessagesPromptCachingTests(unittest.TestCase):
                 model = MessagesModel(messages_endpoint(
                     api_url="http://localhost", model="model",
                     max_output_tokens=100,
-                    prompt_caching=MessagesPromptCaching(),
+                    prefix_caching=MessagesPrefixCaching(),
                     server_compaction=MessagesServerCompaction(),
                 ), opener=opener)
                 sample = model.sample(InteractionContext((Message("user", "Hello."),)))
@@ -480,78 +481,84 @@ class MessagesPromptCachingCLITests(unittest.TestCase):
             for route in routes:
                 with self.subTest(frontend=frontend.__name__, route=route[1]):
                     args = frontend._build_parser().parse_args(
-                        [*route, "--endpoint-prompt-caching", "5m"])
-                    with self.assertRaisesRegex(
-                            ValueError,
-                            "^--endpoint-prompt-caching requires --endpoint-api messages$"):
+                        [*route, "--endpoint-prefix-caching", "5m"])
+                    expected_pattern = (
+                        "^--endpoint-prefix-caching must be auto or none$"
+                        if route[1] == "chat-completions"
+                        else "^--endpoint-prefix-caching does not apply to the claude-relay API$"
+                    )
+                    with self.assertRaisesRegex(ValueError, expected_pattern):
                         build_model(args)
 
     def test_the_catalog_sets_prompt_caching_and_the_option_wins(self):
         catalog = parse_model_catalog(_CACHED_CATALOG + (
             "[model.claude-opus-5.5]\noverride = true\nendpoint.api = messages\n"
-            "endpoint.prompt_caching = none\n"))
+            "endpoint.prefix_caching = none\n"))
         for flags, expected in (
             ([], MessagesPromptCaching(ttl="1h")),
-            (["--endpoint-prompt-caching", "5m"], MessagesPromptCaching()),
-            (["--endpoint-prompt-caching", "none"], None),
+            (["--endpoint-prefix-caching", "5m"], MessagesPrefixCaching()),
+            (["--endpoint-prefix-caching", "none"], None),
         ):
             with self.subTest(flags=flags):
                 args = cli._build_parser().parse_args(["--model", "cached", *flags])
-                self.assertEqual(build_model(args, catalog=catalog).endpoint.prompt_caching,
+                self.assertEqual(build_model(args, catalog=catalog).endpoint.prefix_caching,
                                  expected)
-        self.assertEqual(catalog.bind("messages", "claude-opus-5.5").endpoint.prompt_caching,
+        self.assertEqual(catalog.bind("messages", "claude-opus-5.5").endpoint.prefix_caching,
                          "none")
         # An override patches one entry, not its effort variants.
         self.assertIsNone(
-            catalog.bind("messages", "claude-opus-5.5-max").endpoint.prompt_caching)
+            catalog.bind("messages", "claude-opus-5.5-max").endpoint.prefix_caching)
         # null removes an entry's value, so the default applies.
         cleared = parse_model_catalog(
             "[catalog]\nversion = 4\n[model.cached]\noverride = true\n"
-            "endpoint.api = messages\nendpoint.prompt_caching = null\n", base=catalog)
-        self.assertIsNone(cleared.get_model_spec("messages", "cached").endpoint.prompt_caching)
-        self.assertIn("auth=none, prompt_caching=1h, source=user", render_model_catalog(catalog))
-        self.assertNotIn("prompt_caching", render_model_catalog(cleared).splitlines()[-1])
+            "endpoint.api = messages\nendpoint.prefix_caching = null\n", base=catalog)
+        self.assertIsNone(cleared.get_model_spec("messages", "cached").endpoint.prefix_caching)
+        self.assertIn("auth=none, prefix_caching=1h, source=user", render_model_catalog(catalog))
+        self.assertNotIn("prefix_caching", render_model_catalog(cleared).splitlines()[-1])
         self.assertEqual(_debug_entry(catalog.bind("messages", "cached"))["endpoint"], {
             "api": "messages", "url": "http://127.0.0.1:9/v1/messages", "model": "fixture",
-            "auth": "none", "prompt_caching": "1h",
+            "auth": "none", "prefix_caching": "1h",
             **dict.fromkeys(ERROR_RETRY_FIELDS),
             "token_trace": None, "user_agent": None, "google_search": None,
         })
 
     def test_catalog_prompt_caching_is_checked(self):
         entry = ("[catalog]\nversion = 4\n[model.x]\nendpoint.api = {api}\n{route}"
-                 "endpoint.prompt_caching = {value}\n")
+                 "endpoint.prefix_caching = {value}\n")
         http = ("endpoint.url = http://127.0.0.1:9/v1/{path}\nendpoint.model = fixture\n"
                 "endpoint.auth = none\n")
-        wrong_value = "endpoint.prompt_caching must be 5m, 1h, none, or null"
-        wrong_api = "endpoint.prompt_caching requires endpoint.api messages"
+        wrong_value = "endpoint.prefix_caching must be auto, 5m, 1h, none, or null"
         for api, route, value, message in (
             ("messages", http.format(path="messages"), "2h", wrong_value),
             ("messages", http.format(path="messages"), "None", wrong_value),
-            ("chat-completions", http.format(path="chat/completions"), "1h", wrong_api),
-            ("claude-relay", "endpoint.model = claude-opus-5-5\n", "none", wrong_api),
+            ("chat-completions", http.format(path="chat/completions"), "1h",
+             "endpoint.prefix_caching must be auto or none"),
+            ("claude-relay", "endpoint.model = claude-opus-5-5\n", "none",
+             "endpoint.prefix_caching does not apply to the claude-relay API"),
         ):
             with self.subTest(api=api, value=value):
                 with self.assertRaisesRegex(ValueError, "^" + re.escape(
                         f"Invalid model catalog entry 'model.x' in user: {message}") + "$"):
                     parse_model_catalog(entry.format(api=api, route=route, value=value))
         # Python callers get the same checks from EndpointSpec.
-        with self.assertRaisesRegex(ValueError, "^endpoint.prompt_caching requires the Messages API$"):
+        with self.assertRaisesRegex(ValueError, "^endpoint.prefix_caching must be auto or none$"):
             EndpointSpec("chat-completions", "http://127.0.0.1:9/v1/chat/completions",
-                         prompt_caching="1h")
-        with self.assertRaisesRegex(ValueError, "^endpoint.prompt_caching must be 5m, 1h, or none$"):
-            EndpointSpec("messages", "http://127.0.0.1:9/v1/messages", prompt_caching="2h")
+                         prefix_caching="1h")
+        with self.assertRaisesRegex(ValueError, "^endpoint.prefix_caching does not apply to the claude-relay API$"):
+            EndpointSpec("claude-relay", None, auth="runtime", prefix_caching="none")
+        with self.assertRaisesRegex(ValueError, "^endpoint.prefix_caching must be 5m, 1h, or none$"):
+            EndpointSpec("messages", "http://127.0.0.1:9/v1/messages", prefix_caching="2h")
 
     def test_auto_gives_the_option_to_its_messages_roles_only(self):
         # The catalog turns main's caching off; the launch option wins.
         catalog = parse_model_catalog(_CACHED_CATALOG.replace(
-            "endpoint.prompt_caching = 1h", "endpoint.prompt_caching = none") + (
+            "endpoint.prefix_caching = 1h", "endpoint.prefix_caching = none") + (
             "[model.plain]\nendpoint.api = chat-completions\n"
             "endpoint.url = http://127.0.0.1:9/v1/chat/completions\nendpoint.model = plain\n"
             "endpoint.auth = none\n"))
         for options, expected in (({}, None),
-                                  ({"endpoint_prompt_caching": "1h"},
-                                   MessagesPromptCaching(ttl="1h"))):
+                                  ({"endpoint_prefix_caching": "1h"},
+                                   MessagesPrefixCaching(ttl="1h"))):
             with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
                 settings = resolve_config(overrides={"cwd": tmp}, catalog=catalog,
                                           role_models={1: "cached", -1: "plain"})
@@ -571,16 +578,16 @@ class MessagesPromptCachingCLITests(unittest.TestCase):
                         time.sleep(0.005)
                 finally:
                     session.close()
-                self.assertEqual(built[1].endpoint.prompt_caching, expected)
+                self.assertEqual(built[1].endpoint.prefix_caching, expected)
                 self.assertIsInstance(built[-1], ChatCompletionsModel)
                 # The bindings, which --debug-save-model-binding records, say so too.
-                self.assertEqual(session.bindings[1].endpoint.prompt_caching,
-                                 options.get("endpoint_prompt_caching", "none"))
-                self.assertIsNone(session.bindings[-1].endpoint.prompt_caching)
+                self.assertEqual(session.bindings[1].endpoint.prefix_caching,
+                                 options.get("endpoint_prefix_caching", "none"))
+                self.assertIsNone(session.bindings[-1].endpoint.prefix_caching)
 
     def test_auto_takes_the_option_at_launch(self):
-        for flags, expected in (([], {}), (["--endpoint-prompt-caching", "1h"],
-                                           {"endpoint_prompt_caching": "1h"})):
+        for flags, expected in (([], {}), (["--endpoint-prefix-caching", "1h"],
+                                           {"endpoint_prefix_caching": "1h"})):
             with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp:
                 seen = []
 

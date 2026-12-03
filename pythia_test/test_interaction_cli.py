@@ -865,6 +865,7 @@ class CLIControllerTests(_ControllerTestCase):
         self.assertEqual(
             [call[2] for call in model.calls],
             [SampleParams(max_output_tokens=77, enable_auto_compaction=True,
+                          prefix_caching="none",
                           request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
                           transient_retries=0)] * 2,
         )
@@ -1320,6 +1321,7 @@ class CLIControllerTests(_ControllerTestCase):
         self.assertEqual(replace(compacted[0][2], transient_retries=0), model.calls[0][2])
         self.assertEqual(compacted[0][2], SampleParams(
             enable_auto_compaction=True, auto_compaction_context_tokens=100,
+            prefix_caching="none",
             request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
         ))
         self.assertIsNone(compacted[0][3])
@@ -1387,6 +1389,7 @@ class CLIControllerTests(_ControllerTestCase):
         self.assertEqual(
             model.calls[0][2],
             SampleParams(enable_auto_compaction=False, auto_compaction_context_tokens=100,
+                         prefix_caching="none",
                          request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
                          transient_retries=0),
         )

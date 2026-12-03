@@ -12,8 +12,10 @@ from threading import RLock
 from types import SimpleNamespace
 from typing import Dict
 from typing import Optional
+from typing import Tuple
 from typing import Union
 from typing import Mapping
+import warnings
 
 from .compaction import compaction_methods
 from .compaction import format_compaction_mode
@@ -30,7 +32,9 @@ from .model_catalog import CompactionDefaults
 from .model_catalog import DEFAULT_DISPLAY_ASSISTANT
 from .model_catalog import DEFAULT_ERROR_RETRIES
 from .model_catalog import DISPLAY_ASSISTANT_VALUES
-from .model_catalog import PROMPT_CACHING_VALUES
+from .model_catalog import PREFIX_CACHING_VALUES
+from .model_catalog import default_prefix_caching_for_api
+from .model_catalog import prefix_caching_values_for_api
 from .model_catalog import ERROR_RETRIES_UNBOUNDED
 from .model_catalog import ERROR_RETRY_FIELDS
 from .model_catalog import TOKEN_TRACE_LEVELS
@@ -47,7 +51,7 @@ CONFIG_KEYS = (
     "max_samples",
     "max_output_tokens",
     "timeouts_request_seconds",
-    "endpoint_prompt_caching",
+    "endpoint_prefix_caching",
     "endpoint_error_retries",
     "endpoint_rate_limit_error_retries",
     "endpoint_timeout_error_retries",
@@ -102,6 +106,7 @@ RENAMED_CONFIG_KEYS = {
     "compaction_max_output_tokens": "compaction_pi_max_output_tokens",
     "request_timeout_seconds": "timeouts_request_seconds",
     "endpoint_rate_limit_retries": "endpoint_rate_limit_error_retries",
+    "endpoint_prompt_caching": "endpoint_prefix_caching",
 }
 _BOOLEAN_KEYS = frozenset((
     "enable_workspace", "enable_auto_compaction", "compaction_coldstart_reboot",
@@ -126,7 +131,10 @@ _NO_REQUEST_TIMEOUT = (
     "timeouts_request_seconds does not apply to Claude Relay; use the model "
     "catalog's timeouts.generation_seconds or --claude-relay-generation-timeout."
 )
-_NO_PROMPT_CACHING = "endpoint_prompt_caching applies only to the Messages API."
+_NO_PREFIX_CACHING = (
+    "endpoint_prefix_caching applies only to the Messages, Responses, Codex, "
+    "and Chat Completions APIs."
+)
 _NO_RATE_LIMIT_RETRIES = (
     "endpoint_rate_limit_error_retries does not apply to Claude Relay, whose native CLI "
     "retries its own rate limits."
@@ -213,10 +221,13 @@ def validate_config_value(key: str, value: object) -> ConfigValue:
                                   or value not in DISPLAY_ASSISTANT_VALUES):
             raise ConfigError("display_assistant requires markdown, plain, or null.")
         return value
-    if key == "endpoint_prompt_caching":
-        # None means the route has none: only Messages caches by request.
-        if value is not None and (not isinstance(value, str) or value not in PROMPT_CACHING_VALUES):
-            raise ConfigError("endpoint_prompt_caching requires 5m, 1h, none, or null.")
+    if key == "endpoint_prefix_caching":
+        # Per-API restrictions (e.g. 5m/1h on Messages only, auto/none on OpenAI)
+        # are enforced by InteractionConfig._validate().
+        if value is not None and (not isinstance(value, str) or value not in PREFIX_CACHING_VALUES):
+            raise ConfigError(
+                f"endpoint_prefix_caching requires {', '.join(PREFIX_CACHING_VALUES)}, or null."
+            )
         return value
     if key in ERROR_RETRY_KEYS:
         # None is unset: a class key follows endpoint_error_retries, which an
@@ -311,8 +322,8 @@ def parse_config_literal(key: str, text: object) -> ConfigValue:
         return validate_config_value(key, literal)
     if key == "display_assistant":
         return validate_config_value(key, None if literal in ("null", "None") else literal)
-    if key == "endpoint_prompt_caching":
-        # none is a value here (no cache_control); null restores the default.
+    if key == "endpoint_prefix_caching":
+        # none is a value here (disable explicit caching); null restores the default.
         return validate_config_value(key, None if literal in ("null", "None") else literal)
     if key == "endpoint_token_trace":
         # none is a value here too; null restores the catalog's, else none.
@@ -534,10 +545,12 @@ class InteractionConfigSnapshot:
     namespace-bound configs always resolve it except on Claude Relay, where it
     does not apply.
 
-    ``endpoint_prompt_caching`` is projected into sample params as each
-    request's Messages prompt caching: ``5m``, ``1h``, or ``none``, which sends
-    no ``cache_control``. Bound configs resolve it on Messages only; ``None``
-    elsewhere, where it does not apply.
+    ``endpoint_prefix_caching`` (deprecated alias ``endpoint_prompt_caching``)
+    is projected into sample params as each request's prefix-caching policy:
+    ``5m``, ``1h``, or ``none`` on Messages (``cache_control``); ``auto`` or
+    ``none`` on Responses, Codex, and Chat Completions (``prompt_cache_key``
+    from explicit ``Init.prefix_id``). ``None`` elsewhere, where it does not
+    apply.
 
     ``endpoint_error_retries`` is how many times the turn loop samples again
     after a failed sample, by itself (``loop.kernel``), each after a fixed
@@ -598,7 +611,7 @@ class InteractionConfigSnapshot:
     max_samples: Optional[int] = None
     max_output_tokens: Optional[int] = None
     timeouts_request_seconds: Optional[float] = None
-    endpoint_prompt_caching: Optional[str] = None
+    endpoint_prefix_caching: Optional[str] = None
     endpoint_error_retries: Optional[Union[int, str]] = None
     endpoint_rate_limit_error_retries: Optional[Union[int, str]] = None
     endpoint_timeout_error_retries: Optional[Union[int, str]] = None
@@ -622,6 +635,11 @@ class InteractionConfigSnapshot:
         for key in CONFIG_KEYS:
             object.__setattr__(self, key, validate_config_value(key, getattr(self, key)))
 
+    @property
+    def endpoint_prompt_caching(self) -> Optional[str]:
+        """Deprecated alias for ``endpoint_prefix_caching``."""
+        return self.endpoint_prefix_caching
+
     def as_dict(self) -> Dict[str, ConfigValue]:
         return {key: thaw_json(getattr(self, key)) for key in CONFIG_KEYS}
 
@@ -640,7 +658,7 @@ class InteractionConfigSnapshot:
             base or SampleParams(),
             max_output_tokens=self.max_output_tokens,
             request_timeout_seconds=self.timeouts_request_seconds,
-            prompt_caching=self.endpoint_prompt_caching,
+            prefix_caching=self.endpoint_prefix_caching,
             token_trace=None if self.endpoint_token_trace == "none" else self.endpoint_token_trace,
             enable_auto_compaction=self.enable_auto_compaction,
             auto_compaction_context_tokens=self.auto_compaction_context_tokens,
@@ -663,6 +681,25 @@ class InteractionConfigSnapshot:
         changed = {key: getattr(other, key) for key in COMPACTION_KEYS
                    if getattr(other, key) != getattr(self, key)}
         return replace(self, **changed) if changed else self
+
+
+_SNAPSHOT_UNSET = object()
+_SNAPSHOT_INIT = InteractionConfigSnapshot.__init__
+
+
+def _snapshot_init(self, *args, endpoint_prompt_caching=_SNAPSHOT_UNSET, **kwargs):
+    if endpoint_prompt_caching is not _SNAPSHOT_UNSET:
+        warnings.warn(
+            "InteractionConfigSnapshot.endpoint_prompt_caching is deprecated; "
+            "use endpoint_prefix_caching.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        kwargs["endpoint_prefix_caching"] = endpoint_prompt_caching
+    _SNAPSHOT_INIT(self, *args, **kwargs)
+
+
+InteractionConfigSnapshot.__init__ = _snapshot_init
 
 
 class InteractionConfig:
@@ -708,8 +745,11 @@ class InteractionConfig:
         min_auto_compaction_context_tokens: Optional[int] = None,
         timeouts_request_seconds_fallback: Optional[float] = None,
         request_timeout_applies: bool = True,
+        endpoint_prefix_caching_fallback: Optional[str] = None,
+        prefix_caching_applies: Optional[bool] = None,
+        prefix_caching_values: Optional[Tuple[str, ...]] = None,
         endpoint_prompt_caching_fallback: Optional[str] = None,
-        prompt_caching_applies: bool = True,
+        prompt_caching_applies: Optional[bool] = None,
         error_retries_fallbacks: Optional[Mapping[str, Union[int, str, None]]] = None,
         rate_limit_error_retries_applies: bool = True,
         endpoint_token_trace_fallback: Optional[str] = None,
@@ -738,8 +778,35 @@ class InteractionConfig:
             raise TypeError("require_max_output_tokens must be a bool")
         if not isinstance(request_timeout_applies, bool):
             raise TypeError("request_timeout_applies must be a bool")
-        if not isinstance(prompt_caching_applies, bool):
-            raise TypeError("prompt_caching_applies must be a bool")
+        if endpoint_prompt_caching_fallback is not None:
+            warnings.warn(
+                "endpoint_prompt_caching_fallback is deprecated; use endpoint_prefix_caching_fallback.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            if (endpoint_prefix_caching_fallback is not None
+                    and endpoint_prefix_caching_fallback != endpoint_prompt_caching_fallback):
+                raise ValueError(
+                    "Conflicting endpoint_prefix_caching_fallback and endpoint_prompt_caching_fallback."
+                )
+            if endpoint_prefix_caching_fallback is None:
+                endpoint_prefix_caching_fallback = endpoint_prompt_caching_fallback
+        if prompt_caching_applies is not None:
+            warnings.warn(
+                "prompt_caching_applies is deprecated; use prefix_caching_applies.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            if prefix_caching_applies is not None and prefix_caching_applies != prompt_caching_applies:
+                raise ValueError("Conflicting prefix_caching_applies and prompt_caching_applies.")
+            if prefix_caching_applies is None:
+                prefix_caching_applies = prompt_caching_applies
+        if prefix_caching_applies is None:
+            prefix_caching_applies = True
+        if not isinstance(prefix_caching_applies, bool):
+            raise TypeError("prefix_caching_applies must be a bool")
+        if prefix_caching_values is not None:
+            prefix_caching_values = tuple(prefix_caching_values)
         if not isinstance(rate_limit_error_retries_applies, bool):
             raise TypeError("rate_limit_error_retries_applies must be a bool")
         error_retries_fallbacks = dict(error_retries_fallbacks or {})
@@ -771,7 +838,7 @@ class InteractionConfig:
             for key, value in (
                 ("max_output_tokens", max_output_tokens_fallback),
                 ("timeouts_request_seconds", timeouts_request_seconds_fallback),
-                ("endpoint_prompt_caching", endpoint_prompt_caching_fallback),
+                ("endpoint_prefix_caching", endpoint_prefix_caching_fallback),
                 *error_retries_fallbacks.items(),
                 ("endpoint_token_trace", endpoint_token_trace_fallback),
                 ("auto_compaction_context_tokens", auto_compaction_context_tokens_fallback),
@@ -786,7 +853,8 @@ class InteractionConfig:
         }
         self._require_max_output_tokens = require_max_output_tokens
         self._request_timeout_applies = request_timeout_applies
-        self._prompt_caching_applies = prompt_caching_applies
+        self._prefix_caching_applies = prefix_caching_applies
+        self._prefix_caching_values = prefix_caching_values
         self._rate_limit_error_retries_applies = rate_limit_error_retries_applies
         self._token_trace_applies = token_trace_applies
         self._tool_approval_auto_seconds_applies = tool_approval_auto_seconds_applies
@@ -873,8 +941,15 @@ class InteractionConfig:
             raise ConfigError("max_output_tokens is required for this Messages model.")
         if not self._request_timeout_applies and snapshot.timeouts_request_seconds is not None:
             raise ConfigError(_NO_REQUEST_TIMEOUT)
-        if not self._prompt_caching_applies and snapshot.endpoint_prompt_caching is not None:
-            raise ConfigError(_NO_PROMPT_CACHING)
+        if not self._prefix_caching_applies and snapshot.endpoint_prefix_caching is not None:
+            raise ConfigError(_NO_PREFIX_CACHING)
+        if (self._prefix_caching_values is not None
+                and snapshot.endpoint_prefix_caching is not None
+                and snapshot.endpoint_prefix_caching not in self._prefix_caching_values):
+            allowed = ", ".join(self._prefix_caching_values)
+            raise ConfigError(
+                f"endpoint_prefix_caching requires {allowed}, or null for this API."
+            )
         if (not self._rate_limit_error_retries_applies
                 and snapshot.endpoint_rate_limit_error_retries is not None):
             raise ConfigError(_NO_RATE_LIMIT_RETRIES)
@@ -940,13 +1015,16 @@ class InteractionConfig:
         )
         # Likewise: the launch value is the option's, which the binding also
         # carries, or the catalog's, else the default; ``null`` restores the
-        # catalog's, else the default. Prompt caching is Messages-only, and
-        # Claude Relay retries its own rate limits.
-        caching_applies = binding.api == "messages"
-        catalog_caching = None if spec is None else spec.endpoint.prompt_caching
-        caching = getattr(args, "endpoint_prompt_caching", None)
+        # catalog's, else the default.
+        caching_values = prefix_caching_values_for_api(binding.api)
+        caching_applies = bool(caching_values)
+        default_caching = default_prefix_caching_for_api(binding.api)
+        catalog_caching = None if spec is None else spec.endpoint.prefix_caching
+        caching = getattr(args, "endpoint_prefix_caching", None)
+        if caching is None:
+            caching = getattr(args, "endpoint_prompt_caching", None)
         if caching is None and caching_applies:
-            caching = binding.endpoint.prompt_caching or "5m"
+            caching = binding.endpoint.prefix_caching or default_caching
         # Automatic retries likewise: each key's launch value is its option's,
         # which the binding also carries, else the catalog's, and null
         # restores the catalog's. Unset, the general key is
@@ -986,7 +1064,7 @@ class InteractionConfig:
                 max_samples=args.max_samples,
                 max_output_tokens=max_output_tokens,
                 timeouts_request_seconds=request_timeout_seconds,
-                endpoint_prompt_caching=caching,
+                endpoint_prefix_caching=caching,
                 **retries,
                 endpoint_token_trace=trace,
                 enable_auto_compaction=args.enable_auto_compaction,
@@ -1012,8 +1090,11 @@ class InteractionConfig:
             max_output_tokens_fallback=max_output_tokens_fallback,
             timeouts_request_seconds_fallback=resolve_request_timeout_seconds(binding),
             request_timeout_applies=binding.api != "claude-relay",
-            endpoint_prompt_caching_fallback=(catalog_caching or "5m") if caching_applies else None,
-            prompt_caching_applies=caching_applies,
+            endpoint_prefix_caching_fallback=(
+                (catalog_caching or default_caching) if caching_applies else None
+            ),
+            prefix_caching_applies=caching_applies,
+            prefix_caching_values=caching_values,
             error_retries_fallbacks=retries_fallbacks,
             rate_limit_error_retries_applies=rate_limit_applies,
             endpoint_token_trace_fallback=(catalog_trace or "none") if trace_applies else None,
@@ -1085,7 +1166,7 @@ class InteractionConfig:
             compaction = endpoint.server_compaction
             # The endpoint's own policy: a Python-built one may differ from its
             # binding's, and None there sends no cache_control.
-            caching = endpoint.prompt_caching
+            caching = endpoint.prefix_caching
             snapshot = replace(
                 snapshot,
                 max_output_tokens=(
@@ -1097,8 +1178,8 @@ class InteractionConfig:
                     if snapshot.auto_compaction_context_tokens is None and compaction is not None
                     else snapshot.auto_compaction_context_tokens
                 ),
-                endpoint_prompt_caching=(
-                    snapshot.endpoint_prompt_caching if snapshot.endpoint_prompt_caching is not None
+                endpoint_prefix_caching=(
+                    snapshot.endpoint_prefix_caching if snapshot.endpoint_prefix_caching is not None
                     else "none" if caching is None else caching.ttl
                 ),
             )
@@ -1123,6 +1204,15 @@ class InteractionConfig:
                 max_context_tokens_fallback=getattr(model, "max_context_tokens", None),
                 request_timeout_applies=not (
                     isinstance(binding, ModelBinding) and binding.api == "claude-relay"
+                ),
+                prefix_caching_applies=(
+                    isinstance(binding, ModelBinding)
+                    and bool(prefix_caching_values_for_api(binding.api))
+                ),
+                prefix_caching_values=(
+                    prefix_caching_values_for_api(binding.api)
+                    if isinstance(binding, ModelBinding)
+                    else None
                 ),
                 compaction_route=_model_route(model),
                 coldstart_unavailable=coldstart_unavailable,

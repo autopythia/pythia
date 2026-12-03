@@ -397,7 +397,7 @@ class MessagesSummaryRequestTests(unittest.TestCase):
                     "https://api.anthropic.com",
                     "claude-opus-5.5-max",
                     api_key="test-key",
-                    prompt_caching=MessagesPromptCaching(),
+                    prefix_caching=MessagesPromptCaching(),
                 ), opener=opener)
                 snapshot = InteractionConfig.from_model(model).snapshot()
                 self.assertEqual(snapshot.compaction_mode, "coldstart,warmpi:2")

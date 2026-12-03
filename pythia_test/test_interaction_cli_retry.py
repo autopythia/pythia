@@ -792,6 +792,7 @@ class RetryControllerTests(_ControllerTestCase):
         # the loop retries those itself.
         self.assertEqual(model.calls[1][2], SampleParams(
             max_output_tokens=17, enable_auto_compaction=True,
+            prefix_caching="auto",
             request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS, transient_retries=0,
         ))
         self.assertEqual(model.calls[1][1], ())

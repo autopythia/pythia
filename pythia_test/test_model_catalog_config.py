@@ -380,7 +380,7 @@ extra_sample_params.service_tier = "priority"
         responses_owned = ("tool_choice", "store", "include",
                            "prompt_cache_key", "previous_response_id", "conversation")
         owned = {
-            "chat-completions": ("n", "tool_choice", "functions", "function_call"),
+            "chat-completions": ("n", "tool_choice", "functions", "function_call", "prompt_cache_key"),
             "messages": ("system", "cache_control"),
             "codex": responses_owned,
             "responses": responses_owned,
@@ -941,7 +941,7 @@ class BoundRequestTests(unittest.TestCase):
         messages = MessagesModel(MessagesEndpoint(
             binding=catalog(MESSAGE).bind(name="worker"),
             server_compaction=MessagesServerCompaction(),
-            prompt_caching=MessagesPromptCaching(),
+            prefix_caching=MessagesPromptCaching(),
         ))
         codex = CodexResponsesModel(endpoint=StreamingResponsesEndpoint(
             binding=BUILTIN_MODEL_CATALOG.bind("codex", "codex-gpt-6-astra-max", endpoint_auth="supplied"),
@@ -995,7 +995,7 @@ class BoundRequestTests(unittest.TestCase):
         drifted["messages"] = drifted["messages"] - {"cache_control"}
         with mock.patch.object(model_catalog, "_PROFILE_RESERVED_EXTRA_SAMPLE_PARAMS", drifted):
             binding = catalog(MESSAGE + 'extra_sample_params.cache_control = {"type": "ephemeral"}\n').bind(name="worker")
-        model = MessagesModel(MessagesEndpoint(binding=binding, prompt_caching=MessagesPromptCaching()))
+        model = MessagesModel(MessagesEndpoint(binding=binding, prefix_caching=MessagesPromptCaching()))
         with self.assertRaisesRegex(ModelConfigurationError, "replace adapter-owned request fields: cache_control"):
             model._build_request_payload(context(), (), None)
 

@@ -30,6 +30,7 @@ from typing import Optional
 from typing import Tuple
 from typing import Union
 from urllib.parse import urlsplit
+import warnings
 
 
 OPENAI_RESPONSES_API_URL = "https://api.openai.com/v1"
@@ -82,7 +83,7 @@ RESPONSES_DEFAULT_FIELDS = ("reasoning", "text")
 # tools, servers default to "auto", and pi's summary requests carry no tools,
 # without which servers refuse a tool_choice other than "none".
 _CHAT_COMPLETIONS_RESERVED_EXTRA_SAMPLE_PARAMS = frozenset((
-    "n", "tool_choice", "functions", "function_call",
+    "n", "tool_choice", "functions", "function_call", "prompt_cache_key",
 ))
 # endpoint.token_trace, Chat Completions only: how much of each sample's
 # tokens a vLLM server returns, and the save keeps (pythia.interaction.tokens).
@@ -135,10 +136,56 @@ MAX_TIMEOUT_SECONDS = 86_400.0
 _RELAY_TIMEOUT_FIELDS = ("generation_seconds", "parked_seconds", "startup_seconds", "stop_seconds",
                          "idle_seconds")
 MODEL_TIMEOUT_FIELDS = ("request_seconds", *_RELAY_TIMEOUT_FIELDS)
-# endpoint.prompt_caching, Messages only: the lifetime of the prompt-cache
-# entries that each request writes, or none, which sends no cache_control (for
-# servers that reject it). Unset, it is 5m.
-PROMPT_CACHING_VALUES = ("5m", "1h", "none")
+# endpoint.prefix_caching (deprecated alias: endpoint.prompt_caching):
+# - Messages: 5m (default), 1h, or none (omits cache_control).
+# - Responses / Codex: auto (default; sends Init.prefix_id as prompt_cache_key)
+#   or none (omits prompt_cache_key).
+# - Chat Completions: none (default; safe for local OpenAI-compatible servers)
+#   or auto (sends Init.prefix_id as prompt_cache_key).
+MESSAGES_PREFIX_CACHING_VALUES = ("5m", "1h", "none")
+OPENAI_PREFIX_CACHING_VALUES = ("auto", "none")
+PREFIX_CACHING_VALUES = ("auto", "5m", "1h", "none")
+PREFIX_CACHING_APIS = ("messages", "responses", "codex", "chat-completions")
+PROMPT_CACHING_VALUES = MESSAGES_PREFIX_CACHING_VALUES
+LEGACY_PROMPT_CACHING = "prompt_caching"
+_UNSET = object()
+
+
+def prefix_caching_values_for_api(api: str) -> Tuple[str, ...]:
+    """Valid ``endpoint.prefix_caching`` values for normalized ``api``."""
+    if api == "messages":
+        return MESSAGES_PREFIX_CACHING_VALUES
+    if api in {"responses", "codex", "chat-completions"}:
+        return OPENAI_PREFIX_CACHING_VALUES
+    return ()
+
+
+def default_prefix_caching_for_api(api: str) -> Optional[str]:
+    """Default ``endpoint.prefix_caching`` for normalized ``api``, or None."""
+    if api == "messages":
+        return "5m"
+    if api in {"responses", "codex"}:
+        return "auto"
+    if api == "chat-completions":
+        return "none"
+    return None
+
+
+def _format_choices(values: Tuple[str, ...]) -> str:
+    if len(values) <= 2:
+        return " or ".join(values)
+    return f"{', '.join(values[:-1])}, or {values[-1]}"
+
+
+def validate_prefix_caching(
+    value: object, *, api: Optional[str] = None, name: str = "endpoint.prefix_caching",
+) -> str:
+    allowed = PREFIX_CACHING_VALUES if api is None else prefix_caching_values_for_api(api)
+    if api is not None and not allowed:
+        raise ValueError(f"{name} does not apply to the {api} API")
+    if not isinstance(value, str) or value not in allowed:
+        raise ValueError(f"{name} must be {_format_choices(allowed)}")
+    return value
 # The turn loop's automatic retries (loop.kernel), by the class of the failed
 # sample's error (ModelError.retry_class): how many times in all the loop
 # samples again after an error of the class, each after a fixed wait, with no
@@ -403,8 +450,8 @@ class EndpointSpec:
     auth: str = "none"
     # Resolved login reference, not file contents. Filled at the launch boundary.
     auth_file: Optional[str] = None
-    # PROMPT_CACHING_VALUES; None is 5m. Not part of the connection identity.
-    prompt_caching: Optional[str] = None
+    # Per-API prefix caching policy; None uses the API default. Not part of connection identity.
+    prefix_caching: Optional[str] = None
     # Automatic retries (ERROR_RETRY_FIELDS): each a count or
     # ERROR_RETRIES_UNBOUNDED. An unset class field follows error_retries, and
     # an unset error_retries is DEFAULT_ERROR_RETRIES. Not part of the
@@ -449,11 +496,8 @@ class EndpointSpec:
         if self.auth_file is not None:
             if self.auth not in LOGIN_AUTH_METHODS or not isinstance(self.auth_file, str) or not self.auth_file.strip() or "\x00" in self.auth_file:
                 raise ValueError("auth_file requires a nonempty login reference")
-        if self.prompt_caching is not None:
-            if not isinstance(self.prompt_caching, str) or self.prompt_caching not in PROMPT_CACHING_VALUES:
-                raise ValueError("endpoint.prompt_caching must be 5m, 1h, or none")
-            if self.api != "messages":
-                raise ValueError("endpoint.prompt_caching requires the Messages API")
+        if self.prefix_caching is not None:
+            validate_prefix_caching(self.prefix_caching, api=self.api, name="endpoint.prefix_caching")
         for name in ERROR_RETRY_FIELDS:
             if getattr(self, name) is not None:
                 validate_error_retries(getattr(self, name), "endpoint." + name)
@@ -473,6 +517,11 @@ class EndpointSpec:
                 raise ValueError("endpoint.google_search must be true or false")
             if self.api != "gemini-interactions":
                 raise ValueError("endpoint.google_search requires the Gemini Interactions API")
+
+    @property
+    def prompt_caching(self) -> Optional[str]:
+        """Deprecated alias for ``prefix_caching``."""
+        return self.prefix_caching
 
     @property
     def environment_variable(self):
@@ -501,6 +550,23 @@ class EndpointSpec:
     def supports_remote_compaction(self):
         """Codex remote compaction: the official route, with its login or a supplied token."""
         return self.is_official_codex and self.auth in {"codex-oauth-login", "supplied"}
+
+
+_ENDPOINT_SPEC_INIT = EndpointSpec.__init__
+
+
+def _endpoint_spec_init(self, *args, prompt_caching=_UNSET, **kwargs):
+    if prompt_caching is not _UNSET:
+        warnings.warn(
+            "EndpointSpec.prompt_caching is deprecated; use prefix_caching.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        kwargs["prefix_caching"] = prompt_caching
+    _ENDPOINT_SPEC_INIT(self, *args, **kwargs)
+
+
+EndpointSpec.__init__ = _endpoint_spec_init
 
 @dataclass(frozen=True)
 class ModelLimits:
@@ -1541,7 +1607,8 @@ class ModelCatalog:
 
     def bind(self, api=None, name=None, *, extra_sample_params=None,
              endpoint_url=None, endpoint_model=None, endpoint_auth=None,
-             endpoint_prompt_caching=None, endpoint_error_retries=None,
+             endpoint_prefix_caching=None, endpoint_prompt_caching=None,
+             endpoint_error_retries=None,
              endpoint_rate_limit_error_retries=None, endpoint_timeout_error_retries=None,
              endpoint_refusal_error_retries=None, endpoint_auth_error_retries=None,
              endpoint_token_trace=None, endpoint_user_agent=None,
@@ -1572,9 +1639,19 @@ class ModelCatalog:
         if endpoint_auth is not None:
             changes.update(auth=endpoint_auth, auth_file=None)
         if endpoint_prompt_caching is not None:
-            if endpoint.api != "messages":
-                raise ValueError("--endpoint-prompt-caching requires --endpoint-api messages")
-            changes["prompt_caching"] = endpoint_prompt_caching
+            warnings.warn(
+                "endpoint_prompt_caching is deprecated; use endpoint_prefix_caching.",
+                FutureWarning,
+                stacklevel=2,
+            )
+            if endpoint_prefix_caching is not None and endpoint_prefix_caching != endpoint_prompt_caching:
+                raise ValueError("Conflicting endpoint_prefix_caching and endpoint_prompt_caching.")
+            if endpoint_prefix_caching is None:
+                endpoint_prefix_caching = endpoint_prompt_caching
+        if endpoint_prefix_caching is not None:
+            changes["prefix_caching"] = validate_prefix_caching(
+                endpoint_prefix_caching, api=endpoint.api, name="--endpoint-prefix-caching",
+            )
         for field_name, value in zip(ERROR_RETRY_FIELDS, (
                 endpoint_error_retries, endpoint_rate_limit_error_retries,
                 endpoint_timeout_error_retries, endpoint_refusal_error_retries,
@@ -1641,7 +1718,11 @@ def binding_from_namespace(args, catalog=None):
         endpoint_url=getattr(args, "endpoint_url", None),
         endpoint_model=getattr(args, "endpoint_model", None),
         endpoint_auth=auth,
-        endpoint_prompt_caching=getattr(args, "endpoint_prompt_caching", None),
+        endpoint_prefix_caching=(
+            getattr(args, "endpoint_prefix_caching", None)
+            if getattr(args, "endpoint_prefix_caching", None) is not None
+            else getattr(args, "endpoint_prompt_caching", None)
+        ),
         **{f"endpoint_{name}": getattr(args, f"endpoint_{name}", None)
            for name in ERROR_RETRY_FIELDS},
         endpoint_token_trace=getattr(args, "endpoint_token_trace", None),
@@ -1714,6 +1795,14 @@ __all__ = [
     "BUILTIN_MODEL_CATALOG",
     "EndpointSpec",
     "ModelSpec",
+    "MESSAGES_PREFIX_CACHING_VALUES",
+    "OPENAI_PREFIX_CACHING_VALUES",
+    "PREFIX_CACHING_APIS",
+    "PREFIX_CACHING_VALUES",
+    "PROMPT_CACHING_VALUES",
+    "default_prefix_caching_for_api",
+    "prefix_caching_values_for_api",
+    "validate_prefix_caching",
     "ResponsesDefaults",
     "SAMPLE_PARAM_DEFAULT_FIELDS",
     "SampleParamDefaults",

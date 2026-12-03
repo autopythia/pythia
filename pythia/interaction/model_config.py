@@ -19,7 +19,7 @@ from .compaction import normalize_compaction_mode
 from .compaction import DEFAULT_KEEP_RECENT_TOKENS
 from .messages import MessagesEndpoint
 from .messages import MessagesModel
-from .messages import MessagesPromptCaching
+from .messages import MessagesPrefixCaching
 from .messages import MessagesServerCompaction
 from .messages import MESSAGES_MIN_COMPACTION_TRIGGER_TOKENS
 from .model import Model
@@ -34,7 +34,7 @@ from .model_catalog import DISPLAY_ASSISTANT_VALUES
 from .model_catalog import DISPLAY_FIELDS
 from .model_catalog import LOGIN_AUTH_METHODS
 from .model_catalog import MODEL_TIMEOUT_FIELDS
-from .model_catalog import PROMPT_CACHING_VALUES
+from .model_catalog import PREFIX_CACHING_VALUES
 from .model_catalog import SAMPLE_PARAM_DEFAULT_FIELDS
 from .model_catalog import TOKEN_TRACE_LEVELS
 from .model_catalog import USER_AGENT_EXPECTED, validate_user_agent
@@ -82,8 +82,9 @@ CLAUDE_RELAY_FIELDS = (
     "claude_relay_startup_timeout", "claude_relay_stop_timeout",
     "claude_relay_idle_timeout",
 )
-# Likewise; auto gives them to its Messages roles only.
-MESSAGES_FIELDS = ("endpoint_prompt_caching",)
+# Likewise; auto gives them to roles whose API supports the chosen policy.
+PREFIX_CACHING_FIELDS = ("endpoint_prefix_caching",)
+MESSAGES_FIELDS = PREFIX_CACHING_FIELDS
 # Likewise; auto gives them to its HTTP roles, all but Claude Relay.
 HTTP_FIELDS = ("endpoint_rate_limit_error_retries", "endpoint_user_agent")
 # Likewise; auto gives them to every role.
@@ -234,6 +235,14 @@ def add_renamed_options(parser: argparse.ArgumentParser) -> None:
     for old, new in RENAMED_CONFIG_KEYS.items():
         seconds = new.endswith("_seconds")
         retries = new.endswith("_error_retries")
+        prefix_caching = new == "endpoint_prefix_caching"
+        if prefix_caching:
+            parser.add_argument(
+                _option(old), action=_RenamedOption, new_option=_option(new), dest=new,
+                choices=PREFIX_CACHING_VALUES, default=argparse.SUPPRESS,
+                help=argparse.SUPPRESS,
+            )
+            continue
         parser.add_argument(
             _option(old), action=_RenamedOption, new_option=_option(new), dest=new,
             type=float if seconds else _error_retries_argument if retries else int,
@@ -338,8 +347,8 @@ def render_model_catalog(catalog):
         settings = "".join(f", {setting}" for setting in (
             *_request_settings(spec), *_sample_param_settings(spec), *_timeout_settings(spec),
             *(f"compaction.{name}={value}" for name, value in _compaction_settings(spec.compaction))))
-        caching = ("" if spec.endpoint.prompt_caching is None
-                   else f", prompt_caching={spec.endpoint.prompt_caching}")
+        caching = ("" if spec.endpoint.prefix_caching is None
+                   else f", prefix_caching={spec.endpoint.prefix_caching}")
         for name in ERROR_RETRY_FIELDS:
             if getattr(spec.endpoint, name) is not None:
                 caching += f", {name}={getattr(spec.endpoint, name)}"
@@ -441,13 +450,13 @@ def add_endpoint_arguments(parser, *, auto=False):
                             help=(f"{what} (default: the model catalog's timeouts.{name}_seconds, "
                                   f"else {fallback:g}); launch-only"))
     parser.add_argument(
-        "--endpoint-prompt-caching", choices=PROMPT_CACHING_VALUES, default=argparse.SUPPRESS,
-        help=("Messages prompt caching: 5m or 1h, the lifetime of the cache entries that each "
-              "request writes (1h writes cost 2x base input, against 1.25x; a conversation "
-              "resumed with 1h after 5m writes its whole prefix again once), or none, which "
-              "sends no cache_control, for servers that reject it"
-              + ("" if auto else "; the CLI's /config endpoint_prompt_caching changes it later")
-              + " (default: the model catalog's endpoint.prompt_caching, else 5m)"))
+        "--endpoint-prefix-caching", choices=PREFIX_CACHING_VALUES, default=argparse.SUPPRESS,
+        help=("Prefix caching policy: on Messages, 5m (default), 1h, or none (omits "
+              "cache_control); on Responses and Codex, auto (default; sends explicit "
+              "Init.prefix_id as prompt_cache_key) or none (omits prompt_cache_key); "
+              "on Chat Completions, none (default) or auto"
+              + ("" if auto else "; the CLI's /config endpoint_prefix_caching changes it later")
+              + " (default: the model catalog's endpoint.prefix_caching, else API default)"))
     parser.add_argument(
         "--endpoint-error-retries", type=_error_retries_argument,
         default=argparse.SUPPRESS, metavar="N|unbounded",
@@ -633,17 +642,17 @@ def build_model(
         )
         # Validate required budgets before touching credential sources.
         output_budget = InteractionConfig.from_namespace(args).get("max_output_tokens")
-        # The bound endpoint's prompt caching (--endpoint-prompt-caching, else
+        # The bound endpoint's prefix caching (--endpoint-prefix-caching, else
         # the catalog's): unset is 5m, and none sends no cache_control.
-        caching = binding.endpoint.prompt_caching
+        caching = binding.endpoint.prefix_caching
         endpoint = MessagesEndpoint(
             binding=binding,
             max_output_tokens=output_budget,
             request_timeout_seconds=request_timeout_seconds,
             api_key=_endpoint_api_key(args, binding),
             server_compaction=compaction_options,
-            prompt_caching=(None if caching == "none" else MessagesPromptCaching()
-                            if caching is None else MessagesPromptCaching(ttl=caching)),
+            prefix_caching=(None if caching == "none" else MessagesPrefixCaching()
+                            if caching is None else MessagesPrefixCaching(ttl=caching)),
         )
         return MessagesModel(endpoint, opener=opener)
 

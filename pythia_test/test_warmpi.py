@@ -392,7 +392,7 @@ def _sse(text):
 # (name, build(url), a step that answers text)
 _WIRES = (
     ("messages", lambda url: MessagesModel(messages_endpoint(
-        url, "claude-opus-5.5-max", api_key="test-key", prompt_caching=MessagesPromptCaching())),
+        url, "claude-opus-5.5-max", api_key="test-key", prefix_caching=MessagesPromptCaching())),
      lambda text: answer(messages_answer(text))),
     ("responses", lambda url: ResponsesModel(responses_endpoint(url, "model")), _sse),
     ("codex", lambda url: codex_model(responses_endpoint(url, "model", bearer_token="FAKE",

@@ -32,9 +32,9 @@ def _debug_entry(binding):
             "url": binding.endpoint.url,
             "model": binding.endpoint.model,
             "auth": binding.endpoint.auth,
-            # None means the built-in default (5m on Messages). Added without
-            # a version change.
-            "prompt_caching": binding.endpoint.prompt_caching,
+            # None means the API default (5m on Messages, auto on Responses/Codex,
+            # none on Chat Completions). Added without a version change.
+            "prefix_caching": binding.endpoint.prefix_caching,
             # The automatic retries (ERROR_RETRY_FIELDS): None is unset, where
             # a class follows error_retries, and error_retries is
             # DEFAULT_ERROR_RETRIES. They replaced rate_limit_retries (now

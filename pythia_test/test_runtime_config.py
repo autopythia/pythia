@@ -62,7 +62,7 @@ class InteractionConfigTests(unittest.TestCase):
                 "max_samples = None",
                 "max_output_tokens = None",
                 "timeouts_request_seconds = None",
-                "endpoint_prompt_caching = None",
+                "endpoint_prefix_caching = None",
                 "endpoint_error_retries = None",
                 "endpoint_rate_limit_error_retries = None",
                 "endpoint_timeout_error_retries = None",
@@ -89,7 +89,7 @@ class InteractionConfigTests(unittest.TestCase):
             "max_samples": None,
             "max_output_tokens": None,
             "timeouts_request_seconds": None,
-            "endpoint_prompt_caching": None,
+            "endpoint_prefix_caching": None,
             "endpoint_error_retries": None,
             "endpoint_rate_limit_error_retries": None,
             "endpoint_timeout_error_retries": None,
@@ -135,7 +135,7 @@ class InteractionConfigTests(unittest.TestCase):
                 "max_samples = None",
                 "max_output_tokens = None",
                 "timeouts_request_seconds = None",
-                "endpoint_prompt_caching = None",
+                "endpoint_prefix_caching = None",
                 "endpoint_error_retries = None",
                 "endpoint_rate_limit_error_retries = None",
                 "endpoint_timeout_error_retries = None",
@@ -185,7 +185,7 @@ class InteractionConfigTests(unittest.TestCase):
             "max_samples": 3,
             "max_output_tokens": 2048,
             "timeouts_request_seconds": DEFAULT_REQUEST_TIMEOUT_SECONDS,
-            "endpoint_prompt_caching": None,
+            "endpoint_prefix_caching": "none",  # the default route is Chat Completions
             "endpoint_error_retries": 7,
             "endpoint_rate_limit_error_retries": None,  # each follows endpoint_error_retries
             "endpoint_timeout_error_retries": None,
@@ -214,6 +214,7 @@ class InteractionConfigTests(unittest.TestCase):
             config.snapshot().sample_params(),
             SampleParams(
                 max_output_tokens=2048,
+                prefix_caching="none",
                 enable_auto_compaction=False,
                 auto_compaction_context_tokens=500000,
                 request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,

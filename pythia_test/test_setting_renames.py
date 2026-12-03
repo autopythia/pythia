@@ -43,6 +43,7 @@ ALL_RENAMES = {**RENAMES, **TIMEOUT_RENAME}
 OLD_NAMES = {new: old for old, new in ALL_RENAMES.items()}
 # Neither an auto config key nor a demo.run keyword; its option has no default.
 RATE_LIMIT_RENAME = {"endpoint_rate_limit_retries": "endpoint_rate_limit_error_retries"}
+PREFIX_CACHING_RENAME = {"endpoint_prompt_caching": "endpoint_prefix_caching"}
 
 
 def _option(key):
@@ -58,7 +59,10 @@ def _caught():
 
 class OptionAndConfigKeyTests(unittest.TestCase):
     def test_one_mapping_names_every_rename(self):
-        self.assertEqual(RENAMED_CONFIG_KEYS, {**ALL_RENAMES, **RATE_LIMIT_RENAME})
+        self.assertEqual(
+            RENAMED_CONFIG_KEYS,
+            {**ALL_RENAMES, **RATE_LIMIT_RENAME, **PREFIX_CACHING_RENAME},
+        )
         self.assertLessEqual(set(RENAMED_CONFIG_KEYS.values()), set(CONFIG_KEYS))
         self.assertFalse(set(RENAMED_CONFIG_KEYS) & set(CONFIG_KEYS))
 
@@ -99,6 +103,18 @@ class OptionAndConfigKeyTests(unittest.TestCase):
                             f"{_option(old)} is deprecated; use {_option(new)}.") + "$"):
                         args = parser.parse_args([_option(old), value])
                     self.assertEqual(getattr(args, new), expected)
+        [(old, new)] = PREFIX_CACHING_RENAME.items()
+        for frontend, parser in (("cli", cli._build_parser()), ("demo", demo._build_parser()),
+                                 ("auto", build_auto_parser())):
+            with self.subTest(frontend=frontend, old=old):
+                self.assertIn(_option(new), parser.format_help())
+                self.assertNotIn(_option(old), parser.format_help())
+                self.assertNotIn(new, vars(parser.parse_args([])))
+                for value in ("auto", "5m", "1h", "none"):
+                    with self.assertWarnsRegex(FutureWarning, "^" + re.escape(
+                            f"{_option(old)} is deprecated; use {_option(new)}.") + "$"):
+                        args = parser.parse_args([_option(old), value])
+                    self.assertEqual(getattr(args, new), value)
 
     def test_old_config_keys_parse_as_the_new_ones_with_a_notice(self):
         for old, new in {**ALL_RENAMES, **RATE_LIMIT_RENAME}.items():
@@ -111,6 +127,16 @@ class OptionAndConfigKeyTests(unittest.TestCase):
                     self.assertEqual(json.loads(intent.arguments_json)["key"], new)
                     self.assertEqual(intent.notice, f"Note: {old} is deprecated; use {new}.")
                     self.assertIsNone(current.notice)
+        [(old, new)] = PREFIX_CACHING_RENAME.items()
+        for command in ("/config {}", "/config {} none", "/config {} auto", "/config.json {} null"):
+            with self.subTest(command=command.format(old)):
+                intent = user_tools.parse_user_tool(command.format(old))
+                current = user_tools.parse_user_tool(command.format(new))
+                self.assertEqual(intent, current)
+                self.assertEqual(intent.arguments_json, current.arguments_json)
+                self.assertEqual(json.loads(intent.arguments_json)["key"], new)
+                self.assertEqual(intent.notice, f"Note: {old} is deprecated; use {new}.")
+                self.assertIsNone(current.notice)
         self.assertIsNone(user_tools.parse_user_tool("/config").notice)
         self.assertIsNone(user_tools.parse_user_tool("/compact").notice)
         # Old names are not valid values elsewhere, and bad values still fail.

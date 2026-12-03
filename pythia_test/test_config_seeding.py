@@ -108,11 +108,10 @@ class ConfigSeedingTests(unittest.TestCase):
                 # Catalog extras (thinking, effort) seed the read-only view; the
                 # projection leaves them to the binding, as for every request.
                 self.assertEqual(config.get("extra_sample_params"), extra_sample_params)
-                # Messages requests also take the config's prompt caching, 5m by default.
                 self.assertEqual(config.snapshot().sample_params(), SampleParams(
                     auto_compaction_context_tokens=872_000, max_output_tokens=budget,
                     enable_auto_compaction=True, request_timeout_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
-                    prompt_caching="5m" if api == "messages" else None,
+                    prefix_caching="5m" if api == "messages" else "auto",
                 ))
                 # Every class retries 7 times: the general key's count.
                 self.assertEqual(config.get("endpoint_error_retries"), 7)
@@ -137,6 +136,7 @@ class ConfigSeedingTests(unittest.TestCase):
         self.assertEqual(config.snapshot(), InteractionConfigSnapshot(
             compaction_mode="coldstart,warmpi:2",
             timeouts_request_seconds=DEFAULT_REQUEST_TIMEOUT_SECONDS,
+            endpoint_prefix_caching="auto",
             endpoint_error_retries=7,
         ))
 

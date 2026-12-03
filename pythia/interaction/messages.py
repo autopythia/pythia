@@ -17,6 +17,7 @@ from typing import List
 from typing import Literal
 from typing import Optional
 from typing import Tuple
+import warnings
 
 from ._http import user_agent_for
 from ._provider_text import loads_json
@@ -116,8 +117,8 @@ def resolve_messages_max_output_tokens(
 
 
 @dataclass(frozen=True)
-class MessagesPromptCaching:
-    """Prompt caching at the last cacheable block of each request.
+class MessagesPrefixCaching:
+    """Prefix caching at the last cacheable block of each request.
 
     Each request carries the top-level (automatic) ``cache_control`` and the
     same control on the rightmost ``messages`` block that accepts one.
@@ -132,14 +133,18 @@ class MessagesPromptCaching:
 
     def __post_init__(self) -> None:
         if not isinstance(self.ttl, str):
-            raise TypeError("prompt caching ttl must be a string")
+            raise TypeError("prefix caching ttl must be a string")
         if self.ttl not in {"5m", "1h"}:
             raise ModelConfigurationError(
-                "prompt caching ttl must be '5m' or '1h'"
+                "prefix caching ttl must be '5m' or '1h'"
             )
 
     def request_cache_control(self) -> Dict[str, str]:
         return {"type": "ephemeral", "ttl": self.ttl}
+
+
+# Backward-compatible alias for MessagesPrefixCaching.
+MessagesPromptCaching = MessagesPrefixCaching
 
 
 @dataclass(frozen=True)
@@ -200,7 +205,7 @@ class MessagesEndpoint:
     max_output_tokens: Optional[int] = None
     request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS
     server_compaction: Optional[MessagesServerCompaction] = None
-    prompt_caching: Optional[MessagesPromptCaching] = None
+    prefix_caching: Optional[MessagesPrefixCaching] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.binding, ModelBinding):
@@ -263,13 +268,18 @@ class MessagesEndpoint:
             raise TypeError(
                 "server_compaction must be MessagesServerCompaction or None"
             )
-        if self.prompt_caching is not None and not isinstance(
-            self.prompt_caching,
-            MessagesPromptCaching,
+        if self.prefix_caching is not None and not isinstance(
+            self.prefix_caching,
+            MessagesPrefixCaching,
         ):
             raise TypeError(
-                "prompt_caching must be MessagesPromptCaching or None"
+                "prefix_caching must be MessagesPrefixCaching or None"
             )
+
+    @property
+    def prompt_caching(self) -> Optional[MessagesPrefixCaching]:
+        """Deprecated alias for ``prefix_caching``."""
+        return self.prefix_caching
 
     @property
     def model(self) -> str:
@@ -278,6 +288,24 @@ class MessagesEndpoint:
     @property
     def url(self) -> str:
         return self.binding.endpoint.url
+
+
+_MESSAGES_ENDPOINT_UNSET = object()
+_MESSAGES_ENDPOINT_INIT = MessagesEndpoint.__init__
+
+
+def _messages_endpoint_init(self, *args, prompt_caching=_MESSAGES_ENDPOINT_UNSET, **kwargs):
+    if prompt_caching is not _MESSAGES_ENDPOINT_UNSET:
+        warnings.warn(
+            "MessagesEndpoint.prompt_caching is deprecated; use prefix_caching.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        kwargs["prefix_caching"] = prompt_caching
+    _MESSAGES_ENDPOINT_INIT(self, *args, **kwargs)
+
+
+MessagesEndpoint.__init__ = _messages_endpoint_init
 
 
 def _append_block(
@@ -1043,27 +1071,27 @@ class MessagesModel:
         encoded_tools = _encode_tools(tools)
         if encoded_tools:
             payload["tools"] = encoded_tools
-        # This call's policy (SampleParams.prompt_caching, from /config
-        # endpoint_prompt_caching), else the endpoint's.
-        prompt_caching = self.endpoint.prompt_caching
-        if sample_params is not None and sample_params.prompt_caching is not None:
-            prompt_caching = (None if sample_params.prompt_caching == "none"
-                              else MessagesPromptCaching(ttl=sample_params.prompt_caching))
-        if prompt_caching is not None:
+        # This call's policy (SampleParams.prefix_caching, from /config
+        # endpoint_prefix_caching), else the endpoint's.
+        prefix_caching = self.endpoint.prefix_caching
+        if sample_params is not None and sample_params.prefix_caching is not None:
+            prefix_caching = (None if sample_params.prefix_caching == "none"
+                              else MessagesPrefixCaching(ttl=sample_params.prefix_caching))
+        if prefix_caching is not None:
             # The top-level control lets the API place its automatic breakpoint
             # at the last cacheable block. The same control also marks the
             # rightmost block that accepts an explicit breakpoint (never
             # thinking or empty blocks, nor system or tools). The TTLs must
             # match: a different TTL on the block the automatic breakpoint
             # lands on is an HTTP 400, while the same TTL makes it a no-op.
-            # TODO: Send pi summary requests with SampleParams.prompt_caching
+            # TODO: Send pi summary requests with SampleParams.prefix_caching
             # "none": nothing reads their cache entries, and 5-minute writes
             # cost 1.25x base input (pi sends summaries with cacheRetention
             # "none").
-            payload["cache_control"] = prompt_caching.request_cache_control()
+            payload["cache_control"] = prefix_caching.request_cache_control()
             _mark_last_cacheable_block(
                 payload["messages"],
-                prompt_caching.request_cache_control(),
+                prefix_caching.request_cache_control(),
             )
         compaction = self.endpoint.server_compaction
         # A per-call False suppresses configured server compaction; None and
@@ -1321,6 +1349,7 @@ __all__ = [
     "MESSAGES_COMPACTION_BETA",
     "MessagesEndpoint",
     "MessagesModel",
+    "MessagesPrefixCaching",
     "MessagesPromptCaching",
     "MessagesServerCompaction",
     "resolve_messages_max_output_tokens",
