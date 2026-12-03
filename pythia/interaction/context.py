@@ -260,8 +260,17 @@ class InteractionContext(Sequence[InteractionItem]):
     """Caller-owned, validated append-only interaction log.
 
     ``items`` retains the full log; ``model_items()`` derives its effective
-    model view. This container is synchronous and not thread-safe. Scheduling
-    and serialization of mutations remain the caller's responsibility.
+    model view. Prefer ``Instructions(...)`` over ``Message(role="system", ...)``
+    for portable cross-provider instructions (mapped to ``developer`` on Codex,
+    ``system`` on Responses / Chat Completions / Messages, and
+    ``system_instruction`` on Gemini). Start with an explicit
+    ``Init(prefix_id=...)`` when durable context identity or prefix-cache
+    routing (``prompt_cache_key`` on OpenAI adapters unless
+    ``prefix_caching="none"``) is desired; ``InteractionContext`` never
+    synthesizes an implicit ``Init``.
+
+    This container is synchronous and not thread-safe. Scheduling and
+    serialization of mutations remain the caller's responsibility.
     """
 
     def __init__(self, items: Iterable[InteractionItem] = ()) -> None:

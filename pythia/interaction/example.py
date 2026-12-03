@@ -1,10 +1,11 @@
 import argparse
 
-from pythia.interaction import ChatCompletionsEndpoint
-from pythia.interaction import ChatCompletionsModel
 from pythia.interaction import BUILTIN_MODEL_CATALOG
-from pythia.interaction import Message
+from pythia.interaction import ChatCompletionsModel
+from pythia.interaction import Init
+from pythia.interaction import Instructions
 from pythia.interaction import InteractionContext
+from pythia.interaction import Message
 from pythia.interaction import UserInteraction
 
 
@@ -21,7 +22,7 @@ def main() -> None:
     parser.add_argument("prompt")
     args = parser.parse_args()
 
-    endpoint = ChatCompletionsEndpoint(
+    model = ChatCompletionsModel(
         binding=BUILTIN_MODEL_CATALOG.bind(
             "chat-completions",
             args.model,
@@ -32,13 +33,10 @@ def main() -> None:
         ),
         api_key=args.endpoint_api_key,
     )
-    model = ChatCompletionsModel(endpoint=endpoint)
     context = InteractionContext(
         [
-            Message(
-                role="system",
-                content="You are a concise and helpful assistant.",
-            ),
+            Init(model=args.model),
+            Instructions("You are a concise and helpful assistant."),
         ]
     )
     user_interaction = UserInteraction(
