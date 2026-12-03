@@ -179,6 +179,7 @@ from .model_catalog import SampleParamDefaults
 from .model_catalog import canonical_profile
 from .model_catalog import get_model_spec
 from .model_catalog import list_model_specs
+from .model_config import model_from_binding
 from .responses import CodexResponsesModel
 from .responses import REMOTE_COMPACTION_V2_RETAINED_USER_MESSAGE_TOKENS
 from .responses import ResponsesModel
@@ -359,6 +360,7 @@ __all__ = [
     "SUMMARIZATION_SYSTEM_PROMPT",
     "ModelCatalog",
     "ModelBinding",
+    "model_from_binding",
     "EndpointSpec",
     "BUILTIN_MODEL_CATALOG",
     "load_model_catalog",

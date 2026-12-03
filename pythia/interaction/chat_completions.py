@@ -717,13 +717,43 @@ class ChatCompletionsModel:
 
     def __init__(
         self,
-        endpoint: ChatCompletionsEndpoint,
+        endpoint: Optional[ChatCompletionsEndpoint] = None,
         *,
+        binding: Optional[ModelBinding] = None,
+        api_key: Optional[str] = None,
+        api_key_file: Optional[Union[str, Path]] = None,
+        request_timeout_seconds: Optional[float] = None,
         opener: Optional[Callable[..., Any]] = None,
         retry_sleep: Optional[Callable[[float], None]] = None,
     ) -> None:
-        if not isinstance(endpoint, ChatCompletionsEndpoint):
-            raise TypeError("endpoint must be ChatCompletionsEndpoint")
+        if endpoint is not None:
+            if not isinstance(endpoint, ChatCompletionsEndpoint):
+                raise TypeError("endpoint must be ChatCompletionsEndpoint or None")
+            conflicting_options = [name for name, value in (
+                ("binding", binding),
+                ("api_key", api_key),
+                ("api_key_file", api_key_file),
+                ("request_timeout_seconds", request_timeout_seconds),
+            ) if value is not None]
+            if conflicting_options:
+                raise ModelConfigurationError(
+                    "endpoint cannot be combined with endpoint-construction "
+                    "options: "
+                    + ", ".join(conflicting_options)
+                )
+        else:
+            if not isinstance(binding, ModelBinding):
+                raise TypeError("binding must be ModelBinding when endpoint is omitted")
+            endpoint = ChatCompletionsEndpoint(
+                binding=binding,
+                request_timeout_seconds=(
+                    DEFAULT_REQUEST_TIMEOUT_SECONDS
+                    if request_timeout_seconds is None
+                    else request_timeout_seconds
+                ),
+                api_key=api_key,
+                api_key_file=api_key_file,
+            )
         if retry_sleep is not None and not callable(retry_sleep):
             raise TypeError("retry_sleep must be callable or None")
         self.endpoint = endpoint

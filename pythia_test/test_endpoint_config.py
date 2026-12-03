@@ -485,6 +485,81 @@ endpoint.auth = codex-login
             with self.assertRaisesRegex(ModelConfigurationError, "endpoint auth 'supplied'"):
                 ChatCompletionsEndpoint(binding=env_binding, api_key_file=key_file)
 
+    def test_chat_completions_binding_constructor_and_model_from_binding(self):
+        from pythia.interaction import (
+            CodexResponsesModel,
+            GeminiInteractionsModel,
+            GeminiLegacyModel,
+            MessagesPrefixCaching,
+            model_from_binding,
+        )
+        supplied_cc = BUILTIN_MODEL_CATALOG.bind(
+            "chat-completions",
+            "gpt-4o-2024-11-20",
+            endpoint_url="https://api.example.test/v1/chat/completions",
+            endpoint_auth="supplied",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            key_file = Path(tmp) / "key.txt"
+            key_file.write_text("file-token\n", encoding="utf-8")
+
+            cc_direct = ChatCompletionsModel(
+                binding=supplied_cc, api_key_file=key_file, request_timeout_seconds=42.0,
+            )
+            self.assertEqual(cc_direct.endpoint.request_timeout_seconds, 42.0)
+            self.assertEqual(cc_direct.endpoint.api_key, "file-token")
+
+            with self.assertRaisesRegex(ModelConfigurationError, "options: binding"):
+                ChatCompletionsModel(cc_direct.endpoint, binding=supplied_cc)
+            with self.assertRaisesRegex(TypeError, "binding must be ModelBinding"):
+                ChatCompletionsModel()
+
+            # model_from_binding dispatches across all HTTP APIs uniformly.
+            m_cc = model_from_binding(supplied_cc, api_key_file=key_file, request_timeout_seconds=33.0)
+            self.assertIsInstance(m_cc, ChatCompletionsModel)
+            self.assertEqual(m_cc.endpoint.request_timeout_seconds, 33.0)
+
+            m_resp = model_from_binding(
+                BUILTIN_MODEL_CATALOG.bind("responses", "gpt-4o-2024-11-20", endpoint_auth="supplied"),
+                api_key_file=key_file,
+            )
+            self.assertIsInstance(m_resp, ResponsesModel)
+
+            m_codex = model_from_binding(
+                BUILTIN_MODEL_CATALOG.bind("codex", "codex-gpt-6-luna", endpoint_auth="supplied"),
+                api_key_file=key_file,
+            )
+            self.assertIsInstance(m_codex, CodexResponsesModel)
+
+            m_msg = model_from_binding(
+                BUILTIN_MODEL_CATALOG.bind(
+                    "messages", "claude-sonnet-5.5", endpoint_auth="supplied",
+                    endpoint_prefix_caching="1h",
+                ),
+                api_key_file=key_file,
+            )
+            self.assertIsInstance(m_msg, MessagesModel)
+            self.assertEqual(m_msg.endpoint.prefix_caching, MessagesPrefixCaching(ttl="1h"))
+
+            m_gi = model_from_binding(
+                BUILTIN_MODEL_CATALOG.bind(
+                    "gemini-interactions", "gemini-4.0-carbon", endpoint_auth="supplied",
+                ),
+                api_key_file=key_file,
+            )
+            self.assertIsInstance(m_gi, GeminiInteractionsModel)
+
+            m_gl = model_from_binding(
+                BUILTIN_MODEL_CATALOG.bind(
+                    "gemini-legacy", "gemini-test", endpoint_auth="supplied",
+                ),
+                api_key_file=key_file,
+            )
+            self.assertIsInstance(m_gl, GeminiLegacyModel)
+
+            with self.assertRaisesRegex(ModelConfigurationError, "does not support API 'claude-relay'"):
+                model_from_binding(BUILTIN_MODEL_CATALOG.bind("claude-relay", "claude-code-opus-5.5"))
+
 
 if __name__ == "__main__":
     unittest.main()

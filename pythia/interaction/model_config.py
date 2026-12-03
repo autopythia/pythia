@@ -7,6 +7,10 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+from typing import Any
+from typing import Callable
+from typing import Optional
+from typing import Union
 import warnings
 
 from ._http import USER_AGENT
@@ -23,7 +27,10 @@ from .messages import MessagesPrefixCaching
 from .messages import MessagesServerCompaction
 from .messages import MESSAGES_MIN_COMPACTION_TRIGGER_TOKENS
 from .model import Model
+from .model import ModelConfigurationError
+from .model import _load_api_key_file
 from .model_catalog import AFK_FIELDS
+from .model_catalog import ModelBinding
 from .model_catalog import list_model_specs
 from .model_catalog import binding_from_namespace
 from .model_catalog import COMPACTION_DEFAULT_FIELDS
@@ -45,6 +52,7 @@ from .model_catalog_config import load_model_catalog
 from .responses import CodexResponsesModel
 from .responses import ResponsesModel
 from .runtime_config import RENAMED_CONFIG_KEYS
+from .runtime_config import resolve_request_timeout_seconds
 from .timeouts import DEFAULT_CLAUDE_RELAY_GENERATION_TIMEOUT_SECONDS
 from .timeouts import DEFAULT_CLAUDE_RELAY_IDLE_TIMEOUT_SECONDS
 from .timeouts import DEFAULT_CLAUDE_RELAY_PARKED_TIMEOUT_SECONDS
@@ -536,6 +544,146 @@ def _endpoint_api_key(args, binding):
     if value is None or not isinstance(value, str) or not value.strip():
         raise ValueError("Required endpoint credential is unavailable.")
     return value
+
+
+def _binding_api_key(
+    binding: ModelBinding,
+    *,
+    api_key: Optional[str],
+    api_key_file: Optional[Union[str, Path]],
+) -> Optional[str]:
+    if api_key is not None and api_key_file is not None:
+        raise ModelConfigurationError("pass at most one of api_key and api_key_file")
+    auth = binding.endpoint.auth
+    if auth == "none":
+        if api_key is not None or api_key_file is not None:
+            raise ModelConfigurationError(
+                "Credentials cannot be passed with endpoint auth 'none'"
+            )
+        return None
+    if auth == "supplied":
+        if api_key is not None:
+            return api_key
+        if api_key_file is not None:
+            return _load_api_key_file(api_key_file)
+        raise ModelConfigurationError(
+            "This endpoint uses supplied auth; pass api_key or api_key_file"
+        )
+    if api_key is not None or api_key_file is not None:
+        raise ModelConfigurationError(
+            "api_key and api_key_file require endpoint auth 'supplied'"
+        )
+    var = binding.endpoint.environment_variable
+    if var is not None:
+        value = os.environ.get(var)
+        if value is None or not value.strip():
+            raise ModelConfigurationError(
+                f"{var} is required for this {binding.api} model"
+            )
+        return value.strip()
+    return None
+
+
+def model_from_binding(
+    binding: ModelBinding,
+    *,
+    api_key: Optional[str] = None,
+    api_key_file: Optional[Union[str, Path]] = None,
+    request_timeout_seconds: Optional[float] = None,
+    max_output_tokens: Optional[int] = None,
+    opener: Optional[Callable[..., Any]] = None,
+    auth_opener: Optional[Callable[..., Any]] = None,
+    retry_sleep: Optional[Callable[[float], None]] = None,
+) -> Model:
+    """Construct an HTTP interaction ``Model`` uniformly from a ``ModelBinding``."""
+    if not isinstance(binding, ModelBinding):
+        raise TypeError("binding must be ModelBinding")
+    if api_key is not None and api_key_file is not None:
+        raise ModelConfigurationError("pass at most one of api_key and api_key_file")
+    timeout = resolve_request_timeout_seconds(binding, request_timeout_seconds)
+    api = binding.api
+    if api == "responses":
+        return ResponsesModel(
+            binding=binding,
+            api_key=api_key,
+            api_key_file=api_key_file,
+            request_timeout_seconds=timeout,
+            opener=opener,
+            retry_sleep=retry_sleep,
+        )
+    if api == "codex":
+        auth = None
+        if binding.endpoint.auth == "supplied":
+            token = _binding_api_key(binding, api_key=api_key, api_key_file=api_key_file)
+            auth = CodexAuth(token)
+        elif api_key is not None or api_key_file is not None:
+            raise ModelConfigurationError(
+                "api_key and api_key_file require endpoint auth 'supplied'"
+            )
+        return CodexResponsesModel(
+            binding=binding,
+            auth=auth,
+            request_timeout_seconds=timeout,
+            opener=opener,
+            auth_opener=auth_opener,
+            retry_sleep=retry_sleep,
+        )
+    if api == "chat-completions":
+        return ChatCompletionsModel(
+            binding=binding,
+            api_key=api_key,
+            api_key_file=api_key_file,
+            request_timeout_seconds=timeout,
+            opener=opener,
+            retry_sleep=retry_sleep,
+        )
+    if api == "messages":
+        token = _binding_api_key(binding, api_key=api_key, api_key_file=api_key_file)
+        caching = binding.endpoint.prefix_caching
+        endpoint = MessagesEndpoint(
+            binding=binding,
+            api_key=token,
+            max_output_tokens=max_output_tokens,
+            request_timeout_seconds=timeout,
+            prefix_caching=(
+                None if caching == "none"
+                else MessagesPrefixCaching() if caching is None
+                else MessagesPrefixCaching(ttl=caching)
+            ),
+        )
+        return MessagesModel(endpoint, opener=opener, retry_sleep=retry_sleep)
+    if api == "gemini-interactions":
+        from .gemini_interactions import GeminiGoogleSearch
+        from .gemini_interactions import GeminiInteractionsEndpoint
+        from .gemini_interactions import GeminiInteractionsModel
+        oauth_login = binding.endpoint.auth == "gemini-oauth-login"
+        if oauth_login and (api_key is not None or api_key_file is not None):
+            raise ModelConfigurationError(
+                "api_key and api_key_file require endpoint auth 'supplied'"
+            )
+        token = None if oauth_login else _binding_api_key(
+            binding, api_key=api_key, api_key_file=api_key_file,
+        )
+        endpoint = GeminiInteractionsEndpoint(
+            binding=binding,
+            api_key=token,
+            request_timeout_seconds=timeout,
+            model_tools=(GeminiGoogleSearch(),) if binding.endpoint.google_search else (),
+        )
+        return GeminiInteractionsModel(
+            endpoint, opener=opener, auth_opener=auth_opener, retry_sleep=retry_sleep,
+        )
+    if api == "gemini-legacy":
+        from .gemini_legacy import GeminiLegacyEndpoint
+        from .gemini_legacy import GeminiLegacyModel
+        token = _binding_api_key(binding, api_key=api_key, api_key_file=api_key_file)
+        endpoint = GeminiLegacyEndpoint(
+            binding=binding,
+            api_key=token,
+            request_timeout_seconds=timeout,
+        )
+        return GeminiLegacyModel(endpoint, opener=opener, retry_sleep=retry_sleep)
+    raise ModelConfigurationError(f"model_from_binding does not support API {api!r}")
 
 
 def build_model(
