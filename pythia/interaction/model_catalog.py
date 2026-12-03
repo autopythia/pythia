@@ -21,6 +21,7 @@ from dataclasses import replace
 from datetime import datetime
 import json
 import math
+import os
 import re
 from types import MappingProxyType
 from collections.abc import Mapping as MappingABC
@@ -1607,6 +1608,7 @@ class ModelCatalog:
 
     def bind(self, api=None, name=None, *, extra_sample_params=None,
              endpoint_url=None, endpoint_model=None, endpoint_auth=None,
+             endpoint_auth_file=None,
              endpoint_prefix_caching=None, endpoint_prompt_caching=None,
              endpoint_error_retries=None,
              endpoint_rate_limit_error_retries=None, endpoint_timeout_error_retries=None,
@@ -1638,6 +1640,17 @@ class ModelCatalog:
             changes["model"] = endpoint_model
         if endpoint_auth is not None:
             changes.update(auth=endpoint_auth, auth_file=None)
+        if endpoint_auth_file is not None:
+            if isinstance(endpoint_auth_file, os.PathLike):
+                endpoint_auth_file = os.fspath(endpoint_auth_file)
+            if not isinstance(endpoint_auth_file, str) or not endpoint_auth_file.strip() or "\x00" in endpoint_auth_file:
+                raise ValueError("endpoint_auth_file requires a nonempty path string")
+            effective_auth = normalize_endpoint_auth(changes.get("auth", endpoint.auth))
+            if effective_auth not in LOGIN_AUTH_METHODS:
+                raise ValueError(
+                    "endpoint_auth_file requires codex-oauth-login or gemini-oauth-login"
+                )
+            changes["auth_file"] = endpoint_auth_file
         if endpoint_prompt_caching is not None:
             warnings.warn(
                 "endpoint_prompt_caching is deprecated; use endpoint_prefix_caching.",

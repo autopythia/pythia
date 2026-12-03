@@ -4,6 +4,7 @@ import base64
 import http.client
 import json
 import os
+from pathlib import Path
 import socket
 import urllib.error
 import urllib.request
@@ -22,6 +23,7 @@ from typing import Iterator
 from typing import List
 from typing import Optional
 from typing import Tuple
+from typing import Union
 
 from ._http import user_agent_for
 from ._provider_text import loads_json
@@ -83,6 +85,7 @@ from .model import RetryState
 from .model import SampleParams
 from .model import _apply_extra_sample_params
 from .model import _invalid_response
+from .model import _load_api_key_file
 from .model import _request_timeout_seconds
 from .model import _timed_sample
 from .model import _timeout_message
@@ -249,6 +252,28 @@ class _EnvironmentCredentialSource:
                 f"{self.variable} is required for this Responses model"
             )
         return _CredentialSnapshot(CodexAuth(access_token=value))
+
+    def refresh(
+        self,
+        snapshot: _CredentialSnapshot,
+        *,
+        timeout_seconds: float,
+        opener: Optional[Callable[..., Any]],
+    ) -> Optional[_CredentialSnapshot]:
+        del timeout_seconds, opener
+        current = self.load()
+        return current if current.auth != snapshot.auth else None
+
+
+class _ApiKeyFileCredentialSource:
+    kind = "api_key_file"
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def load(self) -> _CredentialSnapshot:
+        token = _load_api_key_file(self.path)
+        return _CredentialSnapshot(CodexAuth(access_token=token))
 
     def refresh(
         self,
@@ -1811,6 +1836,7 @@ class _ResponsesModelBase:
         endpoint: Optional[StreamingResponsesEndpoint],
         *,
         auth: Optional[CodexAuth],
+        credential_source_override: Optional[Any] = None,
         request_timeout_seconds: Optional[float],
         opener: Optional[Callable[..., Any]],
         auth_opener: Optional[Callable[..., Any]],
@@ -1864,7 +1890,11 @@ class _ResponsesModelBase:
                 if binding.endpoint.auth != "supplied":
                     raise ModelConfigurationError("Supplied credentials conflict with endpoint auth policy")
                 resolved_auth = auth
-                credential_source = _StaticCredentialSource(auth)
+                credential_source = (
+                    _StaticCredentialSource(auth)
+                    if credential_source_override is None
+                    else credential_source_override
+                )
             else:
                 credential_source = _default_credential_source(binding.endpoint)
                 resolved_auth = _load_default_model_auth(binding.endpoint)
@@ -2562,11 +2592,13 @@ class ResponsesModel(_ResponsesModelBase):
         *,
         binding: Optional[ModelBinding] = None,
         api_key: Optional[str] = None,
+        api_key_file: Optional[Union[str, Path]] = None,
         request_timeout_seconds: Optional[float] = None,
         opener: Optional[Callable[..., Any]] = None,
         retry_sleep: Optional[Callable[[float], None]] = None,
     ) -> None:
         auth = None
+        credential_source_override = None
         if endpoint is not None:
             if not isinstance(endpoint, StreamingResponsesEndpoint):
                 raise TypeError(
@@ -2580,6 +2612,7 @@ class ResponsesModel(_ResponsesModelBase):
             conflicting_options = [name for name, value in (
                 ("binding", binding),
                 ("api_key", api_key),
+                ("api_key_file", api_key_file),
                 ("request_timeout_seconds", request_timeout_seconds),
             ) if value is not None]
             if conflicting_options:
@@ -2595,6 +2628,10 @@ class ResponsesModel(_ResponsesModelBase):
                 raise ModelConfigurationError(
                     "ResponsesModel requires a responses binding; "
                     "use CodexResponsesModel for Codex"
+                )
+            if api_key is not None and api_key_file is not None:
+                raise ModelConfigurationError(
+                    "pass at most one of api_key and api_key_file"
                 )
             if api_key is not None:
                 if not isinstance(api_key, str):
@@ -2612,13 +2649,24 @@ class ResponsesModel(_ResponsesModelBase):
                 # CodexAuth is only the shared token value here; no Codex
                 # login or OAuth code runs for a responses binding.
                 auth = CodexAuth(api_key)
+            elif api_key_file is not None:
+                if binding.endpoint.auth != "supplied":
+                    raise ModelConfigurationError(
+                        "api_key_file requires endpoint auth 'supplied'"
+                    )
+                token = _load_api_key_file(api_key_file)
+                auth = CodexAuth(token)
+                credential_source_override = _ApiKeyFileCredentialSource(
+                    Path(os.fspath(api_key_file)).expanduser()
+                )
             elif binding.endpoint.auth == "supplied":
                 raise ModelConfigurationError(
-                    "This endpoint uses supplied auth; pass api_key"
+                    "This endpoint uses supplied auth; pass api_key or api_key_file"
                 )
         self._initialize(
             endpoint,
             auth=auth,
+            credential_source_override=credential_source_override,
             request_timeout_seconds=request_timeout_seconds,
             opener=opener,
             auth_opener=None,

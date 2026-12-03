@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import enum
 import math
+import os
+from pathlib import Path
 from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
@@ -463,6 +465,28 @@ def _sample_params_init(self, *args, prompt_caching=_SAMPLE_PARAMS_UNSET, **kwar
 
 
 SampleParams.__init__ = _sample_params_init
+
+
+def _load_api_key_file(path: object, *, label: str = "api_key_file") -> str:
+    """Read a single non-empty, whitespace-free API key token from ``path``."""
+    if not isinstance(path, (str, os.PathLike)):
+        raise TypeError(f"{label} must be a path or None")
+    raw_path = os.fspath(path)
+    if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
+        raise ModelConfigurationError(f"{label} must be a nonempty file path")
+    resolved = Path(raw_path).expanduser()
+    try:
+        text = resolved.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ModelConfigurationError(
+            f"Could not read {label} {resolved}: {exc}"
+        ) from None
+    token = text.strip()
+    if not token or any(ch.isspace() for ch in token):
+        raise ModelConfigurationError(
+            f"{label} must contain a single nonempty token without whitespace"
+        )
+    return token
 
 
 def _request_timeout_seconds(endpoint, sample_params: Optional[SampleParams]) -> float:

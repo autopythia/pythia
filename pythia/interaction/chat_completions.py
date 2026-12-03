@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
+from pathlib import Path
 import re
 import socket
 import urllib.error
@@ -17,6 +19,7 @@ from typing import Dict
 from typing import List
 from typing import Optional
 from typing import Tuple
+from typing import Union
 
 from ._http import user_agent_for
 from ._provider_text import loads_json
@@ -69,6 +72,7 @@ from .model import RetryState
 from .model import SampleParams
 from .model import _apply_extra_sample_params
 from .model import _invalid_response
+from .model import _load_api_key_file
 from .model import _request_timeout_seconds
 from .model import _timeout_message
 from .model import _transient_retries
@@ -95,6 +99,8 @@ class ChatCompletionsEndpoint:
     binding: ModelBinding = field(repr=False)
     request_timeout_seconds: float = DEFAULT_REQUEST_TIMEOUT_SECONDS
     api_key: Optional[str] = field(default=None, repr=False)
+    api_key_file: Optional[Union[str, Path]] = field(default=None, repr=False)
+    _from_env: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.binding, ModelBinding):
@@ -104,6 +110,10 @@ class ChatCompletionsEndpoint:
                 "Chat Completions endpoint requires a chat-completions binding"
             )
 
+        if self.api_key is not None and self.api_key_file is not None:
+            raise ModelConfigurationError(
+                "pass at most one of api_key and api_key_file"
+            )
         if self.api_key is not None:
             if not isinstance(self.api_key, str):
                 raise TypeError("api_key must be a string or None")
@@ -115,6 +125,32 @@ class ChatCompletionsEndpoint:
                     "api_key must not contain whitespace"
                 )
             object.__setattr__(self, "api_key", api_key)
+        elif self.api_key_file is not None:
+            if self.binding.endpoint.auth != "supplied":
+                raise ModelConfigurationError(
+                    "api_key_file requires endpoint auth 'supplied'"
+                )
+            token = _load_api_key_file(self.api_key_file)
+            object.__setattr__(
+                self,
+                "api_key_file",
+                Path(os.fspath(self.api_key_file)).expanduser(),
+            )
+            object.__setattr__(self, "api_key", token)
+        elif self.binding.endpoint.environment_variable is not None:
+            var = self.binding.endpoint.environment_variable
+            env_value = os.environ.get(var)
+            if env_value is None or not env_value.strip():
+                raise ModelConfigurationError(
+                    f"{var} is required for this Chat Completions model"
+                )
+            api_key = env_value.strip()
+            if any(character.isspace() for character in api_key):
+                raise ModelConfigurationError(
+                    f"{var} must not contain whitespace"
+                )
+            object.__setattr__(self, "api_key", api_key)
+            object.__setattr__(self, "_from_env", True)
 
         try:
             timeout = validate_timeout_seconds(
@@ -714,6 +750,24 @@ class ChatCompletionsModel:
         """Cancel the request in flight, and refuse every later one."""
         self._gate.close()
 
+    def _resolve_api_key(self) -> Optional[str]:
+        if self.endpoint.api_key_file is not None:
+            return _load_api_key_file(self.endpoint.api_key_file)
+        if self.endpoint._from_env and self.binding.endpoint.environment_variable is not None:
+            var = self.binding.endpoint.environment_variable
+            env_value = os.environ.get(var)
+            if env_value is None or not env_value.strip():
+                raise ModelConfigurationError(
+                    f"{var} is required for this Chat Completions model"
+                )
+            api_key = env_value.strip()
+            if any(character.isspace() for character in api_key):
+                raise ModelConfigurationError(
+                    f"{var} must not contain whitespace"
+                )
+            return api_key
+        return self.endpoint.api_key
+
     def _build_request_payload(
         self,
         context: InteractionContext,
@@ -790,8 +844,9 @@ class ChatCompletionsModel:
             "Content-Type": "application/json",
             "User-Agent": user_agent_for(self.binding.endpoint),
         }
-        if self.endpoint.api_key is not None:
-            headers["Authorization"] = f"Bearer {self.endpoint.api_key}"
+        bearer_token = self._resolve_api_key()
+        if bearer_token is not None:
+            headers["Authorization"] = f"Bearer {bearer_token}"
         timeout_seconds = _request_timeout_seconds(self.endpoint, sample_params)
         # The transient failures this call retries itself (none for the turn
         # loop's samples, which it retries instead).

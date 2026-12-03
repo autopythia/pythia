@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 
@@ -214,6 +216,32 @@ class ResponsesModelConfigurationTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(TypeError, "CodexResponsesModel"):
             ResponsesOpaqueCompactor(model)
+
+    def test_api_key_file_rereads_per_sample_and_validates_conflicts(self):
+        supplied = BUILTIN_MODEL_CATALOG.bind("responses", "gpt-test", endpoint_auth="supplied")
+        env_binding = BUILTIN_MODEL_CATALOG.bind("responses", "gpt-test")
+        with tempfile.TemporaryDirectory() as tmp:
+            key_path = Path(tmp) / "openai.key"
+            key_path.write_text("file-key-1\n", encoding="utf-8")
+            opener = _ScriptedOpener(_ok(), _ok())
+            model = ResponsesModel(binding=supplied, api_key_file=key_path, opener=opener)
+            model.sample(_context())
+            key_path.write_text("file-key-2\n", encoding="utf-8")
+            model.sample(_context())
+            self.assertEqual(
+                [_request_headers(opener, index)["authorization"] for index in (0, 1)],
+                ["Bearer file-key-1", "Bearer file-key-2"],
+            )
+            # Validation and conflicts.
+            with self.assertRaisesRegex(ModelConfigurationError, "at most one of api_key"):
+                ResponsesModel(binding=supplied, api_key="k", api_key_file=key_path)
+            with self.assertRaisesRegex(ModelConfigurationError, "endpoint auth 'supplied'"):
+                ResponsesModel(binding=env_binding, api_key_file=key_path)
+            key_path.write_text("   \n", encoding="utf-8")
+            with self.assertRaisesRegex(ModelConfigurationError, "nonempty token"):
+                ResponsesModel(binding=supplied, api_key_file=key_path)
+            with self.assertRaisesRegex(ModelConfigurationError, "Could not read api_key_file"):
+                ResponsesModel(binding=supplied, api_key_file=Path(tmp) / "missing.key")
 
 
 if __name__ == "__main__":

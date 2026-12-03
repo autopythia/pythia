@@ -6,6 +6,7 @@ from pythia_test.interaction_helpers import codex_model
 from dataclasses import replace
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from unittest import mock
 
 from pythia.interaction import (
     BUILTIN_MODEL_CATALOG, ConfigError, EndpointSpec, InteractionConfig, InteractionContext,
-    Message, ModelSpec, ModelLimits, ResponsesModel, parse_model_catalog,
+    Message, ModelConfigurationError, ModelSpec, ModelLimits, ResponsesModel, parse_model_catalog,
 )
 from pythia.interaction import cli, demo, responses
 from pythia.interaction._auto_config import resolve_config, namespace
@@ -411,6 +412,78 @@ endpoint.auth = codex-login
             binding = namespace(settings[1], BUILTIN_MODEL_CATALOG).model_binding
             self.assertEqual(binding.endpoint.auth, "codex-oauth-login")
             self.assertEqual(binding.endpoint.auth_file, str(Path(auth_file).resolve()))
+
+    def test_bind_endpoint_auth_file_and_chat_completions_env_and_key_file(self):
+        codex_binding = BUILTIN_MODEL_CATALOG.bind(
+            "codex", "codex-gpt-6-luna", endpoint_auth_file="/tmp/custom-codex-auth.json",
+        )
+        self.assertEqual(codex_binding.endpoint.auth, "codex-oauth-login")
+        self.assertEqual(codex_binding.endpoint.auth_file, "/tmp/custom-codex-auth.json")
+
+        with self.assertRaisesRegex(ValueError, "codex-oauth-login or gemini-oauth-login"):
+            BUILTIN_MODEL_CATALOG.bind(
+                "responses", "gpt-4o-2024-11-20", endpoint_auth_file="/tmp/auth.json",
+            )
+
+        # ChatCompletionsEndpoint automatically resolves env:NAME when api_key is omitted.
+        env_binding = BUILTIN_MODEL_CATALOG.bind(
+            "chat-completions",
+            "gpt-4o-2024-11-20",
+            endpoint_url="https://api.example.test/v1/chat/completions",
+            endpoint_auth="env:CHAT_TEST_KEY",
+        )
+        with mock.patch.dict("os.environ", {}, clear=True):
+            with self.assertRaisesRegex(ModelConfigurationError, "CHAT_TEST_KEY"):
+                ChatCompletionsEndpoint(binding=env_binding)
+
+        class _FakeHTTPResponse:
+            status = 200
+            headers = {}
+            def read(self, _n=-1):
+                return json.dumps({
+                    "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                }).encode("utf-8")
+            def close(self):
+                pass
+
+        seen_auth = []
+        def opener(request, timeout=None):
+            seen_auth.append(request.get_header("Authorization"))
+            return _FakeHTTPResponse()
+
+        from pythia.interaction import InteractionContext, Message
+        ctx = InteractionContext((Message("user", "hi"),))
+        with mock.patch.dict("os.environ", {"CHAT_TEST_KEY": "env-key-1"}):
+            model = ChatCompletionsModel(ChatCompletionsEndpoint(binding=env_binding), opener=opener)
+            model.sample(ctx)
+            os.environ["CHAT_TEST_KEY"] = "env-key-2"
+            model.sample(ctx)
+        self.assertEqual(seen_auth, ["Bearer env-key-1", "Bearer env-key-2"])
+
+        # ChatCompletionsEndpoint also supports api_key_file with per-sample rereads.
+        seen_auth.clear()
+        supplied_binding = BUILTIN_MODEL_CATALOG.bind(
+            "chat-completions",
+            "gpt-4o-2024-11-20",
+            endpoint_url="https://api.example.test/v1/chat/completions",
+            endpoint_auth="supplied",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            key_file = Path(tmp) / "chat.key"
+            key_file.write_text("file-chat-1\n", encoding="utf-8")
+            model = ChatCompletionsModel(
+                ChatCompletionsEndpoint(binding=supplied_binding, api_key_file=key_file),
+                opener=opener,
+            )
+            model.sample(ctx)
+            key_file.write_text("file-chat-2\n", encoding="utf-8")
+            model.sample(ctx)
+            self.assertEqual(seen_auth, ["Bearer file-chat-1", "Bearer file-chat-2"])
+            with self.assertRaisesRegex(ModelConfigurationError, "at most one of api_key"):
+                ChatCompletionsEndpoint(binding=supplied_binding, api_key="k", api_key_file=key_file)
+            with self.assertRaisesRegex(ModelConfigurationError, "endpoint auth 'supplied'"):
+                ChatCompletionsEndpoint(binding=env_binding, api_key_file=key_file)
 
 
 if __name__ == "__main__":
