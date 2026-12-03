@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -242,6 +243,53 @@ class ResponsesModelConfigurationTests(unittest.TestCase):
                 ResponsesModel(binding=supplied, api_key_file=key_path)
             with self.assertRaisesRegex(ModelConfigurationError, "Could not read api_key_file"):
                 ResponsesModel(binding=supplied, api_key_file=Path(tmp) / "missing.key")
+
+    def test_concurrent_sample_calls_overlap_on_shared_model(self):
+        for api, cls, binding in (
+            ("responses", ResponsesModel, _anonymous_binding()),
+            (
+                "codex",
+                CodexResponsesModel,
+                BUILTIN_MODEL_CATALOG.bind(
+                    "codex",
+                    "codex-gpt-6-luna",
+                    endpoint_url="http://127.0.0.1:9/backend-api/codex/responses",
+                    endpoint_auth="none",
+                ),
+            ),
+        ):
+            with self.subTest(api=api):
+                barrier = threading.Barrier(2, timeout=2.0)
+                results = []
+                errors = []
+
+                def overlapping_opener(request, timeout=None):
+                    del request, timeout
+                    # Both calls must enter the opener concurrently; serializing
+                    # behind _credential_lock would raise BrokenBarrierError.
+                    barrier.wait()
+                    return _ok(f"ok-{api}")
+
+                model = cls(binding=binding, opener=overlapping_opener)
+
+                def worker(idx: int):
+                    try:
+                        ctx = InteractionContext((
+                            Init(f"worker-{idx}"),
+                            Instructions("Be brief."),
+                            Message("user", f"hello {idx}"),
+                        ))
+                        results.append(model.sample(ctx).last_assistant_text)
+                    except BaseException as exc:
+                        errors.append(exc)
+
+                threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=5.0)
+                self.assertEqual(errors, [])
+                self.assertEqual(results, [f"ok-{api}", f"ok-{api}"])
 
 
 if __name__ == "__main__":

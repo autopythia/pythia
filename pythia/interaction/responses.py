@@ -1924,6 +1924,7 @@ class _ResponsesModelBase:
         # The access token of the credentials that this model's own OAuth
         # refresh made, if any: it doesn't refresh those again.
         self._refreshed_token: Optional[str] = None
+        self._latest_snapshot: Optional[_CredentialSnapshot] = None
         # Its own lock, never _credential_lock: a cancel must not wait for the
         # call that holds it.
         self._gate = RequestGate(
@@ -2101,6 +2102,10 @@ class _ResponsesModelBase:
         return headers
 
     def _checked_credential(self) -> _CredentialSnapshot:
+        with self._credential_lock:
+            return self._checked_credential_locked()
+
+    def _checked_credential_locked(self) -> _CredentialSnapshot:
         try:
             snapshot = self._credential_source.load()
         except Exception as exc:
@@ -2134,14 +2139,16 @@ class _ResponsesModelBase:
             bearer_token=None if snapshot.auth is None else snapshot.auth.access_token,
             account_id=account_id,
         )
+        self._latest_snapshot = snapshot
         return snapshot
 
     def _reload_after_unauthorized(
         self,
         snapshot: _CredentialSnapshot,
     ) -> Optional[_CredentialSnapshot]:
-        current = self._checked_credential()
-        return current if current != snapshot else None
+        with self._credential_lock:
+            current = self._checked_credential_locked()
+            return current if current != snapshot else None
 
     def _refresh_after_unauthorized(
         self,
@@ -2149,31 +2156,41 @@ class _ResponsesModelBase:
         *,
         timeout_seconds: float,
     ) -> Optional[_CredentialSnapshot]:
-        try:
-            refreshed = self._credential_source.refresh(
-                snapshot,
-                timeout_seconds=timeout_seconds,
-                opener=self._auth_opener,
+        with self._credential_lock:
+            if self._latest_snapshot is not None and self._latest_snapshot != snapshot:
+                return self._latest_snapshot
+            if self._refreshed_by_this_model_locked(snapshot):
+                return None
+            try:
+                refreshed = self._credential_source.refresh(
+                    snapshot,
+                    timeout_seconds=timeout_seconds,
+                    opener=self._auth_opener,
+                )
+            except Exception:
+                return None
+            if refreshed is None:
+                return None
+            if (
+                self._expected_account_id is not None
+                and refreshed.auth.account_id != self._expected_account_id
+            ):
+                return None
+            self.endpoint = replace(
+                self.endpoint,
+                bearer_token=refreshed.auth.access_token,
+                account_id=refreshed.auth.account_id,
             )
-        except Exception:
-            return None
-        if refreshed is None:
-            return None
-        if (
-            self._expected_account_id is not None
-            and refreshed.auth.account_id != self._expected_account_id
-        ):
-            return None
-        self.endpoint = replace(
-            self.endpoint,
-            bearer_token=refreshed.auth.access_token,
-            account_id=refreshed.auth.account_id,
-        )
-        self._refreshed_token = refreshed.auth.access_token
-        return refreshed
+            self._refreshed_token = refreshed.auth.access_token
+            self._latest_snapshot = refreshed
+            return refreshed
 
     def _refreshed_by_this_model(self, snapshot: _CredentialSnapshot) -> bool:
         """Whether this model's own OAuth refresh made ``snapshot``'s credentials."""
+        with self._credential_lock:
+            return self._refreshed_by_this_model_locked(snapshot)
+
+    def _refreshed_by_this_model_locked(self, snapshot: _CredentialSnapshot) -> bool:
         return (self._refreshed_token is not None and snapshot.auth is not None
                 and snapshot.auth.access_token == self._refreshed_token)
 
@@ -2187,10 +2204,10 @@ class _ResponsesModelBase:
     ) -> ModelSample:
         if sample_params is not None and not isinstance(sample_params, SampleParams):
             raise TypeError("sample_params must be SampleParams or None")
-        with self._gate.call() as call, self._credential_lock:
-            return self._sample_locked(call, context, tools, sample_params)
+        with self._gate.call() as call:
+            return self._sample(call, context, tools, sample_params)
 
-    def _sample_locked(
+    def _sample(
         self,
         call: RequestCall,
         context: InteractionContext,
@@ -2200,7 +2217,7 @@ class _ResponsesModelBase:
         payload, provider_state = self._build_request_payload(
             context, tools, sample_params,
         )
-        return self._execute_request_locked(
+        return self._execute_request(
             call,
             payload,
             provider_state,
@@ -2215,14 +2232,14 @@ class _ResponsesModelBase:
         tools: Sequence[Any],
         sample_params: Optional[SampleParams] = None,
     ) -> _RemoteCompactionResponse:
-        with self._gate.call() as call, self._credential_lock:
+        with self._gate.call() as call:
             payload, provider_state = self._build_request_payload(
                 context,
                 tools,
                 sample_params,
             )
             payload["input"].append({"type": "compaction_trigger"})
-            return self._execute_request_locked(
+            return self._execute_request(
                 call,
                 payload,
                 provider_state,
@@ -2232,7 +2249,7 @@ class _ResponsesModelBase:
                 max_transient_retries=_transient_retries(sample_params),
             )
 
-    def _execute_request_locked(
+    def _execute_request(
         self,
         call: RequestCall,
         payload: Mapping[str, Any],
