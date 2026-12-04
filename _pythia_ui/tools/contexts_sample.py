@@ -62,10 +62,10 @@ def summary(labels):
                                                   if label.startswith("[tool-ret]"))
     parts = []
     if calls:
-        parts.append(f"{calls} tool call{'' if calls == 1 else 's'}: exec_command {calls}")
+        parts.append(f"{calls} tool call{'' if calls == 1 else 's'} ({calls} exec_command)")
     parts += [f"{reasoning} reasoning"] if reasoning else []
     parts += [f"{other} other"] if other else []
-    return "; ".join(parts)
+    return " | ".join(parts)
 
 
 def pins(shown, starred):
