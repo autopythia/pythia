@@ -332,6 +332,11 @@ var glui = (function () {
     return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || ITEM.test(line);
   }
 
+  // Whether `lines[i]` starts a pipe table (header row + delimiter row).
+  function mdTableAt(lines, i) {
+    return lines[i].indexOf("|") >= 0 && i + 1 < lines.length && lines[i + 1].indexOf("-") >= 0 && DELIMITER.test(lines[i + 1]);
+  }
+
   // Markdown's blocks, from its lines: each {type, ...}.
   function mdParse(lines) {
     var out = [];
@@ -367,12 +372,12 @@ var glui = (function () {
         out.push({ type: "quote", blocks: mdParse(quoted) });
       } else if (ITEM.test(line)) {
         i = mdList(lines, i, out);
-      } else if (line.indexOf("|") >= 0 && i + 1 < lines.length && lines[i + 1].indexOf("-") >= 0 && DELIMITER.test(lines[i + 1])) {
+      } else if (mdTableAt(lines, i)) {
         i = mdTable(lines, i, out);
       } else {
         var para = [line];
         i++;
-        while (i < lines.length && !BLANK.test(lines[i]) && !mdStarts(lines[i])) {
+        while (i < lines.length && !BLANK.test(lines[i]) && !mdStarts(lines[i]) && !mdTableAt(lines, i)) {
           para.push(lines[i]);
           i++;
         }
@@ -444,7 +449,7 @@ var glui = (function () {
     return i;
   }
 
-  // A table row's cells: its text between unescaped pipes.
+  // A table row's cells: its text between unescaped pipes outside code spans.
   function mdCells(line) {
     var row = line.trim();
     if (row[0] === "|") {
@@ -459,6 +464,12 @@ var glui = (function () {
       if (row[k] === "\\" && row[k + 1] === "|") {
         cell += "|";
         k++;
+      } else if (row[k] === "`") {
+        var run = mdRun(row, k);
+        var end = mdTicks(row, k + run, run);
+        var stop = end < 0 ? k + run : end + run;
+        cell += row.slice(k, stop);
+        k = stop - 1;
       } else if (row[k] === "|") {
         found.push(cell.trim());
         cell = "";
@@ -775,6 +786,15 @@ var glui = (function () {
         continue;
       }
       if (c === "*" || c === "_" || c === "~") {
+        var delimRun = 1;
+        while (source[i + delimRun] === c) {
+          delimRun++;
+        }
+        if ((c === "~" && delimRun >= 3) || (c !== "~" && delimRun >= 4)) {
+          plain += source.slice(i, i + delimRun);
+          i += delimRun;
+          continue;
+        }
         found = mdEmphasis(source, i, memo);
         if (found !== null) {
           flush();
@@ -886,13 +906,23 @@ var glui = (function () {
   // nothing matches takes no longer than another.
   function mdEmphasis(source, i, memo) {
     var c = source[i];
-    var double = source[i + 1] === c;
-    if (c === "~" && !double) {
+    var openRun = 1;
+    while (source[i + openRun] === c) {
+      openRun++;
+    }
+    if (c === "~" && openRun !== 2) {
       return null;
     }
+    if (openRun > 3) {
+      return null;
+    }
+    var double = openRun >= 2;
     var delim = double ? c + c : c;
     var from = i + delim.length;
     if (from >= source.length || /\s/.test(source[from]) || (c === "_" && i > 0 && /[A-Za-z0-9]/.test(source[i - 1]))) {
+      return null;
+    }
+    if (openRun === 3 && (i + 3 >= source.length || /\s/.test(source[i + 3]))) {
       return null;
     }
     var marks = memo.failed[delim];
@@ -900,7 +930,8 @@ var glui = (function () {
       marks = memo.failed[delim] = new Uint8Array(source.length);
     }
     var seen = [];
-    for (var k = from + 1; k < source.length && marks[k] === 0; k++) {
+    var innerOpen = false;
+    for (var k = from; k < source.length && marks[k] === 0; k++) {
       seen.push(k);
       var ch = source[k];
       if (ch === "\\") {
@@ -909,12 +940,64 @@ var glui = (function () {
         var run = mdRun(source, k);
         var end = mdTicks(source, k + run, run);
         k = end < 0 ? k + run - 1 : end + run - 1;
-      } else if (source.slice(k, k + delim.length) === delim && !/\s/.test(source[k - 1])) {
-        if (!double && source[k + 1] === c) {
-          k++;
-        } else if (!(c === "_" && /[A-Za-z0-9]/.test(source[k + delim.length] || ""))) {
-          return { tag: c === "~" ? "del" : double ? "strong" : "em", inner: source.slice(from, k), end: k + delim.length };
+      } else if (ch === "[" || (ch === "!" && source[k + 1] === "[")) {
+        var at = ch === "!" ? k + 1 : k;
+        if (mdLinks !== null && source[at + 1] === "[") {
+          WIKI_LINK.lastIndex = at;
+          var wm = WIKI_LINK.exec(source);
+          if (wm !== null) {
+            k = at + wm[0].length - 1;
+            continue;
+          }
         }
+        var link = mdLinkAt(source, at, memo);
+        if (link !== null) {
+          k = link.end - 1;
+        }
+      } else if (ch === c) {
+        var runLen = 1;
+        while (source[k + runLen] === c) {
+          runLen++;
+        }
+        var wordAfter = c === "_" && /[A-Za-z0-9]/.test(source[k + runLen] || "");
+        var wordBefore = c === "_" && k > 0 && /[A-Za-z0-9]/.test(source[k - 1]);
+        var canClose = k > from && !/\s/.test(source[k - 1]) && !wordAfter;
+        var canOpen = k + runLen < source.length && !/\s/.test(source[k + runLen]) && !wordBefore;
+        if (c === "~") {
+          if (runLen === 2 && canClose) {
+            return { tag: "del", inner: source.slice(from, k), end: k + 2 };
+          }
+          k += runLen - 1;
+          continue;
+        }
+        if (double) {
+          if (runLen === 1) {
+            if (innerOpen && canClose) {
+              innerOpen = false;
+            } else if (canOpen) {
+              innerOpen = true;
+            }
+          } else if (runLen === 2 && canClose) {
+            return { tag: "strong", inner: source.slice(from, k), end: k + 2 };
+          } else if (runLen === 3 && canClose) {
+            var closeAt = innerOpen ? k + 1 : k;
+            return { tag: "strong", inner: source.slice(from, closeAt), end: closeAt + 2 };
+          }
+        } else {
+          if (runLen === 1 && canClose) {
+            return { tag: "em", inner: source.slice(from, k), end: k + 1 };
+          } else if (runLen === 2) {
+            if (innerOpen && canClose) {
+              innerOpen = false;
+            } else if (canOpen) {
+              innerOpen = true;
+            }
+          } else if (runLen === 3 && canClose) {
+            var closeAt1 = innerOpen ? k + 2 : k;
+            return { tag: "em", inner: source.slice(from, closeAt1), end: closeAt1 + 1 };
+          }
+        }
+        k += runLen - 1;
       }
     }
     seen.forEach(function (at) {

@@ -1,12 +1,13 @@
 """Markdown in assistant messages, styled for a terminal (``display.assistant``).
 
-Three things are styled with ANSI escapes, and everything else shows as
+Four things are styled with ANSI escapes, and everything else shows as
 written (doc/interaction-markdown-display-plan.md):
 
 - ATX headings: the ``#`` markers stay, in gray; the text is bold, and also
   underlined for ``#`` and ``##``. A heading on the first line goes below the
   prefix (the label), after a blank line.
 - ``**bold**``: the markers are hidden, and the text is bold.
+- ``~~strikethrough~~``: the markers are hidden, and the text is struck through.
 - Pipe tables: their columns are aligned and, given a width, fitted to it by
   wrapping the cells; the header row is bold and the borders are gray.
 
@@ -27,6 +28,7 @@ from ._cli_editor import cell_width
 
 _BOLD, _NOT_BOLD = "\x1b[1m", "\x1b[22m"
 _UNDERLINE, _NOT_UNDERLINE = "\x1b[4m", "\x1b[24m"
+_STRIKE, _NOT_STRIKE = "\x1b[9m", "\x1b[29m"
 # The gutter's bright black, then the default color rather than a full reset.
 _GRAY, _DEFAULT_COLOR = "\x1b[90m", "\x1b[39m"
 
@@ -48,8 +50,8 @@ _DELIMITER_CELL = re.compile(r"^:?-+:?$")
 # shows as written.
 _MIN_COLUMN = 3
 
-# A cell's text, one (character, bold) pair per character.
-_Chars = List[Tuple[str, bool]]
+# A cell's text, one (character, bold, strike) triple per character.
+_Chars = List[Tuple[str, bool, bool]]
 
 
 def style_markdown(text: str, *, prefix: str = "", width: Optional[int] = None) -> str:
@@ -135,31 +137,28 @@ def _gray(text: str) -> str:
 
 
 def _inline(line: str) -> str:
-    """A line with its ``**bold**`` styled, and its code spans as written."""
+    """A line with its ``**bold**`` and ``~~strikethrough~~`` styled, and its code spans as written."""
     return _render(_inline_runs(line))
 
 
-def _render(runs: Sequence[Tuple[str, bool]], *, bold: bool = False) -> str:
-    """Runs of (text, bold) as a line shows them; in a bold context, such as a
-    heading, the runs' own bold is already on."""
-    if bold:
-        return "".join(text for text, _ in runs)
-    return "".join(f"{_BOLD}{text}{_NOT_BOLD}" if strong else text for text, strong in runs)
+def _render(runs: Sequence[Tuple[str, bool, bool]], *, bold: bool = False) -> str:
+    """Runs of (text, bold, strike) as a line shows them; in a bold context,
+    such as a heading, the runs' own bold is already on."""
+    parts: List[str] = []
+    for text, strong, struck in runs:
+        use_bold = strong and not bold
+        on = (_BOLD if use_bold else "") + (_STRIKE if struck else "")
+        off = (_NOT_STRIKE if struck else "") + (_NOT_BOLD if use_bold else "")
+        parts.append(f"{on}{text}{off}" if on else text)
+    return "".join(parts)
 
 
-def _inline_runs(line: str) -> List[Tuple[str, bool]]:
-    """``line`` as runs of (text, bold), with the paired ``**`` taken out.
-
-    A delimiter is a run of exactly two asterisks, unescaped and outside code
-    spans, that can open (followed by a non-space, CommonMark's left-flanking)
-    or close (preceded by one, right-flanking). A closer pairs with the
-    nearest opener before it, pairs don't nest, and an unpaired delimiter
-    shows as written.
-    """
-    spans = _code_spans(line)
-    pairs = []
+def _pair_delimiters(
+    line: str, spans: Sequence[Tuple[int, int]], char: str,
+) -> List[Tuple[int, int]]:
+    pairs: List[Tuple[int, int]] = []
     opened = None
-    for position in _delimiters(line, spans):
+    for position in _delimiters(line, spans, char):
         before = line[position - 1] if position else None
         after = line[position + 2] if position + 2 < len(line) else None
         if opened is not None and _left_flanking(after, before):  # right-flanking
@@ -167,16 +166,55 @@ def _inline_runs(line: str) -> List[Tuple[str, bool]]:
             opened = None
         elif _left_flanking(before, after):
             opened = position  # a later opener: an earlier one shows as written
-    runs: List[Tuple[str, bool]] = []
-    start = 0
-    for opening, closing in pairs:
-        if opening > start:
-            runs.append((line[start:opening], False))
-        runs.append((line[opening + 2:closing], True))
-        start = closing + 2
-    if start < len(line) or not runs:
-        runs.append((line[start:], False))
-    return [run for run in runs if run[0]]
+    return pairs
+
+
+def _overlaps(a: Tuple[int, int], b: Tuple[int, int]) -> bool:
+    return (a[0] < b[0] < a[1] < b[1]) or (b[0] < a[0] < b[1] < a[1])
+
+
+def _inline_runs(line: str) -> List[Tuple[str, bool, bool]]:
+    """``line`` as runs of (text, bold, strike), with paired ``**`` and ``~~`` taken out.
+
+    A delimiter is a run of exactly two asterisks or two tildes, unescaped and
+    outside code spans, that can open (CommonMark's left-flanking) or close
+    (right-flanking). A closer pairs with the nearest opener of the same kind
+    before it; ``**`` and ``~~`` may nest inside one another, while partially
+    overlapping pairs stay literal.
+    """
+    if not line:
+        return []
+    spans = _code_spans(line)
+    bold_pairs = _pair_delimiters(line, spans, "*")
+    strike_pairs = [
+        pair for pair in _pair_delimiters(line, spans, "~")
+        if not any(_overlaps(pair, bp) for bp in bold_pairs)
+    ]
+    if not bold_pairs and not strike_pairs:
+        return [(line, False, False)]
+    hidden = [False] * len(line)
+    bold_flags = [False] * len(line)
+    strike_flags = [False] * len(line)
+    for opening, closing in bold_pairs:
+        hidden[opening] = hidden[opening + 1] = True
+        hidden[closing] = hidden[closing + 1] = True
+        for idx in range(opening + 2, closing):
+            bold_flags[idx] = True
+    for opening, closing in strike_pairs:
+        hidden[opening] = hidden[opening + 1] = True
+        hidden[closing] = hidden[closing + 1] = True
+        for idx in range(opening + 2, closing):
+            strike_flags[idx] = True
+    runs: List[Tuple[str, bool, bool]] = []
+    for idx, ch in enumerate(line):
+        if hidden[idx]:
+            continue
+        b, s = bold_flags[idx], strike_flags[idx]
+        if runs and runs[-1][1] == b and runs[-1][2] == s:
+            runs[-1] = (runs[-1][0] + ch, b, s)
+        else:
+            runs.append((ch, b, s))
+    return runs
 
 
 def _code_spans(line: str) -> List[Tuple[int, int]]:
@@ -223,18 +261,18 @@ def _escaped(line: str, position: int) -> bool:
     return count % 2 == 1
 
 
-def _delimiters(line: str, spans: Sequence[Tuple[int, int]]):
-    """The positions of the ``**`` runs (exactly two asterisks) outside code
-    spans, unescaped."""
+def _delimiters(line: str, spans: Sequence[Tuple[int, int]], char: str = "*"):
+    """The positions of runs of exactly two ``char``s outside code spans, unescaped."""
+    marker = char * 2
     position = 0
     while True:
-        position = line.find("**", position)
+        position = line.find(marker, position)
         if position < 0:
             return
         end = position
-        while end < len(line) and line[end] == "*":
+        while end < len(line) and line[end] == char:
             end += 1
-        if (end - position == 2 and (position == 0 or line[position - 1] != "*")
+        if (end - position == 2 and (position == 0 or line[position - 1] != char)
                 and not _escaped(line, position)
                 and not any(start <= position < stop for start, stop in spans)):
             yield position
@@ -327,13 +365,14 @@ def _alignment(cell: str) -> Optional[str]:
 
 
 def _chars(text: str, *, bold: bool = False) -> _Chars:
-    """A cell's visible characters, with their bold; a tab counts as a space."""
-    return [(char, bold or strong) for part, strong in _inline_runs(text.replace("\t", " "))
+    """A cell's visible characters, with their bold and strike; a tab counts as a space."""
+    return [(char, bold or strong, struck)
+            for part, strong, struck in _inline_runs(text.replace("\t", " "))
             for char in part]
 
 
-def _width(chars: Sequence[Tuple[str, bool]]) -> int:
-    return sum(cell_width(char) for char, _ in chars)
+def _width(chars: Sequence[Tuple[str, bool, bool]]) -> int:
+    return sum(cell_width(char) for char, _, _ in chars)
 
 
 def _words(chars: _Chars) -> List[_Chars]:
@@ -432,7 +471,7 @@ def _wrap(chars: _Chars, width: int) -> List[_Chars]:
     for word in _words(chars):
         size = _width(word)
         if line and used + 1 + size <= width:
-            line += [(" ", line[-1][1] and word[0][1])] + word
+            line += [(" ", line[-1][1] and word[0][1], line[-1][2] and word[0][2])] + word
             used += 1 + size
             continue
         if line:
@@ -450,7 +489,7 @@ def _wrap(chars: _Chars, width: int) -> List[_Chars]:
 def _take(word: _Chars, width: int) -> Tuple[_Chars, _Chars]:
     """``word``'s first characters that fit ``width`` (at least one), and the rest."""
     used = 0
-    for index, (char, _) in enumerate(word):
+    for index, (char, _, _) in enumerate(word):
         used += cell_width(char)
         if used > width and index:
             return word[:index], word[index:]
@@ -468,13 +507,13 @@ def _pad(chars: _Chars, width: int, align: Optional[str]) -> str:
     return text + " " * space
 
 
-def _runs(chars: _Chars) -> List[Tuple[str, bool]]:
-    runs: List[Tuple[str, bool]] = []
-    for char, strong in chars:
-        if runs and runs[-1][1] == strong:
-            runs[-1] = (runs[-1][0] + char, strong)
+def _runs(chars: _Chars) -> List[Tuple[str, bool, bool]]:
+    runs: List[Tuple[str, bool, bool]] = []
+    for char, strong, struck in chars:
+        if runs and runs[-1][1] == strong and runs[-1][2] == struck:
+            runs[-1] = (runs[-1][0] + char, strong, struck)
         else:
-            runs.append((char, strong))
+            runs.append((char, strong, struck))
     return runs
 
 

@@ -27,6 +27,7 @@ from pythia_test.test_interaction_cli import _ControllerTestCase, _Model, _Termi
 
 
 _NAMES = {"\x1b[1m": "<b>", "\x1b[22m": "</b>", "\x1b[4m": "<u>", "\x1b[24m": "</u>",
+          "\x1b[9m": "<s>", "\x1b[29m": "</s>",
           "\x1b[90m": "<g>", "\x1b[39m": "</g>", "\x1b[0m": "<0>"}
 _SGR = re.compile(r"\x1b\[[0-9;]*m")
 # A table like the catalog summary's: two columns of identifiers, one of prose.
@@ -61,7 +62,7 @@ def balanced(test, text):
     """Each line closes the styles that it opens, and nothing resets them all."""
     test.assertNotIn("\x1b[0m", text)
     for line in named(text).split("\n"):
-        for on, off in (("<b>", "</b>"), ("<u>", "</u>"), ("<g>", "</g>")):
+        for on, off in (("<b>", "</b>"), ("<u>", "</u>"), ("<s>", "</s>"), ("<g>", "</g>")):
             test.assertEqual(line.count(on), line.count(off), line)
 
 
@@ -116,11 +117,40 @@ class BoldTests(unittest.TestCase):
             "x **y**.": "x <b>y</b>.",
             '**"quoted"**': '<b>"quoted"</b>',
             "**`code` inside**": "<b>`code` inside</b>",
+            "**`foo`** and `bar`": "<b>`foo`</b> and `bar`",
+            "**`a ** b`**": "<b>`a ** b`</b>",
             "- **Key:** value": "- <b>Key:</b> value",
         }
         for text, shown in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(named(style_markdown(text)), shown)
+
+    def test_strikethrough_and_bold_compositions(self):
+        cases = {
+            "~~gone~~ text": "<s>gone</s> text",
+            "~~`code`~~ and `bar`": "<s>`code`</s> and `bar`",
+            "**~~both~~**": "<b><s>both</s></b>",
+            "~~**both**~~": "<b><s>both</s></b>",
+            "**bold ~~and struck~~ bold**": "<b>bold </b><b><s>and struck</s></b><b> bold</b>",
+            "~~struck **and bold** struck~~": "<s>struck </s><b><s>and bold</s></b><s> struck</s>",
+            "## ~~Old~~ **New**": "<g>##</g> <b><u><s>Old</s> New</u></b>",
+            "**a ~~b** c~~": "<b>a ~~b</b> c~~",
+        }
+        for text, shown in cases.items():
+            with self.subTest(text=text):
+                rendered = style_markdown(text)
+                self.assertEqual(named(rendered), shown)
+                balanced(self, rendered)
+        for text in ("unmatched ~~strike", "~~ x~~", "~~~x~~~", "~~~~", "~50ms to ~100ms",
+                     "\\~\\~no\\~\\~", "`~~code~~`", "```\n~~fenced~~\n```"):
+            with self.subTest(text=text):
+                self.assertEqual(style_markdown(text), text)
+        table = "| Col | Status |\n|---|---|\n| **`foo`** | ~~old val~~ |"
+        rendered_table = style_markdown(table, width=28)
+        balanced(self, rendered_table)
+        self.assertIn("<s>old", named(rendered_table))
+        self.assertIn("<b>`foo`</b>", named(rendered_table))
+        self.assertNotIn("~~", plain(rendered_table))
 
     def test_what_isnt_bold_shows_as_written(self):
         for text in ("unmatched **bold", "** x**", "***x***", "****", "\\*\\*no\\*\\*",

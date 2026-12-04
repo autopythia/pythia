@@ -309,3 +309,67 @@ main.g-window
       details.g-prose-source
         summary "source"
         pre.g-code "<svg xmlns=\"http://www.w3.org/2000/svg\" height=\"30\" viewBox=\"0 0 60 30\" aria-label=\"x > y\"><rect width=\"60\" height=\"30\"/></svg>"
+
+=== inline compositions: bold/em/struck around code, nested emphasis, triple delimiters, and emphasis around links
+["+", "Text", {"n": 1, "text": "**`foo`** and `bar`, **`a ** b`**, *`em`* and `x`, ~~`del`~~ and `y`, ***both***, **a *b***, *a **b** c*, **~~struck~~**, ~~~nope~~~, _[docs](https://example.com/a_)_."}]
+---
+page title: "prose"
+main.g-window
+  div.g-prose
+    p
+      strong
+        code.g-prose-code "foo"
+      " and "
+      code.g-prose-code "bar"
+      ", "
+      strong
+        code.g-prose-code "a ** b"
+      ", "
+      em
+        code.g-prose-code "em"
+      " and "
+      code.g-prose-code "x"
+      ", "
+      del
+        code.g-prose-code "del"
+      " and "
+      code.g-prose-code "y"
+      ", "
+      strong
+        em "both"
+      ", "
+      strong
+        "a "
+        em "b"
+      ", "
+      em
+        "a "
+        strong "b"
+        " c"
+      ", "
+      strong
+        del "struck"
+      ", ~~~nope~~~, "
+      em
+        a.g-prose-link href="https://example.com/a_" target="_blank" rel="noopener noreferrer" "docs"
+      "."
+
+=== a table directly after a paragraph, with a pipe inside inline code
+["+", "Text", {"n": 1, "text": "Intro:\n| Type | Example |\n|---|---|\n| `str | Path` | **`ok`** |"}]
+---
+page title: "prose"
+main.g-window
+  div.g-prose
+    p "Intro:"
+    table role="table"
+      thead role="rowgroup"
+        tr role="row"
+          th role="columnheader" "Type"
+          th role="columnheader" "Example"
+      tbody role="rowgroup"
+        tr role="row"
+          td role="cell"
+            code.g-prose-code "str | Path"
+          td role="cell"
+            strong
+              code.g-prose-code "ok"

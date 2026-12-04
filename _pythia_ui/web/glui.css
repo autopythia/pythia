@@ -105,7 +105,8 @@ background-color:color-mix(in srgb,var(--glui-selection) 35%,transparent)}
 .g-prose-h1{font-size:1.2em}
 .g-prose-h2{font-size:1.1em}
 .g-prose-code{padding:0 .25em;border-radius:3px;background:var(--glui-code-back);
-font:.92em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+font-size:.92em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.g-prose del{text-decoration:line-through}
 /* A table: a grid, not a browser's table, for its columns' widths. Each
    column is as wide as its longest word, at least, and the room left over
    goes in equal shares, each column taking no more than puts every cell of
