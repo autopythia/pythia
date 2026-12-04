@@ -565,7 +565,11 @@ class Context:
 def _what(name: str) -> str:
     if name == LOCK_NAME:
         return "lock"
-    return "trace" if "trace." in name else "file"
+    if "trace." in name:
+        return "trace"
+    if name.endswith(".history.jsonl"):
+        return "history"
+    return "file"
 
 
 class Roots:

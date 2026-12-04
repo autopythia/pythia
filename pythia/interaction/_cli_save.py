@@ -14,9 +14,11 @@ save as ``--save review``, which has these files:
 - ``PREFIX._private/``, the private directory (mode 0700): ``context.jsonl``,
   the full log, which is all that resuming reads; ``--debug-trace``'s
   ``trace.req.jsonl``, ``trace.res.jsonl`` and ``trace.events.jsonl``;
-  ``--debug-save-model-binding``'s ``context.jsonl.model-binding.json``; and
-  ``1.lock``, the lock that a CLI holds while it runs on the save, which the
-  CLI makes once the save is prepared (``_save_lock``).
+  ``--debug-save-model-binding``'s ``context.jsonl.model-binding.json``;
+  ``--enable-experimental-hydrogen-google-search``'s
+  ``hydrogen_google_search.history.jsonl``; and ``1.lock``, the lock that a
+  CLI holds while it runs on the save, which the CLI makes once the save is
+  prepared (``_save_lock``).
 
 A save in the original format is one file, its full log, at the ``--save``
 path or at ``PREFIX.jsonl``, with its traces and snapshot next to it. When
@@ -56,6 +58,9 @@ from ._debug_trace import TRACE_EVENT_SUFFIX
 from ._debug_trace import TRACE_REQUEST_SUFFIX
 from ._debug_trace import TRACE_RESPONSE_SUFFIX
 from ._model_binding_debug import debug_model_binding_path
+from .hydrogen_google_search import (
+    HISTORY_LOG_NAME as HYDROGEN_GOOGLE_SEARCH_HISTORY_NAME,
+)
 from .compaction import CompactionLog
 from .compaction import compaction_log
 from .context import InteractionContext
@@ -86,6 +91,7 @@ _TRACE_SUFFIXES = (TRACE_REQUEST_SUFFIX, TRACE_RESPONSE_SUFFIX, TRACE_EVENT_SUFF
 # --debug-trace's logs in the private directory: the trace suffixes without
 # their leading dot, trace.req.jsonl, trace.res.jsonl and trace.events.jsonl.
 _TRACE_NAMES = tuple(suffix[1:] for suffix in _TRACE_SUFFIXES)
+_HYDROGEN_GOOGLE_SEARCH_HISTORY_SUFFIX = "." + HYDROGEN_GOOGLE_SEARCH_HISTORY_NAME
 _NEW_FILE_FLAGS = (os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
                    | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0))
 
@@ -184,6 +190,18 @@ class CliSave:
         if self.private is None:
             return tuple(self.log.with_suffix(suffix) for suffix in _TRACE_SUFFIXES)
         return tuple(self.private / name for name in _TRACE_NAMES)
+
+    @property
+    def hydrogen_google_search_history_path(self) -> Path:
+        """Where ``--enable-experimental-hydrogen-google-search`` logs calls.
+
+        ``hydrogen_google_search.history.jsonl`` in the private directory; next
+        to a legacy save's file, its path with
+        ``.hydrogen_google_search.history.jsonl`` in place of its extension.
+        """
+        if self.private is None:
+            return self.log.with_suffix(_HYDROGEN_GOOGLE_SEARCH_HISTORY_SUFFIX)
+        return self.private / HYDROGEN_GOOGLE_SEARCH_HISTORY_NAME
 
     def compaction_log(self, environment=None) -> Optional[CompactionLog]:
         """The log that coldstart points to: the public log, checked against the full log."""
@@ -369,10 +387,14 @@ class _Journal:
 
 
 def _companions(source: Path, private: Path) -> Iterator[Tuple[Path, Path]]:
-    """A save's debug files: at their paths next to ``source``, and in ``private``."""
+    """A save's debug/history files: at their paths next to ``source``, and in ``private``."""
     for suffix, name in zip(_TRACE_SUFFIXES, _TRACE_NAMES):
         yield source.with_suffix(suffix), private / name
     yield debug_model_binding_path(source), debug_model_binding_path(private / CONTEXT_NAME)
+    yield (
+        source.with_suffix(_HYDROGEN_GOOGLE_SEARCH_HISTORY_SUFFIX),
+        private / HYDROGEN_GOOGLE_SEARCH_HISTORY_NAME,
+    )
 
 
 def _require_regular(path: Path, what: str) -> None:
@@ -765,6 +787,7 @@ def resume_cli_save(
 
 __all__ = [
     "CONTEXT_NAME",
+    "HYDROGEN_GOOGLE_SEARCH_HISTORY_NAME",
     "CliSave",
     "CliSaveError",
     "CliSaveWriter",

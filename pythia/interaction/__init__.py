@@ -64,6 +64,13 @@ from .gemini_interactions import GeminiInteractionsEndpoint
 from .gemini_interactions import GeminiInteractionsModel
 from .gemini_legacy import GeminiLegacyEndpoint
 from .gemini_legacy import GeminiLegacyModel
+from .hydrogen_google_search import HydrogenGoogleSearch
+from .hydrogen_google_search import HydrogenGoogleSearchConfig
+from .hydrogen_google_search import HydrogenGoogleSearchError
+from .hydrogen_google_search import SearchResult
+from .hydrogen_google_search import SearchSource
+from .hydrogen_google_search import hydrogen_google_search_help
+from .hydrogen_google_search import prepare_hydrogen_google_search
 from .items import CompactionMetadata
 from .items import ContentPart
 from .items import ContextPrefix
@@ -293,6 +300,13 @@ __all__ = [
     "GeminiInteractionsModel",
     "GeminiLegacyEndpoint",
     "GeminiLegacyModel",
+    "HydrogenGoogleSearch",
+    "HydrogenGoogleSearchConfig",
+    "HydrogenGoogleSearchError",
+    "SearchResult",
+    "SearchSource",
+    "hydrogen_google_search_help",
+    "prepare_hydrogen_google_search",
     "MessagesEndpoint",
     "MessagesModel",
     "MessagesPromptCaching",

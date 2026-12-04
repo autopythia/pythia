@@ -95,6 +95,17 @@ is launch-only and overrides the catalog.
 - **Security & cost.** Search results are untrusted web content, search queries
   leave the host, and Gemini 3+ bills per unique non-empty search query (retries
   re-run searches). Frontends print a startup warning whenever enabled.
+- **Caching caveat & experimental stateless helper.** When `{"type": "google_search"}`
+  is in a stateless request's `tools`, Google prepends a hidden UTC minute-granularity
+  timestamp before the prompt, invalidating implicit prefix caching every UTC minute
+  boundary; replayed `google_search_result` signatures also add ~20–25k input tokens
+  per search. As an experimental mitigation, launch the CLI with
+  `--enable-experimental-hydrogen-google-search` (without `--endpoint-google-search`)
+  to expose `hydrogen_google_search` inside `icron`: a stateless `gemini-4-hydrogen`
+  web-search helper (`await hydrogen_google_search(query)`) that isolates search
+  grounding from the main session's prefix cache and context. Each attempted search
+  interaction is appended as one JSON line (including its full canonical `items` list)
+  to `PREFIX._private/hydrogen_google_search.history.jsonl`.
 
 ## Metadata and policy
 

@@ -173,6 +173,12 @@ from .user_tools import UserToolIntent
 from .user_tools import create_user_environment
 from .user_tools import parse_user_tool
 from .user_tools import run_config
+from .hydrogen_google_search import ICRON_SENTENCE as HYDROGEN_GOOGLE_SEARCH_SENTENCE
+from .hydrogen_google_search import NAME as HYDROGEN_GOOGLE_SEARCH_NAME
+from .hydrogen_google_search import HydrogenGoogleSearch
+from .hydrogen_google_search import HydrogenGoogleSearchConfig
+from .hydrogen_google_search import hydrogen_google_search_help
+from .hydrogen_google_search import prepare_hydrogen_google_search
 from .ui_tool import TOOL_NAME as UI_TOOL_NAME
 from .ui_tool import UiPlugin
 from .ui_tool import UiTool
@@ -3590,8 +3596,14 @@ async def _drive_interaction_body(
                                                           args.enable_workspace))
     # The public log's warnings, such as a drift that resuming found, become
     # notices; the log never fails a save.
-    writer.on_warning = functools.partial(_post, asyncio.get_running_loop(), _safe_notice, state)
+    post_notice = functools.partial(_post, asyncio.get_running_loop(), _safe_notice, state)
+    writer.on_warning = post_notice
     writer.report_warnings()
+    if state.icron is not None:
+        hydrogen_search = state.icron.provided(HYDROGEN_GOOGLE_SEARCH_NAME)
+        set_handler = getattr(hydrogen_search, "set_history_warning_handler", None)
+        if callable(set_handler):
+            set_handler(post_notice)
     if state.closing:
         return
     initial_query = args.prompt
@@ -4161,6 +4173,10 @@ def _startup_notices(state, args, save, config=None):
     if state.afk is not None:
         for notice in state.afk.startup_notices():
             state.notice(notice)
+    if state.icron is not None:
+        hydrogen_search = state.icron.provided(HYDROGEN_GOOGLE_SEARCH_NAME)
+        if hydrogen_search is not None:
+            state.notice(hydrogen_search.notice(local_tools=bool(args.enable_default_tools)))
     if state.ui is not None:
         state.notice(state.ui.notice())
     dropped = None if config is None else config.coldstart_dropped
@@ -4626,6 +4642,25 @@ def _build_parser() -> argparse.ArgumentParser:
         help=argparse.SUPPRESS,
     )
     parser.add_argument(
+        "--enable-experimental-hydrogen-google-search",
+        nargs="?",
+        const=True,
+        default=False,
+        type=_boolean_argument,
+        metavar="{False,True}",
+        help=(
+            "experimental: provide hydrogen_google_search in icron, a stateless "
+            "gemini-4-hydrogen web-search helper backed by Google Search grounding, "
+            "so the main session can search the web without enabling "
+            "--endpoint-google-search on the main model (which invalidates Gemini "
+            "prefix caching every UTC minute). Requires icron (--enable-icron) and "
+            "Gemini credentials (GEMINI_API_KEY, or gemini-4-hydrogen's configured "
+            "catalog auth). Untrusted web results and per-query search billing "
+            "apply. Launch-only: repeat when resuming. A bare flag means True "
+            "(default: %(default)s)"
+        ),
+    )
+    parser.add_argument(
         "--enable-experimental-ui-plugin",
         nargs="?",
         const=True,
@@ -4701,6 +4736,46 @@ def _ui_plugin(args: argparse.Namespace) -> Optional[UiPlugin]:
     return load_ui_plugin(api=args.model_api, default_tools=args.enable_default_tools)
 
 
+def _hydrogen_google_search_config(
+    args: argparse.Namespace,
+    catalog,
+) -> Optional[HydrogenGoogleSearchConfig]:
+    """Validated gemini-4-hydrogen search config for
+    --enable-experimental-hydrogen-google-search. Asked for, it stops the launch
+    when icron or Gemini credentials are unavailable."""
+    if not args.enable_experimental_hydrogen_google_search:
+        return None
+    return prepare_hydrogen_google_search(
+        icron_enabled=_icron_enabled(args),
+        catalog=catalog,
+    )
+
+
+def _add_hydrogen_google_search(
+    icron: Icron,
+    config: Optional[HydrogenGoogleSearchConfig],
+    trace: Optional[DebugTrace],
+    *,
+    history_path: Optional[Path] = None,
+) -> Optional[HydrogenGoogleSearch]:
+    """Give icron's code hydrogen_google_search when enabled: before icron's
+    tool, whose description says so."""
+    if config is None:
+        return None
+    helper = HydrogenGoogleSearch(
+        config,
+        trace=trace,
+        history_path=history_path,
+    )
+    icron.provide(
+        HYDROGEN_GOOGLE_SEARCH_NAME,
+        helper,
+        sentence=HYDROGEN_GOOGLE_SEARCH_SENTENCE,
+        reference=lambda: hydrogen_google_search_help(helper),
+    )
+    return helper
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     global _reboot_argv
     args = _build_parser().parse_args(argv)
@@ -4709,6 +4784,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     model = None
     trace = None
     icron = None
+    hydrogen_search = None
     rebooted = None
     reboot_state = None
     lock = None
@@ -4737,6 +4813,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 and not tool_approval_ui_countdown_applies(args)):
             raise ValueError(_TOOL_APPROVAL_UI_COUNTDOWN_LAUNCH_ERROR)
         ui_plugin = _ui_plugin(args)
+        hydrogen_search_config = _hydrogen_google_search_config(args, catalog)
         if args.rebooted == "check":
             if not args.headless:
                 importlib.import_module("pythia.term_input")  # the terminal imports it late
@@ -4795,6 +4872,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if _icron_enabled(args):
             icron = Icron()
             _add_wiki(icron, args)
+            hydrogen_search = _add_hydrogen_google_search(
+                icron,
+                hydrogen_search_config,
+                trace,
+                history_path=save.hydrogen_google_search_history_path,
+            )
         # The media and ui tools queue in one outbox, under one image cap.
         outbox = Outbox(api=args.model_api)
         media = _media_tool(args, cwd, outbox)
@@ -4829,11 +4912,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     finally:
         try:
             try:
-                if icron is not None:
-                    icron.close()  # idempotent: the run closes it first
+                try:
+                    if hydrogen_search is not None:
+                        hydrogen_search.set_history_warning_handler(None)
+                        hydrogen_search.close()
+                finally:
+                    if icron is not None:
+                        icron.close()  # idempotent: the run closes it first
             finally:
                 close_model(model)
         finally:
+            if hydrogen_search is not None:
+                warning = hydrogen_search.take_history_warning()
+                if warning:
+                    with suppress(OSError, ValueError):
+                        print(warning, file=sys.stderr)
             if trace is not None:
                 trace.close()
                 warning = trace.take_warning()
