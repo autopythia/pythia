@@ -48,7 +48,7 @@ from .loop import command_urgency, escalated_stop, urgency_marker
 from .loop import turn_tail
 from .context import InteractionContext
 from .default_environment import DefaultEnvironment
-from .display import DisplayItem, render_interaction_items  # noqa: F401 (re-exported)
+from .display import DisplayItem, InteractionItemRenderer, ToolCallDisplayIds, render_interaction_items  # noqa: F401 (re-exported)
 from .display import message_summary
 from .display import safe_display_item
 from .environment import Environment, Tool, ToolOutcome, ToolSpec
@@ -429,6 +429,12 @@ class _AutoHost(TurnHost):
 
     def __init__(self, session, index):
         self._session, self._index = session, index
+        renderers = getattr(session, "_renderers", None)
+        self.renderer = (
+            renderers[index]
+            if renderers is not None and index in renderers
+            else InteractionItemRenderer(display_ids=ToolCallDisplayIds())
+        )
 
     def log_path(self):
         return self._session._writers[self._index].path
@@ -503,7 +509,7 @@ class _Session:
     def __init__(self, path, settings, *, board_port=0,
                  model_factory=_model_factory, environment_factory=_environment_factory,
                  resume=False, enable_board_auth=True,
-                 debug_save_model_binding=False, debug_trace=False,
+                 debug_save_model_binding=False, debug_raw_tool_call_ids=False, debug_trace=False,
                  enable_experimental_worker_board=False,
                  watcher_observe_only=False, enable_default_tools=True,
                  enable_experimental_media=False, display_assistant=DEFAULT_DISPLAY_ASSISTANT):
@@ -515,6 +521,8 @@ class _Session:
         self.display_assistant = display_assistant
         if type(debug_save_model_binding) is not bool:
             raise TypeError("debug_save_model_binding must be a bool.")
+        if type(debug_raw_tool_call_ids) is not bool:
+            raise TypeError("debug_raw_tool_call_ids must be a bool.")
         if type(debug_trace) is not bool:
             raise TypeError("debug_trace must be a bool.")
         if type(enable_experimental_worker_board) is not bool:
@@ -611,6 +619,14 @@ class _Session:
         self._resume = resume
         self._enable_board_auth = enable_board_auth
         self._debug_save_model_binding = debug_save_model_binding
+        self._debug_raw_tool_call_ids = debug_raw_tool_call_ids
+        self._renderers = {
+            i: InteractionItemRenderer(
+                show_raw_tool_call_ids=debug_raw_tool_call_ids,
+                display_ids=ToolCallDisplayIds(),
+            )
+            for i in self.roles
+        }
         self._debug_trace = debug_trace
         self._traces = {}
         self._trace_run_id = uuid.uuid4().hex
@@ -1118,6 +1134,7 @@ class _Session:
                 self._tool_snapshots[index] = tools_snapshot
             if self._resumed:
                 context = self._contexts[index]
+                self._renderers[index].display_ids.seed(context.items)
                 recovered = []
                 for call in context.pending_tool_calls():
                     recovered.append(ToolResult(
@@ -2207,6 +2224,7 @@ def main(argv=None):
         session = _Session(save_path, settings, board_port=args.board_port,
                            resume=args.resume, enable_board_auth=args.enable_board_auth,
                            debug_save_model_binding=args.debug_save_model_binding,
+                           debug_raw_tool_call_ids=args.debug_raw_tool_call_ids,
                            debug_trace=args.debug_trace,
                            enable_experimental_worker_board=args.enable_experimental_worker_board,
                            watcher_observe_only=args.watcher_observe_only,

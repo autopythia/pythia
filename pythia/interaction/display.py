@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import field
+from threading import Lock
 from typing import Callable
 from typing import Dict
 from typing import List
@@ -183,12 +184,74 @@ def safe_display_item(item: DisplayItem) -> DisplayItem:
     return DisplayItem(text, is_diff=item.is_diff, label=label, is_markdown=item.is_markdown)
 
 
+class ToolCallDisplayIds:
+    """Monotonic per-context display IDs (``#1``, ``#2``, ...) for tool calls.
+
+    Shares one 1-based counter across ``ToolCall``, ``UserToolCall``, and
+    ``ModelToolCall`` while keying lookups by ``(kind, raw_call_id)`` so raw
+    IDs reused across kinds or across ``ContextPrefix`` compactions never
+    collide. Underlying raw ``call_id`` values in the context, saves, and
+    provider API requests are never modified.
+    """
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._next_id = 1
+        self._latest: Dict[Tuple[str, str], int] = {}
+
+    @staticmethod
+    def format_number(number: int) -> str:
+        return f"#{number}"
+
+    def _allocate_locked(self, kind: str, call_id: str) -> int:
+        number = self._next_id
+        self._next_id += 1
+        self._latest[(kind, call_id)] = number
+        return number
+
+    def seed(self, items: Iterable[InteractionItem]) -> None:
+        """Advance the counter from top-level call items (e.g. on /reboot).
+
+        Calls nested inside ``ContextPrefix.prefix_items`` are ignored so kept
+        compaction-tail items are never double-counted.
+        """
+        with self._lock:
+            for item in items:
+                if isinstance(item, ToolCall):
+                    self._allocate_locked("tool", item.call_id)
+                elif isinstance(item, UserToolCall):
+                    self._allocate_locked("user", item.call.call_id)
+                elif isinstance(item, ModelToolCall):
+                    self._allocate_locked("model", item.call_id)
+
+    def register(self, kind: str, call_id: str) -> str:
+        """Allocate the next monotonic display ID for a rendered call item."""
+        with self._lock:
+            return self.format_number(self._allocate_locked(kind, call_id))
+
+    def ensure(self, kind: str, call_id: str) -> str:
+        """Return an existing display ID for ``(kind, call_id)`` or allocate one."""
+        with self._lock:
+            existing = self._latest.get((kind, call_id))
+            if existing is not None:
+                return self.format_number(existing)
+            return self.format_number(self._allocate_locked(kind, call_id))
+
+    def lookup(self, kind: str, call_id: str) -> str:
+        """Return the latest display ID for ``(kind, call_id)``, or ``call_id`` if unseen."""
+        with self._lock:
+            existing = self._latest.get((kind, call_id))
+            return call_id if existing is None else self.format_number(existing)
+
+
 @dataclass(frozen=True)
 class InteractionItemRenderer:
     """Render completed interaction items using Contradex-style labels."""
 
     color: bool = True
     show_generic_arguments: bool = False
+    # Show raw provider/internal tool call IDs instead of monotonic #1, #2, ...
+    show_raw_tool_call_ids: bool = False
     # The session's working directory, or None: an exec_command call shows a
     # workdir that names another one (_exec_command_extras).
     cwd: Optional[str] = None
@@ -197,16 +260,30 @@ class InteractionItemRenderer:
     # call shows what it would do in full: write_stdin's input uncut, and
     # update_plan's plan.
     awaits_approval: Optional[Callable[[str], bool]] = field(default=None, compare=False)
+    # Per-context display-ID tracker, or None for a fresh local counter per render_items().
+    display_ids: Optional[ToolCallDisplayIds] = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.color, bool):
             raise TypeError("color must be a bool")
         if not isinstance(self.show_generic_arguments, bool):
             raise TypeError("show_generic_arguments must be a bool")
+        if not isinstance(self.show_raw_tool_call_ids, bool):
+            raise TypeError("show_raw_tool_call_ids must be a bool")
         if self.cwd is not None and not isinstance(self.cwd, str):
             raise TypeError("cwd must be a str or None")
         if self.awaits_approval is not None and not callable(self.awaits_approval):
             raise TypeError("awaits_approval must be callable or None")
+        if self.display_ids is not None and not isinstance(self.display_ids, ToolCallDisplayIds):
+            raise TypeError("display_ids must be ToolCallDisplayIds or None")
+
+    def display_call_id(self, kind: str, call_id: str) -> str:
+        """Return the displayed ID for an already-registered call (e.g. approval prompt)."""
+        if self.show_raw_tool_call_ids:
+            return call_id
+        if self.display_ids is not None:
+            return self.display_ids.ensure(kind, call_id)
+        return call_id
 
     def render_items(
         self,
@@ -215,12 +292,29 @@ class InteractionItemRenderer:
         source_calls: Iterable[ToolCall] = (),
         source_user_calls: Iterable[UserToolCall] = (),
     ) -> Tuple[DisplayItem, ...]:
-        call_by_id = self._source_call_map(source_calls)
-        user_call_by_id = self._source_call_map(i.call for i in source_user_calls)
+        source_calls_tuple = tuple(source_calls)
+        source_user_calls_tuple = tuple(source_user_calls)
+        call_by_id = self._source_call_map(source_calls_tuple)
+        user_call_by_id = self._source_call_map(i.call for i in source_user_calls_tuple)
         model_call_by_id: Dict[str, ModelToolCall] = {}
+        item_tuple = tuple(items)
+        ids = (
+            self.display_ids
+            if self.display_ids is not None
+            else (None if self.show_raw_tool_call_ids else ToolCallDisplayIds())
+        )
+        if ids is not None:
+            item_tool_ids = {i.call_id for i in item_tuple if isinstance(i, ToolCall)}
+            item_user_ids = {i.call.call_id for i in item_tuple if isinstance(i, UserToolCall)}
+            for call in source_calls_tuple:
+                if call.call_id not in item_tool_ids:
+                    ids.ensure("tool", call.call_id)
+            for user_call in source_user_calls_tuple:
+                if user_call.call.call_id not in item_user_ids:
+                    ids.ensure("user", user_call.call.call_id)
         rendered: List[DisplayItem] = []
 
-        for index, item in enumerate(tuple(items)):
+        for index, item in enumerate(item_tuple):
             if not is_interaction_item(item):
                 raise TypeError(
                     "items must contain only InteractionItem values; "
@@ -234,12 +328,26 @@ class InteractionItemRenderer:
             if isinstance(item, UserToolCall):
                 label = "user-tool-call"
                 user_call_by_id[item.call.call_id] = item.call
-                blocks = self._render_tool_call(item.call, diff_block_indices, user=True)
+                shown_id = (
+                    ids.register("user", item.call.call_id)
+                    if ids is not None
+                    else item.call.call_id
+                )
+                if self.show_raw_tool_call_ids:
+                    shown_id = item.call.call_id
+                blocks = self._render_tool_call(
+                    item.call, diff_block_indices, user=True, display_id=shown_id,
+                )
             elif isinstance(item, UserToolResult):
                 label = "user-tool-ret"
+                shown_id = (
+                    item.result.call_id
+                    if self.show_raw_tool_call_ids or ids is None
+                    else ids.lookup("user", item.result.call_id)
+                )
                 blocks = self._render_tool_result(
                     item.result, user_call_by_id.get(item.result.call_id),
-                    diff_block_indices, user=True,
+                    diff_block_indices, user=True, display_id=shown_id,
                 )
             elif isinstance(item, Instructions):
                 label = "instructions"
@@ -259,26 +367,53 @@ class InteractionItemRenderer:
             elif isinstance(item, ToolCall):
                 label = "tool-call"
                 call_by_id[item.call_id] = item
+                shown_id = (
+                    ids.register("tool", item.call_id)
+                    if ids is not None
+                    else item.call_id
+                )
+                if self.show_raw_tool_call_ids:
+                    shown_id = item.call_id
                 blocks = self._render_tool_call(
                     item,
                     diff_block_indices,
+                    display_id=shown_id,
                 )
             elif isinstance(item, ToolResult):
                 label = "tool-ret"
+                shown_id = (
+                    item.call_id
+                    if self.show_raw_tool_call_ids or ids is None
+                    else ids.lookup("tool", item.call_id)
+                )
                 blocks = self._render_tool_result(
                     item,
                     call_by_id.get(item.call_id),
                     diff_block_indices,
+                    display_id=shown_id,
                 )
             elif isinstance(item, ModelToolCall):
                 label = "model-tool-call"
                 model_call_by_id[item.call_id] = item
-                blocks = _render_model_tool_call(item)
+                shown_id = (
+                    ids.register("model", item.call_id)
+                    if ids is not None
+                    else item.call_id
+                )
+                if self.show_raw_tool_call_ids:
+                    shown_id = item.call_id
+                blocks = _render_model_tool_call(item, display_id=shown_id)
             elif isinstance(item, ModelToolResult):
                 label = "model-tool-ret"
+                shown_id = (
+                    item.call_id
+                    if self.show_raw_tool_call_ids or ids is None
+                    else ids.lookup("model", item.call_id)
+                )
                 blocks = _render_model_tool_result(
                     item,
                     model_call_by_id.get(item.call_id),
+                    display_id=shown_id,
                 )
             elif isinstance(item, SampleMetadata):
                 label = "sample"
@@ -364,10 +499,13 @@ class InteractionItemRenderer:
         self,
         item: ToolCall,
         diff_block_indices: Set[int],
-        *, user: bool = False,
+        *,
+        user: bool = False,
+        display_id: Optional[str] = None,
     ) -> Tuple[str, ...]:
-        label = (f"[user-tool-call] {item.name} ({item.call_id})" if user
-                 else _format_tool_call_label(item.name, item.call_id))
+        shown_id = item.call_id if display_id is None else display_id
+        label = (f"[user-tool-call] {item.name} ({shown_id})" if user
+                 else _format_tool_call_label(item.name, shown_id))
         parsed, raw_arguments = _parse_tool_arguments(item.arguments_json)
         payload = parsed if isinstance(parsed, Mapping) else {}
 
@@ -440,14 +578,17 @@ class InteractionItemRenderer:
         item: ToolResult,
         source_call: Optional[ToolCall],
         diff_block_indices: Set[int],
-        *, user: bool = False,
+        *,
+        user: bool = False,
+        display_id: Optional[str] = None,
     ) -> Tuple[str, ...]:
         name = source_call.name if source_call is not None else "tool"
         status = "ok" if item.success else "error"
+        shown_id = item.call_id if display_id is None else display_id
         lines = [
-            f"[user-tool-ret]  {name} ({item.call_id}) [{status}]" if user else _format_tool_result_label(
+            f"[user-tool-ret]  {name} ({shown_id}) [{status}]" if user else _format_tool_result_label(
                 name,
-                item.call_id,
+                shown_id,
                 status=status,
             )
         ]
@@ -489,10 +630,12 @@ def render_interaction_items(
     source_user_calls: Iterable[UserToolCall] = (),
     color: bool = True,
     show_generic_arguments: bool = False,
+    show_raw_tool_call_ids: bool = False,
 ) -> Tuple[DisplayItem, ...]:
     return InteractionItemRenderer(
         color=color,
         show_generic_arguments=show_generic_arguments,
+        show_raw_tool_call_ids=show_raw_tool_call_ids,
     ).render_items(
         items,
         source_calls=source_calls,
@@ -538,8 +681,13 @@ def _format_model_tool_arguments(name: str, arguments_json: Optional[str]) -> Op
     return _format_generic_arguments(parsed, raw)
 
 
-def _render_model_tool_call(item: ModelToolCall) -> Tuple[str, ...]:
-    header = f"[model-tool-call] {item.name} ({item.call_id})"
+def _render_model_tool_call(
+    item: ModelToolCall,
+    *,
+    display_id: Optional[str] = None,
+) -> Tuple[str, ...]:
+    shown_id = item.call_id if display_id is None else display_id
+    header = f"[model-tool-call] {item.name} ({shown_id})"
     args_text = _format_model_tool_arguments(item.name, item.arguments_json)
     if args_text:
         return (f"{header}\n{args_text}",)
@@ -549,10 +697,13 @@ def _render_model_tool_call(item: ModelToolCall) -> Tuple[str, ...]:
 def _render_model_tool_result(
     item: ModelToolResult,
     source_call: Optional[ModelToolCall],
+    *,
+    display_id: Optional[str] = None,
 ) -> Tuple[str, ...]:
     name = item.name or (source_call.name if source_call is not None else "model_tool")
     status = "ok" if item.success else "error"
-    lines = [f"[model-tool-ret]  {name} ({item.call_id}) [{status}]"]
+    shown_id = item.call_id if display_id is None else display_id
+    lines = [f"[model-tool-ret]  {name} ({shown_id}) [{status}]"]
     if item.output is not None:
         output = _normalize_tool_output(item.output)
         if output is not None:
@@ -1265,6 +1416,7 @@ def _looks_like_env_assignment(token: str) -> bool:
 __all__ = [
     "DisplayItem",
     "InteractionItemRenderer",
+    "ToolCallDisplayIds",
     "message_summary",
     "render_interaction_items",
 ]

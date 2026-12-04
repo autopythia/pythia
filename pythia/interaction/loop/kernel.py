@@ -783,7 +783,7 @@ def record_sample_failure(context, exc: ModelError, host: TurnHost, *,
         results = tuple(ToolResult(call.call_id, NOT_EXECUTED_OUTPUT, success=False)
                         for call in calls)
         host.append(context, results)
-        host.show(render_interaction_items(results, source_calls=calls))
+        host.show(host.renderer.render_items(results, source_calls=calls))
 
 
 def _note_cancel(exc: ModelError, reason: Optional[str]) -> None:
@@ -942,7 +942,7 @@ def run_tool_calls(context, environment, calls: Iterable[ToolCall],
             skip_calls(context, calls[index:], host)
             break
         host.append(context, result.items)
-        host.show(render_interaction_items(result.items, source_calls=(call,)))
+        host.show(host.renderer.render_items(result.items, source_calls=(call,)))
         held.extend(result.user_messages)
     if held:
         host.append(context, tuple(held))
@@ -959,7 +959,7 @@ def skip_calls(context, calls: Iterable[ToolCall], host: TurnHost) -> None:
     output = host.skipped_output()
     results = tuple(ToolResult(call.call_id, output, success=False) for call in calls)
     host.append(context, results)
-    host.show(render_interaction_items(results, source_calls=calls))
+    host.show(host.renderer.render_items(results, source_calls=calls))
 
 
 def _seconds_until(due: Optional[float]) -> Optional[float]:

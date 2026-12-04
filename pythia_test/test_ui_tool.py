@@ -236,8 +236,8 @@ class CallTests(_Case):
                 (ToolCall("ui", "u1", json.dumps({"call": call})),))]
 
         self.assertEqual(render("screenshot(5)"),
-                         ["[tool-call] ui (u1)\nui.screenshot(display=5)"])
-        self.assertEqual(render("click(10, 20)"), ["[tool-call] ui (u1)\nui.click(10, 20)"])
+                         ["[tool-call] ui (#1)\nui.screenshot(display=5)"])
+        self.assertEqual(render("click(10, 20)"), ["[tool-call] ui (#1)\nui.click(10, 20)"])
 
     def test_the_spec_names_the_displays_and_the_cap(self):
         spec = self.tool().tool().spec
@@ -479,7 +479,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await asyncio.wait_for(cli._run(
             model, environment, terminal, args, self.path, ui=self.ui), timeout=8), 1)
         texts = [item.text for item in terminal.items]
-        self.assertIn("[tool-call] ui (u1)\nui.screenshot()", texts)
+        self.assertIn("[tool-call] ui (#1)\nui.screenshot()", texts)
         self.assertIn("[cli] ui: dropped 1 queued message of the model's attachments, which no "
                       "turn took; they live only in this process.", texts)
         self.assertEqual(self.ui.outbox.queued(), 0)
@@ -702,7 +702,7 @@ class CountdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({asked for status, asked in counting if " 1s " in status}, {0})
         self.assertEqual(self.results(), [_SHOT_RESULT])
         texts = self.texts(terminal)
-        self.assertIn("[cli] Approve tool call 'ui' (u1)? /yes or /no [reason]. After /yes, it "
+        self.assertIn("[cli] Approve tool call 'ui' (#1)? /yes or /no [reason]. After /yes, it "
                       "waits 1s before it runs, so that you can bring another window to the "
                       "front.", texts)
         self.assertIn("[cli] Tool call 'ui' approved; it runs in 1s. /yes runs it now, /no "
@@ -821,7 +821,7 @@ class CountdownTests(unittest.IsolatedAsyncioTestCase):
         task = await self.approval(self.host(state), state)
         request = state.pending_tool_approval
         self.assertEqual(request.countdown, 10)
-        self.assertIn("[cli] Approve tool call 'ui' (u1)? /yes or /no [reason]. After /yes, it "
+        self.assertIn("[cli] Approve tool call 'ui' (#1)? /yes or /no [reason]. After /yes, it "
                       "waits 10s before it runs, so that you can bring another window to the "
                       "front.", [item.text for item in state.displays])
         # /no before it: no countdown.

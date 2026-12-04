@@ -160,7 +160,7 @@ class DisplayTests(unittest.TestCase):
                 original = auto.render_interaction_items((call,))
                 rendered = auto._display_events(self.session, (auto._Event(2, original),))
                 self.assertEqual(len(rendered), 2)
-                self.assertEqual(rendered[0].text, f"[#2 (custom worker) - tool-call] {name} (edit)")
+                self.assertEqual(rendered[0].text, f"[#2 (custom worker) - tool-call] {name} (#1)")
                 self.assertEqual(rendered[1].text, f"[#2 (custom worker)]\n{payload}")
                 self.assertEqual([item.is_diff for item in rendered],
                                  [item.is_diff for item in original])
@@ -180,7 +180,7 @@ class DisplayTests(unittest.TestCase):
         rendered = auto._display_events(self.session, (auto._Event(1, original),))
         self.assertEqual(len(rendered), 1)
         self.assertEqual(rendered[0].text,
-                         "[#1 (main) - tool-ret]  exec_command (diff) [ok]\n"
+                         "[#1 (main) - tool-ret]  exec_command (#1) [ok]\n"
                          "[assistant] literal output\n@@ -1 +1 @@\n-old\n+new")
         self.assertTrue(rendered[0].is_diff)
         self.assertIn("\x1b[31m-old\x1b[0m", str(rendered[0]))
@@ -4129,7 +4129,7 @@ class EntryPointTests(unittest.TestCase):
                 self.assertIn("[#-1 (watcher) - debug] watcher released main: #1 source=1",
                               result.stdout)
                 self.assertNotIn("Board", result.stdout)
-                self.assertNotIn("#2", result.stdout)
+                self.assertNotIn("#2 (worker)", result.stdout)
                 self.assertEqual((root / "proof.txt").read_text(), "main")
                 self.assertEqual((root / "done.txt").read_text(), "done")
                 for name in ("config.json", "contexts/1.jsonl", "contexts/-1.jsonl"):

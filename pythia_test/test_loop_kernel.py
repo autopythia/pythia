@@ -858,7 +858,7 @@ class ToolApprovalTests(unittest.TestCase):
         plan = ToolCall("update_plan", "a", '{"plan":[{"step":"Pick","status":"pending"}]}')
         run_turn(context, _Model(host, _calls(plan), _answer("done")),
                  _environment(host), _config(), host)
-        self.assertIn("[tool-call] update_plan (a)\n[plan] Proposed plan\n[plan] [ ] Pick", shown)
+        self.assertIn("[tool-call] update_plan (#1)\n[plan] Proposed plan\n[plan] [ ] Pick", shown)
 
     def test_a_host_approval_runs_the_tool_normally(self):
         host, context = _Host(), _context()

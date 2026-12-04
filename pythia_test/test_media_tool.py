@@ -269,13 +269,13 @@ class DisplayTests(unittest.TestCase):
 
     def test_a_call_shows_as_the_call_it_stands_for(self):
         self.assertEqual(self.render(_media("m1", "attach( 'shot.png',text='Is it red?')")),
-                         ["[tool-call] media (m1)\nmedia.attach('shot.png', text='Is it red?')"])
+                         ["[tool-call] media (#1)\nmedia.attach('shot.png', text='Is it red?')"])
 
     def test_a_refused_call_shows_as_written(self):
         self.assertEqual(self.render(_media("m1", "images()")),
-                         ["[tool-call] media (m1)\nmedia.images()"])
+                         ["[tool-call] media (#1)\nmedia.images()"])
         self.assertEqual(self.render(ToolCall("media", "m2", json.dumps({"path": "a.png"}))),
-                         ["[tool-call] media (m2)\nmedia(path='a.png')"])
+                         ["[tool-call] media (#1)\nmedia(path='a.png')"])
 
 
 class GatingTests(unittest.TestCase):
@@ -424,7 +424,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         texts = [item.text for item in terminal.items]
         self.assertIn("[cli] SampleLimitExceeded: Model did not produce a final answer within 1 "
                       "samples.", texts)
-        self.assertIn("[tool-call] media (m1)\nmedia.attach('pic.png')", texts)
+        self.assertIn("[tool-call] media (#1)\nmedia.attach('pic.png')", texts)
         self.assertIn(f"[user] {MEDIA_HEADER}: 'pic.png'.", texts)
         self.assertIn("[user] [image] image/png 69 B", texts)
         self.assertFalse(any(text.startswith("[cli] media: dropped") for text in texts))

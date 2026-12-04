@@ -190,7 +190,7 @@ class UserToolValueTests(unittest.TestCase):
                             (call,), show_generic_arguments=show_arguments,
                         )
                         self.assertEqual(tuple(i.text for i in display), (
-                            f"[user-tool-call] {name} (user_one)",
+                            f"[user-tool-call] {name} (#1)",
                         ))
                         self.assertEqual(call.call.arguments_json, raw_arguments)
 
@@ -208,28 +208,28 @@ class UserToolValueTests(unittest.TestCase):
                         (call,), show_generic_arguments=show_arguments,
                     )
                     self.assertEqual(tuple(i.text for i in display), (
-                        "[user-tool-call] login (user_one)", expected,
+                        "[user-tool-call] login (#1)", expected,
                     ))
                     self.assertEqual(call.call.arguments_json, raw_arguments)
 
     def test_model_empty_arguments_and_all_empty_object_results_are_unchanged(self):
         call = ToolCall("lookup", "model_one", "{}")
         self.assertEqual(tuple(i.text for i in render_interaction_items((call,))), (
-            "[tool-call] lookup (model_one)",
+            "[tool-call] lookup (#1)",
         ))
         self.assertEqual(tuple(i.text for i in render_interaction_items(
             (call,), show_generic_arguments=True,
-        )), ("[tool-call] lookup (model_one)", "{}"))
+        )), ("[tool-call] lookup (#1)", "{}"))
         result = ToolResult("model_one", "{}")
         for show_arguments in (False, True):
             with self.subTest(show=show_arguments):
                 self.assertEqual(tuple(i.text for i in render_interaction_items(
                     (result,), source_calls=(call,), show_generic_arguments=show_arguments,
-                )), ("[tool-ret]  lookup (model_one) [ok]\n{}",))
+                )), ("[tool-ret]  lookup (#1) [ok]\n{}",))
                 self.assertEqual(tuple(i.text for i in render_interaction_items(
                     (UserToolResult(result),), source_user_calls=(UserToolCall(call),),
                     show_generic_arguments=show_arguments,
-                )), ("[user-tool-ret]  lookup (model_one) [ok]\n{}",))
+                )), ("[user-tool-ret]  lookup (#1) [ok]\n{}",))
 
     def test_empty_arguments_round_trip_and_old_quota_result_replay_without_rewriting(self):
         raw_arguments = " {\n } "
@@ -244,8 +244,8 @@ class UserToolValueTests(unittest.TestCase):
             restored = load_interaction_save(path)
             for _ in range(2):
                 self.assertEqual(tuple(i.text for i in render_interaction_items(restored.items)), (
-                    "[user-tool-call] quota (user_one)",
-                    f"[user-tool-ret]  quota (user_one) [ok]\n{old_output}",
+                    "[user-tool-call] quota (#1)",
+                    f"[user-tool-ret]  quota (#1) [ok]\n{old_output}",
                 ))
                 self.assertEqual(restored.items, original)
                 self.assertEqual(path.read_bytes(), before)
@@ -285,8 +285,8 @@ class UserToolValueTests(unittest.TestCase):
         model_call, model_result = ToolCall("model_tool", "same", "{}"), ToolResult("same", "model result")
         context = InteractionContext((model_call, model_result, call, result))
         display = "\n".join(i.text for i in render_interaction_items(context.items))
-        self.assertIn("[tool-ret]  model_tool (same)", display)
-        self.assertIn("[user-tool-ret]  quota (same)", display)
+        self.assertIn("[tool-ret]  model_tool (#1)", display)
+        self.assertIn("[user-tool-ret]  quota (#2)", display)
         for items in (
             (result,), (call, model_result), (model_call, result),
             (call, call), (call, Message("user", "early")),
@@ -391,7 +391,7 @@ class UserToolValueTests(unittest.TestCase):
         self.assertEqual(cli._queued_input(state), 1)  # a record isn't input
         texts = [item.text for item in state.displays]
         self.assertEqual(texts[0], "[user (steer)] next step")  # the steer's queue item
-        self.assertIn(f"[user-tool-call] config ({record.call.call.call_id})", texts)
+        self.assertIn("[user-tool-call] config (#1)", texts)
         self.assertEqual(len([text for text in texts if text.startswith("[user-tool-ret]")]), 1)
         self.assertIn("[cli] config:\n# init: max_samples = None\nmax_samples = 4", texts)
         self.assertEqual(texts[-1], "[cli] Invalid value for max_samples.")  # not quoted
@@ -561,8 +561,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
         # Its call showed when it was queued, under the ID it's logged with, once.
         shown_calls = [item.text for item in terminal.items
                        if item.text.startswith("[user-tool-call] config")]
-        self.assertEqual(shown_calls,
-                         [f"[user-tool-call] config ({config_calls[0].call.call_id})"])
+        self.assertEqual(shown_calls, ["[user-tool-call] config (#1)"])
         [read] = [item.text.removeprefix("[cli] config:\n") for item in terminal.items
                   if item.text.startswith("[cli] config:\n")]
         # The official Codex route defaults to coldstart, then warmpi twice;
@@ -1207,7 +1206,7 @@ class UserToolControllerTests(unittest.IsolatedAsyncioTestCase):
         # The change showed with its result when typed, and only then; the
         # read, typed after it, answered with a notice.
         texts = [i.text for i in terminal.items]
-        self.assertEqual(texts.count(f"[user-tool-call] config ({change.call.call_id})"), 1)
+        self.assertEqual(texts.count("[user-tool-call] config (#1)"), 1)
         self.assertEqual(len([text for text in texts if text.startswith("[user-tool-ret]")]), 1)
         [read] = [text.removeprefix("[cli] config:\n") for text in texts
                   if text.startswith("[cli] config:\n")]

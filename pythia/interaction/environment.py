@@ -264,9 +264,15 @@ class EnvironmentResult:
         self,
         *,
         source_calls: Iterable[ToolCall] = (),
+        renderer: Optional["InteractionItemRenderer"] = None,
     ) -> Tuple["DisplayItem", ...]:
         from .display import render_interaction_items
 
+        if renderer is not None:
+            return renderer.render_items(
+                self.context_items(),
+                source_calls=source_calls,
+            )
         return render_interaction_items(
             self.context_items(),
             source_calls=source_calls,

@@ -1306,7 +1306,7 @@ class UserMessageOutcomeTests(unittest.TestCase):
                 tuple(item.text for item in result.display_items(
                     source_calls=(ToolCall("test", "1", "{}"),),
                 )),
-                ("[tool-ret]  test (1) [ok]\nok", "[user] synthetic"),
+                ("[tool-ret]  test (#1) [ok]\nok", "[user] synthetic"),
             )
 
 

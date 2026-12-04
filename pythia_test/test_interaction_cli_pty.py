@@ -271,7 +271,7 @@ class PosixCLITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([i.sample_count for i in saved if isinstance(i, TurnSummary)], [2, 3])
         self.assertEqual(self.output.count(b"[user] initial"), 1)
         self.assertEqual(self.output.count(b"[assistant] answer-1"), 1)
-        self.assertIn(b"[tool-ret]  update_plan (plan-1) [ok]", self.output)
+        self.assertIn(b"[tool-ret]  update_plan (#1) [ok]", self.output)
 
     async def test_ctrl_d_exits_with_nonempty_draft_without_sampling(self):
         self.start()

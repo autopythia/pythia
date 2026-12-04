@@ -339,7 +339,7 @@ class WakeUpTests(_IcronControllerCase):
         self.assertEqual(len(model.calls), 3)
         self.assertRegex(statuses[0], r"^idle \| icron: main waits for [a-z0-9]{4}-1 at 12:10:00$")
         texts = _texts(terminal)
-        self.assertIn("[tool-call] icron (c1)\nicron.schedule(message='Check the probe.', "
+        self.assertIn("[tool-call] icron (#1)\nicron.schedule(message='Check the probe.', "
                       "after=600)", texts)
         notice = next(text for text in texts if text.startswith("[cli] main yielded to icron"))
         self.assertRegex(notice, r"^\[cli\] main yielded to icron; job [a-z0-9]{4}-1 resumes it "
@@ -443,7 +443,7 @@ class WakeUpTests(_IcronControllerCase):
         texts = _texts(terminal)
         self.assertTrue(any(re.fullmatch(r"\[cli\] icron: job [a-z0-9]{4}-1 \(main's code\) "
                                          r"finished\.", text) for text in texts), texts)
-        self.assertIn("[tool-call] icron (c1)\nicron.exec(wait=5)", texts)
+        self.assertIn("[tool-call] icron (#1)\nicron.exec(wait=5)", texts)
 
     @mock.patch.object(cli, "_PY_ENABLED", True)  # /py is off for now; its code still works
     async def test_the_user_s_code_can_resume_main(self):

@@ -1557,12 +1557,12 @@ class DemoTests(unittest.TestCase):
             )
             self.assertEqual(
                 rendered[1],
-                "[tool-call] exec_command (inspect-1)\n"
+                "[tool-call] exec_command (#1)\n"
                 "find . -maxdepth 2 -type f -print",
             )
             self.assertTrue(
                 rendered[3].startswith(
-                    "[tool-ret]  exec_command (inspect-1) [ok]\n"
+                    "[tool-ret]  exec_command (#1) [ok]\n"
                 )
             )
             self.assertIn("README.md", rendered[3])

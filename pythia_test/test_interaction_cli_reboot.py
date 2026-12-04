@@ -544,7 +544,48 @@ class RebootFlowTests(_RebootCase):
         self.assertEqual((call.call.name, call.call.arguments_json), ("reboot", '{"urgency":0}'))
         self.assertEqual(result, UserToolResult(ToolResult(
             call.call.call_id, "The CLI restarts on the current code.")))
-        self.assertEqual(_texts(terminal).count(f"[user-tool-call] reboot ({call.call.call_id})"), 1)
+        self.assertEqual(_texts(terminal).count("[user-tool-call] reboot (#1)"), 1)
+
+    async def test_restarted_cli_continues_monotonic_tool_call_ids(self):
+        # Pre-seed a save with 2 historical calls (one ToolCall + one UserToolCall).
+        existing = (
+            Init("saved"),
+            Message("user", "first"),
+            UserInteractionBoundary(),
+            ToolCall("probe", "old-1", "{}"),
+            ModelSampleBoundary(),
+            ToolResult("old-1", "ok"),
+            UserToolCall(ToolCall("reboot", "user_old", '{"urgency":0}')),
+            UserToolResult(ToolResult("user_old", "restarting")),
+            Message("assistant", "before"),
+            ModelSampleBoundary(),
+            TurnSummary(sample_count=1),
+        )
+        seed_cli_save(self.path, InteractionContext(existing))
+        probe = Tool(ToolSpec("probe", "Probe.", {"type": "object"}),
+                     lambda arguments, *, timeout_seconds=None: ToolOutcome("after"))
+        model = _Model(self.path, ModelSample((ToolCall("probe", "new-1", "{}"),)), _answer("done"))
+        terminal = _Terminal(_steps(
+            (_idle_with("[assistant] done"), lambda t: t.key("c-d")),
+        ))
+        rebooted = cli._parse_reboot_state({
+            "version": cli._REBOOT_STATE_VERSION,
+            "cause": "/reboot",
+            "exit_code": 0,
+            "config": {},
+            "draft": {"text": "", "cursor": 0},
+            "queue": [{"kind": "text", "text": "next", "steers": False,
+                       "message": {"type": "message", "role": "user", "content": "next"}}],
+            "continues": False,
+        })
+        self.assertEqual(await self._session(
+            model, terminal, ["--resume"], Environment((probe,)), rebooted=rebooted,
+        ), 0)
+        texts = _texts(terminal)
+        # Historical calls were not re-rendered, yet the new call continues at #3.
+        self.assertIn("[tool-call] probe (#3)", texts)
+        self.assertIn("[tool-ret]  probe (#3) [ok]\nafter", texts)
+        self.assertFalse(any("(#1)" in text or "(#2)" in text for text in texts))
 
     async def test_a_config_change_right_before_a_reboot_is_logged_before_it(self):
         model = _Model(self.path, _answer("done"))
@@ -625,10 +666,10 @@ class RebootFlowTests(_RebootCase):
         texts = _texts(terminal)
         self.assertLess(texts.index("[user (steer)] Also check the docs."),
                         texts.index("[user] Also check the docs."))
-        self.assertEqual(texts.count(f"[user-tool-call] config ({change.call.call_id})"), 1)
-        self.assertEqual(texts.count(f"[user-tool-call] reboot ({call.call.call_id})"), 1)
+        self.assertEqual(texts.count("[user-tool-call] config (#3)"), 1)
+        self.assertEqual(texts.count("[user-tool-call] reboot (#4)"), 1)
         self.assertLess(texts.index("[user] Also check the docs."),
-                        texts.index(f"[user-tool-call] reboot ({call.call.call_id})"))
+                        texts.index("[user-tool-call] reboot (#4)"))
         self.assertFalse([text for text in texts if text == "[user] Then this."
                           or text.startswith("[user-tool-call] compact")])
         self.assertIn("Rebooting: the CLI restarts on the current code and continues the turn.",
@@ -738,13 +779,13 @@ class RebootFlowTests(_RebootCase):
         # Its record showed with the cancellation, where it took effect (and not
         # when typed, before the skipped call's result).
         texts = _texts(terminal)
-        shown = texts.index(f"[user-tool-call] reboot ({saved[index].call.call_id})")
+        shown = texts.index("[user-tool-call] reboot (#3)")
         self.assertEqual(texts.count(texts[shown]), 1)
         self.assertLess(next(i for i, text in enumerate(texts)
-                             if text.startswith("[tool-ret]") and "(l1)" in text), shown)
+                             if text.startswith("[tool-ret]") and "(#2)" in text), shown)
         result = next(i for i, text in enumerate(texts)
                       if i > shown and text.startswith("[user-tool-ret]"))
-        self.assertIn(saved[index].call.call_id, texts[result])
+        self.assertIn("(#3)", texts[result])
         self.assertLess(result, texts.index("[cli] Reboot cancelled: the restarted CLI would "
                                             "fail to start. The turn continues here."))
 

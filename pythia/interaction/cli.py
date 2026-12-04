@@ -79,6 +79,7 @@ from .context import InteractionContext
 from .default_environment import DefaultEnvironment
 from .display import DisplayItem
 from .display import InteractionItemRenderer
+from .display import ToolCallDisplayIds
 from .display import message_summary
 from .display import render_interaction_items
 from .environment import Environment
@@ -604,7 +605,10 @@ class _UIState:
     require_tool_approval: Union[bool, str] = False  # False, True, or _APPROVAL_EXEC
     pending_tool_approval: Optional[_ToolApproval] = None
     # How the model's items show (_cli_renderer).
-    renderer: InteractionItemRenderer = field(default_factory=InteractionItemRenderer, repr=False)
+    renderer: InteractionItemRenderer = field(
+        default_factory=lambda: InteractionItemRenderer(display_ids=ToolCallDisplayIds()),
+        repr=False,
+    )
     trace: Optional[DebugTrace] = None
     active_model: object = field(default=None, repr=False)
     # True while a model turn runs that started with nothing queued: plain text
@@ -1222,7 +1226,7 @@ class _UIState:
             output = "Stopped the automatic retries."
         call, result = _record(
             _user_call("cancel", {"urgency": int(level)} if level else {}), output)
-        self.displays.extend(render_interaction_items((call, result)))
+        self.displays.extend(self.renderer.render_items((call, result)))
         self._queue_record(_RecordEntry(call, result=result))
 
     def _config_command(self, text: str) -> None:
@@ -1256,10 +1260,10 @@ class _UIState:
             self.notice(_command_notice("config", result))
             return
         record = _RecordEntry(call, result=UserToolResult(result))
-        self.displays.extend(render_interaction_items((call,)))
+        self.displays.extend(self.renderer.render_items((call,)))
         if intent.notice is not None:
             self.notice(intent.notice)
-        self.displays.extend(render_interaction_items((record.result,), source_user_calls=(call,)))
+        self.displays.extend(self.renderer.render_items((record.result,), source_user_calls=(call,)))
         self._queue_record(record)
 
     def _quota_command(self, text: str) -> None:
@@ -1537,7 +1541,7 @@ async def _fail_pending_tools(
         )
         await _append(context, (result,), state, writer)
         state.displays.extend(
-            render_interaction_items((result,), source_calls=(call,))
+            state.renderer.render_items((result,), source_calls=(call,))
         )
 
 
@@ -1569,7 +1573,7 @@ async def _fail_pending_user_tools(
             success=False,
         ))
         await _append(context, (result,), state, writer)
-        state.displays.extend(render_interaction_items((result,), source_user_calls=(call,)))
+        state.displays.extend(state.renderer.render_items((result,), source_user_calls=(call,)))
 
 
 def _has_provider_history(context: InteractionContext) -> bool:
@@ -1693,7 +1697,7 @@ async def _compact_user_tool(
     snapshot = config.snapshot()
     call = _intent_call(intent)
     await _append(context, (call,), state, writer)
-    state.displays.extend(render_interaction_items((call,)))
+    state.displays.extend(state.renderer.render_items((call,)))
     state.active_user_call = call.call.call_id
 
     if state.closing:
@@ -1706,7 +1710,7 @@ async def _compact_user_tool(
         )
         await _append(context, (result_item,), state, writer)
         state.displays.extend(
-            render_interaction_items(
+            state.renderer.render_items(
                 (result_item,),
                 source_user_calls=(call,),
             )
@@ -1798,7 +1802,7 @@ async def _compact_user_tool(
 
         await _append(context, contribution, state, writer)
         state.displays.extend(
-            render_interaction_items(
+            state.renderer.render_items(
                 contribution,
                 source_user_calls=(call,),
             )
@@ -1840,7 +1844,7 @@ async def _user_tool(
     call = _intent_call(intent)
     if recorded:
         await _append(context, (call,), state, writer)
-        state.displays.extend(render_interaction_items((call,)))
+        state.displays.extend(state.renderer.render_items((call,)))
     if state.closing:
         return model
     state.login_cancel.clear()
@@ -1870,8 +1874,8 @@ async def _user_tool(
         result = outcome.items[0]
         if recorded:
             await _append(context, (UserToolResult(result),), state, writer)
-            state.displays.extend(render_interaction_items((UserToolResult(result),),
-                                                           source_user_calls=(call,)))
+            state.displays.extend(state.renderer.render_items((UserToolResult(result),),
+                                                              source_user_calls=(call,)))
         else:
             state.notice(_command_notice(intent.name, result))
     finally:
@@ -2228,15 +2232,23 @@ def _intent_call(intent: UserToolIntent) -> UserToolCall:
     return UserToolCall(ToolCall(intent.name, _user_call_id(), intent.arguments_json))
 
 
-def _entry_records(entries, *, delivered: bool) -> tuple:
+def _entry_records(
+    entries, *, delivered: bool, renderer: Optional[InteractionItemRenderer] = None,
+) -> tuple:
     """The records of record entries (``(call, result)`` pairs), and what to
     show as they're logged: each /steer's call and result, since its steers
     take effect there (a /config change showed its record when it was typed,
     as it took effect then)."""
     records = [entry.record(delivered=delivered) for entry in entries]
-    shown = render_interaction_items(tuple(
+    to_show = tuple(
         item for entry, record in zip(entries, records) if entry.result is None
-        for item in record))
+        for item in record
+    )
+    shown = (
+        render_interaction_items(to_show)
+        if renderer is None
+        else renderer.render_items(to_show)
+    )
     return records, shown
 
 
@@ -2257,7 +2269,7 @@ async def _log_records(context, state, writer, records, *, display=None) -> None
         await _append(context, items, state, writer)
     finally:
         state.phase, state.phase_started = phase, started
-    state.displays.extend(render_interaction_items(items) if display is None else display)
+    state.displays.extend(state.renderer.render_items(items) if display is None else display)
 
 
 async def _write_leading_records(context, state, writer) -> None:
@@ -2268,7 +2280,7 @@ async def _write_leading_records(context, state, writer) -> None:
     while state.pending and isinstance(state.pending[0], _RecordEntry):
         entries.append(state.pending.popleft())
     if entries and not state.closing:
-        records, shown = _entry_records(entries, delivered=False)
+        records, shown = _entry_records(entries, delivered=False, renderer=state.renderer)
         await _log_records(context, state, writer, records, display=shown)
 
 
@@ -2992,6 +3004,8 @@ def _cli_renderer(args, approval: Union[bool, str] = False) -> InteractionItemRe
     return InteractionItemRenderer(
         cwd=str(Path(getattr(args, "cwd", ".")).expanduser().resolve()),
         awaits_approval=functools.partial(_requires_approval, approval),
+        show_raw_tool_call_ids=bool(getattr(args, "debug_raw_tool_call_ids", False)),
+        display_ids=ToolCallDisplayIds(),
     )
 
 
@@ -3011,7 +3025,8 @@ def _begin_tool_approval(state: _UIState, request: _ToolApproval) -> None:
     call = request.call
     state.pending_tool_approval = request
     state.set_phase(f"{'approval' if request.auto is None else 'auto-approval'}: {call.name}")
-    text = f"Approve tool call {call.name!r} ({call.call_id})? /yes or /no [reason]."
+    shown_id = state.renderer.display_call_id("tool", call.call_id)
+    text = f"Approve tool call {call.name!r} ({shown_id})? /yes or /no [reason]."
     if request.auto is not None:
         text += (f" Without an answer, it's approved in {request.auto}s; /hold keeps it "
                  "waiting.")
@@ -3100,7 +3115,7 @@ class _CliHost(TurnHost):
         if self._state.closing:
             return Interrupt.STOP
         if taken.records and self._context is not None:
-            records, shown = _entry_records(taken.records, delivered=True)
+            records, shown = _entry_records(taken.records, delivered=True, renderer=self._state.renderer)
             self.append(self._context, tuple(item for record in records for item in record))
             if shown:
                 self.show(shown)
@@ -3558,6 +3573,9 @@ async def _drive_interaction_body(
             # A restarted CLI's terminal shows them already, from the process
             # it replaced.
             state.displays.extend(state.renderer.render_items(context.items))
+        elif state.renderer.display_ids is not None:
+            # Keep monotonic tool-call numbering continuous across /reboot.
+            state.renderer.display_ids.seed(context.items)
         if incomplete_line is not None:
             state.notice(incomplete_line.warning(save.log_name))
         state.notice(

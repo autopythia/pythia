@@ -258,8 +258,8 @@ class CLIRecoveryTests(_ControllerTestCase):
         for result in saved.items[-2:]:
             self.assertFalse(result.success)
             self.assertIn("may already have produced side effects", result.output)
-        for name in ("two", "three"):
-            self.assertEqual(sum(f"record ({name}) [error]" in i.text for i in terminal.items), 1)
+        for shown_id in ("#2", "#3"):
+            self.assertEqual(sum(f"record ({shown_id}) [error]" in i.text for i in terminal.items), 1)
         with patch_saves() as save_again:
             await self._run(_Model(self.path), _Terminal(_quit_when_idle), ["--resume"], environment)
         save_again.assert_not_called()

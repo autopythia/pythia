@@ -50,6 +50,7 @@ from .context import InteractionContext
 from .default_environment import DefaultEnvironment
 from .display import DisplayItem
 from .display import InteractionItemRenderer
+from .display import ToolCallDisplayIds
 from .display import render_interaction_items
 from .environment import Environment
 from .environment import EnvironmentError
@@ -285,6 +286,7 @@ __all__ = [
     "ESTIMATED_IMAGE_CHARS",
     "InteractionItem",
     "InteractionItemRenderer",
+    "ToolCallDisplayIds",
     "InteractionConfig",
     "InteractionConfigSnapshot",
     "InteractionContext",

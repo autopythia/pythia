@@ -44,6 +44,7 @@ DEMO_ARGUMENT_DEFAULTS = {
     "no_user_model_catalog": False,
     "list_models": False,
     "debug_save_model_binding": False,
+    "debug_raw_tool_call_ids": False,
     "extra_sample_params": None,
     "model": None,
     "api_key": None,
@@ -340,9 +341,9 @@ class DemoStartupBaselineTests(unittest.TestCase):
             (
                 "[tools] exec_command, write_stdin, update_plan, apply_patch",
                 f"[user] {query.rstrip()}",
-                "[tool-call] update_plan (plan-1)",
+                "[tool-call] update_plan (#1)",
                 "[sample] input=20 output=4 total=24 cached=5",
-                "[tool-ret]  update_plan (plan-1) [ok]\n"
+                "[tool-ret]  update_plan (#1) [ok]\n"
                 "[plan] Updated plan\n[plan] [>] Inspect",
                 "[assistant] Done.",
                 "[sample] input=30 output=6 total=36 cached=10",

@@ -17,7 +17,7 @@ from .context import InteractionContext
 from .default_environment import DefaultEnvironment
 from .display import DisplayItem
 from .display import safe_display_item
-from .display import render_interaction_items
+from .display import InteractionItemRenderer, ToolCallDisplayIds, render_interaction_items
 from .environment import Environment
 from .experimental_tools import create_inject_user_message_tool
 from .items import CompactionMetadata
@@ -89,10 +89,15 @@ def _show(item: DisplayItem, *, markdown: bool = True) -> None:
 class _DemoHost(TurnHost):
     """The demo's side of the shared loop: save after each change, print items."""
 
-    def __init__(self, persist, log_path=None, show=_show):
+    def __init__(self, persist, log_path=None, show=_show, renderer=None):
         self._persist = persist
         self._log_path = log_path
         self._show = show
+        self.renderer = (
+            InteractionItemRenderer(display_ids=ToolCallDisplayIds())
+            if renderer is None
+            else renderer
+        )
 
     def log_path(self):
         return self._log_path
@@ -148,6 +153,7 @@ def run(
     auto_compaction_context_tokens: Optional[int] = None,
     max_context_tokens: Optional[int] = None,
     debug_save_model_binding: bool = False,
+    debug_raw_tool_call_ids: bool = False,
     compaction_mode: Optional[str] = None,
     compaction_pi_keep_recent_tokens: Optional[int] = None,
     compaction_pi_max_output_tokens: Optional[int] = None,
@@ -170,6 +176,8 @@ def run(
         raise TypeError("enable_workspace must be a bool")
     if not isinstance(debug_save_model_binding, bool):
         raise TypeError("debug_save_model_binding must be a bool")
+    if not isinstance(debug_raw_tool_call_ids, bool):
+        raise TypeError("debug_raw_tool_call_ids must be a bool")
     if debug_save_model_binding and save_path is None:
         raise ValueError("debug_save_model_binding requires save_path")
     for field_name, value in (
@@ -245,6 +253,10 @@ def run(
     if not isinstance(binding, ModelBinding):
         binding = None
 
+    renderer = InteractionItemRenderer(
+        show_raw_tool_call_ids=debug_raw_tool_call_ids,
+        display_ids=ToolCallDisplayIds(),
+    )
     tools_snapshot = Tools(environment.tool_specs)
     resumed_existing_save = False
     writer = None
@@ -253,7 +265,7 @@ def run(
         resumed_existing_save = True
 
         # Restore the human-visible transcript as well as the model state.
-        for display_item in render_interaction_items(context.items):
+        for display_item in renderer.render_items(context.items):
             show(display_item)
         if incomplete_line is not None:
             # The startup save below truncates the line.
@@ -304,7 +316,7 @@ def run(
         result = environment.execute_tool_calls(pending_calls)
         context.extend(result.context_items())
         _persist()
-        for display_item in result.display_items(source_calls=pending_calls):
+        for display_item in result.display_items(source_calls=pending_calls, renderer=renderer):
             show(display_item)
     if tools_snapshot != context.latest_tools():
         context.append(tools_snapshot)
@@ -351,7 +363,7 @@ def run(
 
     result = run_turn(context, model, environment, turn_config,
                       _DemoHost(_persist, None if save_path is None else Path(save_path),
-                                show=show),
+                                show=show, renderer=renderer),
                       sample_params=sample_params)
     return result.final_text
 
@@ -466,6 +478,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 auto_compaction_context_tokens=config.auto_compaction_context_tokens,
                 max_context_tokens=config.max_context_tokens,
                 debug_save_model_binding=args.debug_save_model_binding,
+                debug_raw_tool_call_ids=args.debug_raw_tool_call_ids,
                 compaction_mode=config.compaction_mode,
                 compaction_pi_keep_recent_tokens=config.compaction_pi_keep_recent_tokens,
                 compaction_pi_max_output_tokens=config.compaction_pi_max_output_tokens,

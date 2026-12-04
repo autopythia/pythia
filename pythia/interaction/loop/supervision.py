@@ -21,9 +21,9 @@ import queue
 import threading
 from typing import Awaitable, Callable, Optional, Sequence, Tuple
 
-from ..display import render_interaction_items
+from ..display import InteractionItemRenderer, ToolCallDisplayIds
 from ..environment import Tool, ToolOutcome, ToolSpec
-from ..items import ContextPrefix, InteractionItem, Message, ModelFailure, ToolCall, ToolResult
+from ..items import ContextPrefix, InteractionItem, Message, ModelFailure, ToolCall, ToolResult, UserToolCall
 from ..items import UserInteractionBoundary
 from ..media import split_leading_references
 from ..model import ModelError
@@ -275,13 +275,19 @@ def _clip(text: str) -> str:
 def read_items(view: Sequence[InteractionItem], start: int, limit: int) -> dict:
     """Render items start..start+limit-1 of a read-only log view as plain text."""
     calls = [item for item in view[:start] if isinstance(item, ToolCall)]
+    user_calls = [item for item in view[:start] if isinstance(item, UserToolCall)]
+    display_ids = ToolCallDisplayIds()
+    display_ids.seed(view[:start])
+    renderer = InteractionItemRenderer(color=False, display_ids=display_ids)
     entries = []
     for index in range(start, min(len(view), start + limit)):
         item = view[index]
-        text = "\n".join(display.text for display in render_interaction_items(
-            (item,), source_calls=calls, color=False))
+        text = "\n".join(display.text for display in renderer.render_items(
+            (item,), source_calls=calls, source_user_calls=user_calls))
         if isinstance(item, ToolCall):
             calls.append(item)
+        elif isinstance(item, UserToolCall):
+            user_calls.append(item)
         entries.append({"index": index, "type": type(item).__name__, "text": _clip(text)})
     end = start + len(entries)
     return {"revision": len(view), "start": start, "next": end,

@@ -426,6 +426,14 @@ def add_catalog_arguments(parser, *, suppress_extra_sample_params=False):
             "may include endpoint and request configuration"
         ),
     )
+    parser.add_argument(
+        "--debug-raw-tool-call-ids",
+        action="store_true",
+        help=(
+            "show raw provider/internal tool call IDs instead of monotonic #1, #2, ... "
+            "in display output"
+        ),
+    )
     parser.add_argument("--extra-sample-params", type=_extra_sample_params_argument,
                         default=argparse.SUPPRESS if suppress_extra_sample_params else None,
                         help=("JSON object of model-specific request-body extensions, "

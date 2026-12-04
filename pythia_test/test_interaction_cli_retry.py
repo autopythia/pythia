@@ -183,7 +183,7 @@ class CancelInputTests(unittest.TestCase):
         # Its record shows at once, and waits for the next safe point to be logged.
         shown = _notices(state)
         self.assertEqual(len(shown), 2)
-        self.assertTrue(shown[0].startswith("[user-tool-call] cancel (user_"), shown)
+        self.assertEqual(shown[0], "[user-tool-call] cancel (#1)")
         self.assertTrue(shown[1].endswith("[ok]\nStopped the automatic retries."), shown)
         [entry] = state.pending
         self.assertIsInstance(entry, cli._RecordEntry)

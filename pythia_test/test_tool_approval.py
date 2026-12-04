@@ -316,7 +316,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         task = await self.approval(host, state)
         self.assertEqual(state.phase, "auto-approval: record")
         self.assertEqual(_texts(state.displays)[-1],
-                         "[cli] Approve tool call 'record' (r1)? /yes or /no [reason]. Without "
+                         "[cli] Approve tool call 'record' (#1)? /yes or /no [reason]. Without "
                          "an answer, it's approved in 45s; /hold keeps it waiting.")
         self.clock.advance(44.9)
         await self.settle()
@@ -380,7 +380,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         state, host = self.session(_UI_OPTION, _AUTO_OPTION, "45", ui=ui)
         task = await self.approval(host, state, _SCREENSHOT)
         self.assertEqual(_texts(state.displays)[-1],
-                         "[cli] Approve tool call 'ui' (u1)? /yes or /no [reason]. Without an "
+                         "[cli] Approve tool call 'ui' (#1)? /yes or /no [reason]. Without an "
                          "answer, it's approved in 45s; /hold keeps it waiting. After approval, "
                          "it waits 5s before it runs, so that you can bring another window to "
                          "the front.")
@@ -412,7 +412,7 @@ class HostTests(unittest.IsolatedAsyncioTestCase):
         task = await self.approval(host, state)
         self.assertEqual(state.phase, "approval: record")
         self.assertEqual(_texts(state.displays)[-1],
-                         "[cli] Approve tool call 'record' (r1)? /yes or /no [reason].")
+                         "[cli] Approve tool call 'record' (#1)? /yes or /no [reason].")
         self.clock.advance(1000)
         await self.settle()
         self.assertFalse(task.done())

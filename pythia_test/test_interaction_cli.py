@@ -963,7 +963,7 @@ class CLIControllerTests(_ControllerTestCase):
 
         def frame(terminal, editor, status):
             nonlocal step
-            first_result = "[tool-ret]  record (one)"
+            first_result = "[tool-ret]  record (#1)"
             if step == 0 and status.startswith("approval:") and not any(
                     item.text.startswith(first_result) for item in terminal.items):
                 terminal.submit("/n not safe")
@@ -991,7 +991,7 @@ class CLIControllerTests(_ControllerTestCase):
             [ToolResult("one", "Tool call not approved: not safe", success=False),
              ToolResult("two", "ran")],
         )
-        self.assertIn("[cli] Approve tool call 'record' (one)? /yes or /no [reason].",
+        self.assertIn("[cli] Approve tool call 'record' (#1)? /yes or /no [reason].",
                       [item.text for item in terminal.items])
         self.assertTrue(any("approve with /yes or /no" in status
                             for _editor, status, _prompt in terminal.frames))
@@ -1031,7 +1031,7 @@ class CLIControllerTests(_ControllerTestCase):
         self.assertEqual(executed, ["update_plan", "record"])
         prompts = [item.text for item in terminal.items
                    if item.text.startswith("[cli] Approve tool call")]
-        self.assertEqual(prompts, ["[cli] Approve tool call 'record' (one)? /yes or /no [reason]."])
+        self.assertEqual(prompts, ["[cli] Approve tool call 'record' (#2)? /yes or /no [reason]."])
         self.assertIn("[cli] Tool-call approval is enabled; answer /yes or /no [reason] for each "
                       "tool call but update_plan's (exec).", [item.text for item in terminal.items])
 
@@ -1061,9 +1061,44 @@ class CLIControllerTests(_ControllerTestCase):
         ), 0)
         texts = [item.text for item in terminal.items]
         # Shown on the call, then again on its result (as updated).
-        self.assertIn("[tool-call] update_plan (plan)\n[plan] Proposed plan\n[plan] [ ] Pick", texts)
-        self.assertIn("[tool-ret]  update_plan (plan) [ok]\n[plan] Updated plan\n[plan] [ ] Pick",
+        self.assertIn("[tool-call] update_plan (#1)\n[plan] Proposed plan\n[plan] [ ] Pick", texts)
+        self.assertIn("[tool-ret]  update_plan (#1) [ok]\n[plan] Updated plan\n[plan] [ ] Pick",
                       texts)
+
+    async def test_debug_raw_tool_call_ids_shows_raw_ids_while_default_numbers_monotonically(self):
+        environment = Environment((Tool(
+            ToolSpec("record", "", {}),
+            lambda arguments, *, timeout_seconds=None: ToolOutcome("ok"),
+        ),))
+        call = ToolCall("record", "call_raw_xyz", "{}")
+        model = _Model(self.path, ModelSample(items=(call,)), _answer("done"))
+        step = 0
+        def frame(terminal, editor, status):
+            nonlocal step
+            if step == 0 and status.startswith("approval:"):
+                terminal.submit("/yes")
+                step = 1
+            elif step == 1 and status == "idle" and any(
+                    item.text == "[assistant] done" for item in terminal.items):
+                terminal.key("c-d")
+                step = 2
+        terminal = _Terminal(frame)
+        self.assertEqual(await self._run(
+            model, terminal,
+            ["--prompt", "go", "--require-tool-approval", "--debug-raw-tool-call-ids"],
+            environment,
+        ), 0)
+        texts = [item.text for item in terminal.items]
+        self.assertIn("[tool-call] record (call_raw_xyz)", texts)
+        self.assertIn("[cli] Approve tool call 'record' (call_raw_xyz)? /yes or /no [reason].", texts)
+        self.assertIn("[tool-ret]  record (call_raw_xyz) [ok]\nok", texts)
+        # Raw call IDs in saved context and model input remain untouched.
+        saved_calls = [i for i in load_interaction_save(self.path) if isinstance(i, ToolCall)]
+        self.assertEqual([c.call_id for c in saved_calls], ["call_raw_xyz"])
+        self.assertEqual(
+            [i.call_id for i in model.calls[1][0].model_items() if isinstance(i, ToolCall)],
+            ["call_raw_xyz"],
+        )
 
     async def test_stop_while_awaiting_approval_does_not_execute_the_call(self):
         def record(arguments, *, timeout_seconds=None):
@@ -1557,11 +1592,11 @@ class CLIControllerTests(_ControllerTestCase):
         # when the turn took it, after the batch's results, the /steer! record
         # and then the steer's [user] message, as in the log.
         order = [at("[user (steer)] Also check the tests."), at("[tool-ret]"),
-                 at(f"[user-tool-call] steer ({call.call.call_id})"), at("[user-tool-ret]"),
+                 at("[user-tool-call] steer (#3)"), at("[user-tool-ret]"),
                  at("[user] Also check the tests.")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(texts.count("[user] Also check the tests."), 1)
-        self.assertEqual(texts.count(f"[user-tool-call] steer ({call.call.call_id})"), 1)
+        self.assertEqual(texts.count("[user-tool-call] steer (#3)"), 1)
 
     async def test_quit_drains_sample_without_executing_returned_tools(self):
         entered, release = threading.Event(), threading.Event()
@@ -1642,7 +1677,7 @@ class CLIControllerTests(_ControllerTestCase):
         order = [texts.index("[user (steer)] first addition"),
                  texts.index("[user (steer)] more context"),
                  texts.index("[assistant] first done"),
-                 texts.index(f"[user-tool-call] steer ({call.call.call_id})"),
+                 texts.index("[user-tool-call] steer (#1)"),
                  texts.index("[user] first addition"), texts.index("[user] more context")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(texts.count("[user] more context"), 1)

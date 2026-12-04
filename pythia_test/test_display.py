@@ -415,14 +415,14 @@ class InteractionItemRendererTests(unittest.TestCase):
             ),
             (
                 DisplayItem(
-                    "[tool-call] exec_command (exec-1)\n"
+                    "[tool-call] exec_command (#1)\n"
                     "git status --short"
                 ),
                 DisplayItem(
-                    "[tool-call] write_stdin (stdin-1)\n"
+                    "[tool-call] write_stdin (#2)\n"
                     "session_id=7 chars='x\\n'"
                 ),
-                DisplayItem("[tool-call] lookup (lookup-1)"),
+                DisplayItem("[tool-call] lookup (#3)"),
             ),
         )
 
@@ -436,9 +436,9 @@ class InteractionItemRendererTests(unittest.TestCase):
         self.assertEqual(
             renderer.render_items((generic_call, malformed_call)),
             (
-                DisplayItem("[tool-call] lookup (lookup-1)"),
+                DisplayItem("[tool-call] lookup (#1)"),
                 DisplayItem('{"a":1,"b":2}'),
-                DisplayItem("[tool-call] lookup (lookup-2)"),
+                DisplayItem("[tool-call] lookup (#2)"),
                 DisplayItem('{"broken"'),
             ),
         )
@@ -462,7 +462,7 @@ class InteractionItemRendererTests(unittest.TestCase):
             result.display_items(source_calls=(exec_call,)),
             (
                 DisplayItem(
-                    "[tool-ret]  exec_command (exec-1) [ok]\n"
+                    "[tool-ret]  exec_command (#1) [ok]\n"
                     "Process exited with code 0\n"
                     "Output:\n"
                     "hello"
@@ -512,9 +512,9 @@ class InteractionItemRendererTests(unittest.TestCase):
         self.assertEqual(
             rendered,
             (
-                DisplayItem("[tool-call] lookup (call-1)"),
+                DisplayItem("[tool-call] lookup (#1)"),
                 DisplayItem(
-                    "[tool-ret]  lookup (call-1) [error]\nnot found"
+                    "[tool-ret]  lookup (#1) [error]\nnot found"
                 ),
             ),
         )
@@ -556,7 +556,7 @@ class InteractionItemRendererTests(unittest.TestCase):
             success.display_items(source_calls=(call,)),
             (
                 DisplayItem(
-                    "[tool-ret]  update_plan (plan-1) [ok]\n"
+                    "[tool-ret]  update_plan (#1) [ok]\n"
                     "[plan] Updated plan\n"
                     "[plan] note: Use a clear sequence.\n"
                     "[plan] [x] Inspect\n"
@@ -569,7 +569,7 @@ class InteractionItemRendererTests(unittest.TestCase):
             failure.display_items(source_calls=(call,)),
             (
                 DisplayItem(
-                    "[tool-ret]  update_plan (plan-1) [error]\n"
+                    "[tool-ret]  update_plan (#1) [error]\n"
                     "observer failed"
                 ),
             ),
@@ -597,7 +597,7 @@ class InteractionItemRendererTests(unittest.TestCase):
         self.assertEqual(
             rendered,
             (
-                DisplayItem("[tool-call] apply_patch (patch-1)"),
+                DisplayItem("[tool-call] apply_patch (#1)"),
                 DisplayItem(patch, is_diff=True),
             ),
         )
@@ -619,7 +619,7 @@ class InteractionItemRendererTests(unittest.TestCase):
         self.assertEqual(
             tuple(item.text for item in uncolored),
             (
-                "[tool-call] apply_patch (patch-1)",
+                "[tool-call] apply_patch (#1)",
                 patch,
             ),
         )
@@ -646,14 +646,14 @@ class InteractionItemRendererTests(unittest.TestCase):
         yielded = ToolCall("icron", "c3", json.dumps({"action": "yield", "note": "Waiting."}))
         rendered = render_interaction_items((schedule, execute, yielded), color=False)
         self.assertEqual([(item.label, item.text) for item in rendered], [
-            ("tool-call", "[tool-call] icron (c1)\n"
+            ("tool-call", "[tool-call] icron (#1)\n"
                           "icron.schedule(message='Check CI run 123.', after=600)"),
-            ("tool-call", "[tool-call] icron (c2)\nicron.exec(wait=30)"),
+            ("tool-call", "[tool-call] icron (#2)\nicron.exec(wait=30)"),
             (None, "import subprocess\nprint(1)"),  # the code, whole, as a literal block
-            ("tool-call", "[tool-call] icron (c3)\nicron.yield_(note='Waiting.')")])
+            ("tool-call", "[tool-call] icron (#3)\nicron.yield_(note='Waiting.')")])
         # A call that isn't an object shows as other tools' calls do.
         self.assertEqual(render_interaction_items((ToolCall("icron", "c4", "[1]"),))[0].text,
-                         "[tool-call] icron (c4)")
+                         "[tool-call] icron (#1)")
 
     def test_an_icron_calls_text_field_shows_whole_under_its_name(self):
         written = ToolCall("icron", "w", json.dumps({"code": "wiki.write('Index', text)",
@@ -662,10 +662,10 @@ class InteractionItemRendererTests(unittest.TestCase):
         rendered = render_interaction_items((written, blank), color=False)
         # The text field, which code sees as text, whole, under a line that names it.
         self.assertEqual([(item.label, item.text) for item in rendered], [
-            ("tool-call", "[tool-call] icron (w)\nicron.exec()"),
+            ("tool-call", "[tool-call] icron (#1)\nicron.exec()"),
             (None, "wiki.write('Index', text)"),
             (None, "text:\n# Home\nSee [[Pythia]]."),
-            ("tool-call", "[tool-call] icron (b)\nicron.exec()"),
+            ("tool-call", "[tool-call] icron (#2)\nicron.exec()"),
             (None, "print(len(text))"),
             (None, "text: (blank)")])
 
@@ -674,28 +674,28 @@ class InteractionItemRendererTests(unittest.TestCase):
             rendered = render_interaction_items((ToolCall("icron", "c", json.dumps(arguments)),),
                                                 color=False)
             return [item.text for item in rendered]
-        schedule = ["[tool-call] icron (c)\nicron.schedule(message='Check CI run 123.', "
+        schedule = ["[tool-call] icron (#1)\nicron.schedule(message='Check CI run 123.', "
                     "after=600)"]
         for arguments in ({"action": "schedule", "message": "Check CI run 123.", "after": 600},
                           {"call": "schedule('Check CI run 123.', after=600)"},
                           {"call": "icron.schedule(message='Check CI run 123.', after=10*60)"}):
             with self.subTest(arguments=arguments):
                 self.assertEqual(shown(arguments), schedule)
-        execute = ["[tool-call] icron (c)\nicron.exec()", "print(1)"]
+        execute = ["[tool-call] icron (#1)\nicron.exec()", "print(1)"]
         for arguments in ({"action": "exec", "code": "print(1)\n"}, {"code": "print(1)"},
                           {"call": "exec()", "code": "print(1)"}, {"call": "exec('print(1)')"}):
             with self.subTest(arguments=arguments):
                 self.assertEqual(shown(arguments), execute)
-        yielded = ["[tool-call] icron (c)\nicron.yield_(note='Waiting.')"]
+        yielded = ["[tool-call] icron (#1)\nicron.yield_(note='Waiting.')"]
         for arguments in ({"action": "yield", "note": "Waiting."}, {"call": "yield('Waiting.')"},
                           {"call": "yield(note='Waiting.')"}, {"call": "yield_('Waiting.')"}):
             with self.subTest(arguments=arguments):
                 self.assertEqual(shown(arguments), yielded)
         # A call that icron refuses shows as written, with its code.
         self.assertEqual(shown({"call": "shedule('Hi.', after=600)"}),
-                         ["[tool-call] icron (c)\nicron.shedule('Hi.', after=600)"])
+                         ["[tool-call] icron (#1)\nicron.shedule('Hi.', after=600)"])
         self.assertEqual(shown({"call": "jobs()", "code": "print(1)"}),
-                         ["[tool-call] icron (c)\nicron.jobs()", "print(1)"])
+                         ["[tool-call] icron (#1)\nicron.jobs()", "print(1)"])
 
     def test_git_diff_output_color_requires_git_diff_command(self):
         diff = "\n".join(
@@ -730,7 +730,7 @@ class InteractionItemRendererTests(unittest.TestCase):
         )
 
         expected_text = (
-            "[tool-ret]  exec_command (git-1) [ok]\n"
+            "[tool-ret]  exec_command (#1) [ok]\n"
             "diff --git a/example.txt b/example.txt\n"
             "--- a/example.txt\n"
             "+++ b/example.txt\n"
@@ -749,7 +749,7 @@ class InteractionItemRendererTests(unittest.TestCase):
             "\n".join(
                 (
                     f"   {ANSI_BRIGHT_BLACK}⌜{ANSI_RESET}[tool-ret]  "
-                    "exec_command (git-1) [ok]",
+                    "exec_command (#1) [ok]",
                     "    diff --git a/example.txt b/example.txt",
                     "    --- a/example.txt",
                     "    +++ b/example.txt",
@@ -764,7 +764,7 @@ class InteractionItemRendererTests(unittest.TestCase):
             cat_result,
             (
                 DisplayItem(
-                    "[tool-ret]  exec_command (cat-1) [ok]\n"
+                    "[tool-ret]  exec_command (#1) [ok]\n"
                     f"{diff}"
                 ),
             ),
@@ -788,7 +788,7 @@ class ToolCallArgumentDisplayTests(unittest.TestCase):
             with self.subTest(chars=chars):
                 self.assertEqual(
                     self.shown("write_stdin", {"session_id": 3, "chars": chars}),
-                    f"[tool-call] write_stdin (c1)\nsession_id=3 chars={shown}",
+                    f"[tool-call] write_stdin (#1)\nsession_id=3 chars={shown}",
                 )
 
     def test_long_input_is_cut_with_its_size_unless_it_awaits_approval(self):
@@ -800,7 +800,7 @@ class ToolCallArgumentDisplayTests(unittest.TestCase):
         self.assertEqual(
             self.shown("write_stdin", {"session_id": 3, "chars": chars},
                        awaits_approval=lambda name: True),
-            f"[tool-call] write_stdin (c1)\nsession_id=3 chars={chars!r}",
+            f"[tool-call] write_stdin (#1)\nsession_id=3 chars={chars!r}",
         )
 
     def test_exec_command_shows_a_workdir_or_login_that_isnt_the_default(self):
@@ -818,32 +818,32 @@ class ToolCallArgumentDisplayTests(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.assertEqual(
                     self.shown("exec_command", {"cmd": "ls", **arguments}, cwd=cwd),
-                    f"[tool-call] exec_command (c1){label}\nls",
+                    f"[tool-call] exec_command (#1){label}\nls",
                 )
         # Without the session's directory, no workdir shows; a login still does.
         self.assertEqual(
             self.shown("exec_command", {"cmd": "ls", "workdir": "/srv", "login": False}),
-            "[tool-call] exec_command (c1) login=False\nls",
+            "[tool-call] exec_command (#1) login=False\nls",
         )
 
     def test_update_plan_shows_its_plan_while_it_awaits_approval(self):
         plan = {"explanation": "Next.", "plan": [{"step": "Pick", "status": "pending"}]}
-        self.assertEqual(self.shown("update_plan", plan), "[tool-call] update_plan (c1)")
+        self.assertEqual(self.shown("update_plan", plan), "[tool-call] update_plan (#1)")
         self.assertEqual(
             self.shown("update_plan", plan, awaits_approval=lambda name: name == "update_plan"),
-            "[tool-call] update_plan (c1)\n[plan] Proposed plan\n[plan] note: Next.\n"
+            "[tool-call] update_plan (#1)\n[plan] Proposed plan\n[plan] note: Next.\n"
             "[plan] [ ] Pick",
         )
         self.assertEqual(
             self.shown("update_plan", plan, awaits_approval=lambda name: name != "update_plan"),
-            "[tool-call] update_plan (c1)",
+            "[tool-call] update_plan (#1)",
         )
 
     def test_a_users_own_call_never_awaits_approval(self):
         self.assertEqual(
             self.shown("update_plan", {"plan": [{"step": "Pick", "status": "pending"}]},
                        user=True, awaits_approval=lambda name: True),
-            "[user-tool-call] update_plan (c1)",
+            "[user-tool-call] update_plan (#1)",
         )
 
     def test_options_are_checked(self):
@@ -851,6 +851,78 @@ class ToolCallArgumentDisplayTests(unittest.TestCase):
             InteractionItemRenderer(cwd=1)
         with self.assertRaises(TypeError):
             InteractionItemRenderer(awaits_approval=True)
+        with self.assertRaises(TypeError):
+            InteractionItemRenderer(show_raw_tool_call_ids="yes")
+        with self.assertRaises(TypeError):
+            InteractionItemRenderer(display_ids=object())
+
+
+class ToolCallDisplayIdsTests(unittest.TestCase):
+    def test_shared_monotonic_ids_compaction_reuse_seed_and_raw_mode(self):
+        from pythia.interaction import (
+            ContextPrefix,
+            ModelToolCall,
+            ModelToolResult,
+            ToolCallDisplayIds,
+            UserToolCall,
+            UserToolResult,
+        )
+
+        call1 = ToolCall("lookup", "raw-1", "{}")
+        res1 = ToolResult("raw-1", "r1")
+        user1 = UserToolCall(ToolCall("config", "raw-1", "{}"))
+        user_res1 = UserToolResult(ToolResult("raw-1", "u1"))
+        model1 = ModelToolCall("google_search", "raw-1", '{"query":"hi"}', api="gemini-interactions")
+        model_res1 = ModelToolResult("raw-1", "m1", True, "google_search", "gemini-interactions")
+        # Kept compaction prefix contains call1/res1; must not double-count.
+        prefix = ContextPrefix((call1, res1))
+        # Post-compaction tool call reuses raw-1; must get #4 and its result must resolve to #4.
+        call2 = ToolCall("lookup", "raw-1", "{}")
+        res2 = ToolResult("raw-1", "r2")
+
+        items = (call1, res1, user1, user_res1, model1, model_res1, prefix, call2, res2)
+
+        # Default: shared monotonic #1..#4 across all three kinds and across compaction.
+        shown = [item.text for item in render_interaction_items(items, color=False)]
+        self.assertIn("[tool-call] lookup (#1)", shown)
+        self.assertIn("[tool-ret]  lookup (#1) [ok]\nr1", shown)
+        self.assertIn("[user-tool-call] config (#2)", shown)
+        self.assertIn("[user-tool-ret]  config (#2) [ok]\nu1", shown)
+        self.assertIn("[model-tool-call] google_search (#3)\nquery: hi", shown)
+        self.assertIn("[model-tool-ret]  google_search (#3) [ok]\nm1", shown)
+        self.assertIn("[tool-call] lookup (#4)", shown)
+        self.assertIn("[tool-ret]  lookup (#4) [ok]\nr2", shown)
+        # Raw call IDs on the items themselves are untouched.
+        self.assertEqual((call1.call_id, call2.call_id, user1.call.call_id, model1.call_id),
+                         ("raw-1", "raw-1", "raw-1", "raw-1"))
+
+        # show_raw_tool_call_ids=True renders raw source IDs only.
+        raw_shown = [
+            item.text
+            for item in render_interaction_items(items, color=False, show_raw_tool_call_ids=True)
+        ]
+        self.assertIn("[tool-call] lookup (raw-1)", raw_shown)
+        self.assertIn("[user-tool-call] config (raw-1)", raw_shown)
+        self.assertIn("[model-tool-call] google_search (raw-1)\nquery: hi", raw_shown)
+        self.assertFalse(any("(#" in text for text in raw_shown))
+
+        # Seeding (as on /reboot) advances across top-level calls while skipping ContextPrefix.
+        ids = ToolCallDisplayIds()
+        ids.seed(items)
+        renderer = InteractionItemRenderer(color=False, display_ids=ids)
+        self.assertEqual(renderer.display_call_id("tool", "raw-1"), "#4")
+        call3 = ToolCall("lookup", "raw-next", "{}")
+        res3 = ToolResult("raw-next", "r3")
+        next_call = renderer.render_items((call3,))
+        self.assertEqual(next_call[0].text, "[tool-call] lookup (#5)")
+        self.assertEqual(renderer.display_call_id("tool", "raw-next"), "#5")
+        next_res = renderer.render_items((res3,), source_calls=(call3,))
+        self.assertEqual(next_res[0].text, "[tool-ret]  lookup (#5) [ok]\nr3")
+
+        raw_renderer = InteractionItemRenderer(
+            color=False, show_raw_tool_call_ids=True, display_ids=ids,
+        )
+        self.assertEqual(raw_renderer.display_call_id("tool", "raw-next"), "raw-next")
 
 
 if __name__ == "__main__":

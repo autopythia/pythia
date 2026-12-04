@@ -634,8 +634,8 @@ class CompactionDisplayAndNodeTests(unittest.TestCase):
 
         rendered = InteractionItemRenderer(color=False).render_items((call, res, msg))
         joined = "\n".join(item.text for item in rendered)
-        self.assertIn("[model-tool-call] google_search (c1)\nqueries: q1; q2", joined)
-        self.assertIn("[model-tool-ret]  google_search (c1) [ok]", joined)
+        self.assertIn("[model-tool-call] google_search (#1)\nqueries: q1; q2", joined)
+        self.assertIn("[model-tool-ret]  google_search (#1) [ok]", joined)
         self.assertIn("Sources:\n[1] example.com <https://example.com/1>\n[2] bad.test <javascript:alert(1)>", joined)
         self.assertNotIn("SECRET", joined)
         self.assertNotIn("<style>", joined)
