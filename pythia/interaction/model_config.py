@@ -597,6 +597,7 @@ def model_from_binding(
     *,
     api_key: Optional[str] = None,
     api_key_file: Optional[Union[str, Path]] = None,
+    stream: Optional[bool] = None,
     request_timeout_seconds: Optional[float] = None,
     max_output_tokens: Optional[int] = None,
     opener: Optional[Callable[..., Any]] = None,
@@ -606,6 +607,8 @@ def model_from_binding(
     """Construct an HTTP interaction ``Model`` uniformly from a ``ModelBinding``."""
     if not isinstance(binding, ModelBinding):
         raise TypeError("binding must be ModelBinding")
+    if stream is not None and not isinstance(stream, bool):
+        raise TypeError("stream must be a bool or None")
     if api_key is not None and api_key_file is not None:
         raise ModelConfigurationError("pass at most one of api_key and api_key_file")
     timeout = resolve_request_timeout_seconds(binding, request_timeout_seconds)
@@ -615,11 +618,14 @@ def model_from_binding(
             binding=binding,
             api_key=api_key,
             api_key_file=api_key_file,
+            stream=True if stream is None else stream,
             request_timeout_seconds=timeout,
             opener=opener,
             retry_sleep=retry_sleep,
         )
     if api == "codex":
+        if stream is False:
+            raise ModelConfigurationError("Codex Responses requires stream=True")
         auth = None
         if binding.endpoint.auth == "supplied":
             token = _binding_api_key(binding, api_key=api_key, api_key_file=api_key_file)
@@ -637,6 +643,8 @@ def model_from_binding(
             retry_sleep=retry_sleep,
         )
     if api == "chat-completions":
+        if stream is True:
+            raise ModelConfigurationError("Chat Completions does not support streaming")
         return ChatCompletionsModel(
             binding=binding,
             api_key=api_key,
@@ -646,6 +654,8 @@ def model_from_binding(
             retry_sleep=retry_sleep,
         )
     if api == "messages":
+        if stream is True:
+            raise ModelConfigurationError("Messages adapter does not support streaming")
         token = _binding_api_key(binding, api_key=api_key, api_key_file=api_key_file)
         caching = binding.endpoint.prefix_caching
         endpoint = MessagesEndpoint(
@@ -661,6 +671,8 @@ def model_from_binding(
         )
         return MessagesModel(endpoint, opener=opener, retry_sleep=retry_sleep)
     if api == "gemini-interactions":
+        if stream is True:
+            raise ModelConfigurationError("Gemini Interactions adapter does not support streaming")
         from .gemini_interactions import GeminiGoogleSearch
         from .gemini_interactions import GeminiInteractionsEndpoint
         from .gemini_interactions import GeminiInteractionsModel
@@ -682,6 +694,8 @@ def model_from_binding(
             endpoint, opener=opener, auth_opener=auth_opener, retry_sleep=retry_sleep,
         )
     if api == "gemini-legacy":
+        if stream is True:
+            raise ModelConfigurationError("Gemini Legacy adapter does not support streaming")
         from .gemini_legacy import GeminiLegacyEndpoint
         from .gemini_legacy import GeminiLegacyModel
         token = _binding_api_key(binding, api_key=api_key, api_key_file=api_key_file)

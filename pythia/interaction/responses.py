@@ -1441,6 +1441,119 @@ def _collect_sample(
     )
 
 
+def _collect_json_sample(
+    response: Any,
+    *,
+    provider_state: _ProviderState,
+    captured_turn_state: Optional[str],
+    provider: str = "responses",
+    model: str = "unknown",
+    auth_source: str = "static",
+    attempt_count: int = 1,
+    recovery: Tuple[str, ...] = (),
+    response_headers: Any = None,
+    forbidden_values: Tuple[str, ...] = (),
+    timeout_seconds: Optional[float] = None,
+) -> ModelSample:
+    del timeout_seconds
+    trace = _StreamTrace(forbidden_values=forbidden_values)
+    output_items: List[Tuple[Optional[int], InteractionItem]] = []
+
+    def failure(
+        message: str,
+        *,
+        category: str,
+        exception_message: Optional[str] = None,
+    ) -> ModelResponseError:
+        return _stream_failure(
+            message,
+            exception_message=exception_message,
+            category=category,
+            trace=trace,
+            output_items=output_items,
+            provider=provider,
+            model=model,
+            auth_source=auth_source,
+            attempt_count=attempt_count,
+            recovery=recovery,
+            headers=response_headers,
+        )
+
+    raw = response.read()
+    if not isinstance(raw, (bytes, bytearray)):
+        raise failure("Responses body must be bytes", category="invalid_response")
+    try:
+        text = bytes(raw).decode("utf-8", errors="replace")
+        payload = loads_json(text)
+    except ValueError as exc:
+        raise failure(
+            "Responses returned invalid JSON",
+            category="invalid_response",
+            exception_message=f"Responses returned invalid JSON: {exc}",
+        ) from exc
+    if not isinstance(payload, Mapping):
+        raise failure("Responses JSON body must be an object", category="invalid_response")
+
+    status = payload.get("status")
+    if status == "failed" or isinstance(payload.get("error"), Mapping):
+        trace.observe({"type": "response.failed", "response": payload})
+        raise failure("Responses reported a failed response", category="response_failed")
+
+    raw_output = payload.get("output")
+    refused = False
+    if isinstance(raw_output, Sequence) and not isinstance(raw_output, (str, bytes, bytearray)):
+        for index, raw_item in enumerate(raw_output):
+            try:
+                decoded = _decode_output_item(raw_item)
+            except ModelResponseError as exc:
+                raise failure(
+                    "Responses contained an invalid output item",
+                    exception_message=str(exc),
+                    category="invalid_output_item",
+                ) from exc
+            output_items.append((index, decoded))
+            refused = refused or _has_refusal_part(raw_item)
+    elif raw_output is not None:
+        raise failure("Responses output must be a list", category="invalid_response")
+
+    if status == "incomplete":
+        trace.observe({"type": "response.incomplete", "response": payload})
+        raise failure("Responses reported an incomplete response", category="response_incomplete")
+
+    if status is not None and status != "completed":
+        trace.observe({"type": "response.completed", "response": payload})
+        raise failure(
+            f"Responses returned unexpected status {quoted(status)}",
+            category="invalid_response",
+        )
+
+    trace.observe({"type": "response.completed", "response": payload})
+    usage = _decode_usage(payload)
+    if not output_items:
+        raise failure("Responses result contains no output items", category="empty_response")
+
+    items = _ordered_output_items(output_items)
+    stop_reason = (
+        "tool_use"
+        if any(isinstance(item, ToolCall) for item in items)
+        else "refusal" if refused else "end_turn"
+    )
+    return ModelSample(
+        items=items,
+        stop_reason=stop_reason,
+        usage=usage,
+        provider_session_id=(
+            provider_state.session_id
+            if provider_state.persist_session_id
+            else None
+        ),
+        provider_turn_id=provider_state.turn_id,
+        provider_turn_state=captured_turn_state,
+        request_attempts=attempt_count,
+        recovery=recovery,
+    )
+
+
 def _collect_remote_compaction_v2(
     response: Iterable[Any],
     *,
@@ -1837,6 +1950,7 @@ class _ResponsesModelBase:
         *,
         auth: Optional[CodexAuth],
         credential_source_override: Optional[Any] = None,
+        stream: bool = True,
         request_timeout_seconds: Optional[float],
         opener: Optional[Callable[..., Any]],
         auth_opener: Optional[Callable[..., Any]],
@@ -1844,6 +1958,8 @@ class _ResponsesModelBase:
         retry_sleep: Optional[Callable[[float], None]],
         binding: Optional[ModelBinding],
     ) -> None:
+        if not isinstance(stream, bool):
+            raise TypeError("stream must be a bool")
         if endpoint is not None:
             if not isinstance(endpoint, StreamingResponsesEndpoint):
                 raise TypeError(
@@ -1913,6 +2029,7 @@ class _ResponsesModelBase:
             raise TypeError("retry_sleep must be callable or None")
         self.endpoint = resolved_endpoint
         self.binding = resolved_endpoint.binding
+        self._stream = stream
         self._opener = opener or cancellable_urlopen
         self._auth_opener = auth_opener
         self._identifier_factory = identifier_factory or uuid.uuid4
@@ -2017,7 +2134,7 @@ class _ResponsesModelBase:
             )
         payload.update(
             store=False,
-            stream=True,
+            stream=self._stream,
             include=["reasoning.encrypted_content"],
         )
         reasoning: Dict[str, str] = {}
@@ -2067,7 +2184,7 @@ class _ResponsesModelBase:
         if auth is None and self.endpoint.bearer_token is not None:
             auth = CodexAuth(self.endpoint.bearer_token, self.endpoint.account_id)
         headers = {
-            "Accept": "text/event-stream",
+            "Accept": "text/event-stream" if self._stream else "application/json",
             "Content-Type": "application/json",
             "User-Agent": user_agent_for(self.binding.endpoint),
         }
@@ -2221,7 +2338,7 @@ class _ResponsesModelBase:
             call,
             payload,
             provider_state,
-            collector=_collect_sample,
+            collector=_collect_sample if self._stream else _collect_json_sample,
             timeout_seconds=_request_timeout_seconds(self.endpoint, sample_params),
             max_transient_retries=_transient_retries(sample_params),
         )
@@ -2610,6 +2727,7 @@ class ResponsesModel(_ResponsesModelBase):
         binding: Optional[ModelBinding] = None,
         api_key: Optional[str] = None,
         api_key_file: Optional[Union[str, Path]] = None,
+        stream: bool = True,
         request_timeout_seconds: Optional[float] = None,
         opener: Optional[Callable[..., Any]] = None,
         retry_sleep: Optional[Callable[[float], None]] = None,
@@ -2684,6 +2802,7 @@ class ResponsesModel(_ResponsesModelBase):
             endpoint,
             auth=auth,
             credential_source_override=credential_source_override,
+            stream=stream,
             request_timeout_seconds=request_timeout_seconds,
             opener=opener,
             auth_opener=None,

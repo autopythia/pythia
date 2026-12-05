@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -290,6 +291,122 @@ class ResponsesModelConfigurationTests(unittest.TestCase):
                     t.join(timeout=5.0)
                 self.assertEqual(errors, [])
                 self.assertEqual(results, [f"ok-{api}", f"ok-{api}"])
+
+
+    def test_nonstreaming_responses_decodes_json_and_errors(self):
+        from pythia.interaction import ModelResponseError, SampleParams, model_from_binding
+
+        class _FakeJSONResponse:
+            def __init__(self, payload, *, status=200, headers=None):
+                self._raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+                self.status = status
+                self.headers = headers or {"Content-Type": "application/json"}
+
+            def read(self, _n=-1):
+                return self._raw
+
+            def close(self):
+                pass
+
+        ok_body = {
+            "id": "resp_nonstream_1",
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "hello nonstream"}],
+                }
+            ],
+            "usage": {
+                "input_tokens": 12,
+                "output_tokens": 4,
+                "total_tokens": 16,
+                "input_tokens_details": {"cached_tokens": 8},
+            },
+        }
+        refusal_body = {
+            "id": "resp_nonstream_2",
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "refusal", "refusal": "Cannot comply."}],
+                }
+            ],
+            "usage": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+        }
+        tool_body = {
+            "id": "resp_nonstream_3",
+            "status": "completed",
+            "output": [
+                {
+                    "type": "function_call",
+                    "call_id": "call_ns_1",
+                    "name": "lookup",
+                    "arguments": '{"q":"hi"}',
+                }
+            ],
+            "usage": {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8},
+        }
+        incomplete_body = {
+            "id": "resp_nonstream_4",
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [],
+        }
+        failed_body = {
+            "id": "resp_nonstream_5",
+            "status": "failed",
+            "error": {"code": "server_error", "message": "boom"},
+            "output": [],
+        }
+        opener = _ScriptedOpener(
+            _FakeJSONResponse(ok_body),
+            _FakeJSONResponse(refusal_body),
+            _FakeJSONResponse(tool_body),
+            _FakeJSONResponse(incomplete_body),
+            _FakeJSONResponse(failed_body),
+            _FakeJSONResponse(b"not json"),
+        )
+        model = model_from_binding(_anonymous_binding(), stream=False, opener=opener)
+        sample = model.sample(
+            _context(),
+            sample_params=SampleParams(max_output_tokens=16384, temperature=0.7, top_p=0.95),
+        )
+        self.assertEqual(sample.last_assistant_text, "hello nonstream")
+        self.assertEqual(sample.stop_reason, "end_turn")
+        self.assertEqual(sample.usage.cached_input_tokens, 8)
+        payload = _request_payload(opener, 0)
+        self.assertIs(payload["stream"], False)
+        self.assertEqual(payload["max_output_tokens"], 16384)
+        self.assertEqual(payload["temperature"], 0.7)
+        self.assertEqual(payload["top_p"], 0.95)
+        self.assertEqual(_request_headers(opener, 0)["accept"], "application/json")
+
+        refusal = model.sample(_context())
+        self.assertEqual(refusal.stop_reason, "refusal")
+        self.assertEqual(refusal.last_assistant_text, "Cannot comply.")
+
+        tool_sample = model.sample(_context())
+        self.assertEqual(tool_sample.stop_reason, "tool_use")
+        self.assertEqual(tool_sample.tool_calls[0].call_id, "call_ns_1")
+
+        with self.assertRaisesRegex(ModelResponseError, "incomplete"):
+            model.sample(_context())
+        with self.assertRaisesRegex(ModelResponseError, "failed"):
+            model.sample(_context())
+        with self.assertRaisesRegex(ModelResponseError, "invalid JSON"):
+            model.sample(_context())
+
+        with self.assertRaises(TypeError):
+            ResponsesModel(binding=_anonymous_binding(), stream="no")
+        with self.assertRaisesRegex(ModelConfigurationError, "Codex Responses requires stream=True"):
+            model_from_binding(
+                BUILTIN_MODEL_CATALOG.bind("codex", "codex-gpt-6-luna", endpoint_auth="none"),
+                stream=False,
+            )
 
 
 if __name__ == "__main__":
