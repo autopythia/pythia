@@ -23,6 +23,7 @@ from pythia.interaction import ToolCall
 from pythia.interaction import create_apply_patch_tool
 from pythia.interaction import create_exec_command_tool
 from pythia.interaction.apply_patch import USAGE
+from pythia.interaction.apply_patch import _failure
 
 CHECKOUT = Path(__file__).resolve().parents[1]
 INSTALLER = CHECKOUT / "install.py"
@@ -151,12 +152,22 @@ class ApplyPatchCommandTests(unittest.TestCase):
             ("\n".join(("*** Begin Patch", "*** Update File: a.txt", "@@", "-a", "+changed",
                         "*** Update File: b.txt", "@@", "-missing", "+changed",
                         "*** End Patch")),
-             "apply_patch: unable to apply hunk while updating b.txt"),
+             "\n".join((
+                 "apply_patch: unable to apply hunk 1 of 1 to b.txt (patch lines 7–9): "
+                 "the line it expects isn't in the file. Read the file again, or check the path. "
+                 "The line, shown between backticks:",
+                 "  patch line 8 | `missing`",
+                 "No file was changed; send the corrected patch whole.",
+             ))),
             # One that starts with the command's name keeps it as its prefix.
-            ("*** Begin Patch\n*** End Patch\n", "apply_patch contains no file operations"),
-            # Another kind of error is named, as in the tool's failed result.
-            (update_c, "apply_patch: UnicodeDecodeError: 'utf-8' codec can't decode byte "
-                       "0xff in position 0: invalid start byte"),
+            ("*** Begin Patch\n*** End Patch\n",
+             "apply_patch contains no file operations\n"
+             "No file was changed; send the corrected patch whole."),
+            # Non-UTF-8 files report the file, byte, line and column cleanly.
+            (update_c,
+             "apply_patch: c.txt isn't UTF-8 text (byte 0xff at line 1, column 1); "
+             "apply_patch edits UTF-8 text only.\n"
+             "No file was changed; send the corrected patch whole."),
         )
         for patch, message in cases:
             with self.subTest(message=message):
@@ -164,6 +175,8 @@ class ApplyPatchCommandTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, b"")
                 self.assertEqual(result.stderr.decode(), message + "\n")
+        # Any unexpected non-ValueError exception is still named explicitly.
+        self.assertEqual(_failure(RuntimeError("boom")), "apply_patch: RuntimeError: boom")
         self.assertEqual(sorted(path.name for path in self.root.iterdir()),
                          ["a.txt", "b.txt", "c.txt"])
         self.assertEqual((self.root / "a.txt").read_bytes(), b"a\n")
