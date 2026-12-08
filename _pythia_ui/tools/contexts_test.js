@@ -459,6 +459,34 @@
       ["Failed(5, \"its body isn't a list of steps\")"]
     ],
     [
+      "expanding a truncated body fetches /full, handles failure, and replaces in place",
+      function () {
+        var it = shown();
+        opened(it, 4, true);
+        answer(it, "/f/body/4", null, body(4, "short\n\u2026").concat([
+          ["+", "Truncated", { line: 4, label: "Show all (+50 characters)" }]
+        ]));
+        it.view.send(["ShowFull", 4]);
+        answer(it, "/f/body/4/full", "500 Error", null);
+        var err = facts(it, "FullFailed");
+        it.view.send(["ShowFull", 4]);
+        answer(it, "/f/body/4/full", null, body(4, "full text").concat([
+          ["+", "FullLoaded", { line: 4 }]
+        ]));
+        return err.concat(facts(it, "FullFailed"), facts(it, "Body"), facts(it, "FullLoaded"), it.asked);
+      },
+      [
+        'FullFailed(4, "500 Error")',
+        'Body(4, 0, "full text", False)',
+        "FullLoaded(4)",
+        "/f/page",
+        "/f/run/4",
+        "/f/body/4",
+        "/f/body/4/full",
+        "/f/body/4/full"
+      ]
+    ],
+    [
       "a body with facts that the program refuses: the page and the entry say so",
       function () {
         var it = shown();

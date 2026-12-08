@@ -1713,9 +1713,19 @@ class ViewTests(WorkspaceTest):
         self.assertEqual(body(36), [(0, "Too many requests kind=ModelRateLimitError", False),
                                     (1, "provider=p status=429 attempts=2 event_types=a(2),b",
                                      False)])
-        self.assertEqual(body(47), [(0, "x" * pages.CUT, False),
-                                    (1, "… 36,000 more characters: the whole item is on its "
-                                     "line's page.", False)])
+        steps_47 = self.steps("lem/body/1/47")
+        self.assertEqual([(f["part"], f["text"], f["diff"]) for f in self.facts(steps_47, "Body")],
+                         [(0, "x" * pages.CUT + "\n…", False)])
+        self.assertEqual(self.facts(steps_47, "Truncated"),
+                         [{"line": 47, "label": "Show all (+36,000 characters)"}])
+        self.assertEqual(step_problems(json.loads(PROGRAM.read_text()), steps_47), [])
+        full_47 = self.steps("lem/body/1/47/full")
+        self.assertEqual([(f["part"], f["text"], f["diff"]) for f in self.facts(full_47, "Body")],
+                         [(0, LONG, False)])
+        self.assertEqual(self.facts(full_47, "Truncated"), [])
+        self.assertEqual(self.facts(full_47, "FullLoaded"), [{"line": 47}])
+        self.assertEqual(step_problems(json.loads(PROGRAM.read_text()), full_47), [])
+        self.assertEqual(self.get("lem/body/1/47/other").status, 404)
         self.assertEqual(body(18), [(0, "Fixed\\u202e it.\\u2028Next\\U000e0041 "
                                      "\U0001f469\u200d\U0001f4bb", False)])
         self.assertEqual(body(54), [(0, "Look at this.", False),
@@ -2096,8 +2106,54 @@ class GrowTests(unittest.TestCase):
 
         self.assertEqual(said(), [text])
         with mock.patch.object(view, "MESSAGE_CUT", 1000):
-            self.assertEqual(said(), [text[:1000] + "\n\n\u2026 4,999 more characters: the "
-                                      "whole item is on its line's page."])
+            steps = self.steps("lem/facts/c/1")
+            self.assertEqual(
+                [fields["text"] for _, rel, fields in steps
+                 if rel == "Message" and fields["text"].startswith("word")],
+                [text[:1000] + "\n\u2026"],
+            )
+            self.assertEqual(
+                [fields for _, rel, fields in steps if rel == "Truncated"],
+                [{"line": 8, "label": "Show all (+4,999 characters)"}],
+            )
+            self.assertEqual(step_problems(json.loads(PROGRAM.read_text()), steps), [])
+        full = self.steps("lem/body/1/8/full")
+        self.assertEqual(
+            [fields["text"] for _, rel, fields in full if rel == "Message"],
+            [text],
+        )
+        self.assertEqual(
+            [fields for _, rel, fields in full if rel == "FullLoaded"],
+            [{"line": 8}],
+        )
+        self.assertEqual(step_problems(json.loads(PROGRAM.read_text()), full), [])
+
+    def test_long_reasoning_expands_in_place(self):
+        long_reasoning = "R" * (pages.CUT + 5500)
+        self.append([
+            {"type": "reasoning", "content": long_reasoning, "summary": [],
+             "encrypted_content": "abc"},
+            sample(), SAMPLE_END,
+        ])
+        cut_steps = self.steps("lem/body/1/8")
+        self.assertEqual(
+            [(f["part"], f["text"], f["diff"]) for _, rel, f in cut_steps if rel == "Body"],
+            [(0, "R" * pages.CUT + "\n\u2026", False), (1, "encrypted content, 3 characters", False)],
+        )
+        self.assertEqual(
+            [f for _, rel, f in cut_steps if rel == "Truncated"],
+            [{"line": 8, "label": "Show all (+5,500 characters)"}],
+        )
+        self.assertEqual(step_problems(json.loads(PROGRAM.read_text()), cut_steps), [])
+
+        full_steps = self.steps("lem/body/1/8/full")
+        self.assertEqual(
+            [(f["part"], f["text"], f["diff"]) for _, rel, f in full_steps if rel == "Body"],
+            [(0, long_reasoning, False), (1, "encrypted content, 3 characters", False)],
+        )
+        self.assertEqual([f for _, rel, f in full_steps if rel == "Truncated"], [])
+        self.assertEqual([f for _, rel, f in full_steps if rel == "FullLoaded"], [{"line": 8}])
+        self.assertEqual(step_problems(json.loads(PROGRAM.read_text()), full_steps), [])
 
     def test_update_plan_shows_open_by_default_and_on_growth(self):
         plan = call("update_plan", "p1", {

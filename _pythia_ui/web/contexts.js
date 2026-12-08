@@ -194,6 +194,12 @@ var contexts = (function () {
       LoadAround: { url: o.around, field: "line", failed: null, wrong: "its rows aren't a list of steps" },
       LoadRun: { url: o.run, field: "run", failed: "RunFailed", wrong: "its items aren't a list of steps" },
       Load: { url: o.body, field: "line", failed: "Failed", wrong: "its body isn't a list of steps" },
+      LoadFull: {
+        url: typeof o.body === "string" ? o.body + "/full" : null,
+        field: "line",
+        failed: "FullFailed",
+        wrong: "its full body isn't a list of steps"
+      },
       LoadDiff: { url: o.diff, field: "id", failed: "DiffFailed", wrong: "its diff isn't a list of steps" }
     };
     // What's coming, and what failed, with its fact's fields, each by its

@@ -126,20 +126,26 @@ input RunLoaded(run: Int) key run
 input RunFailed(run: Int, why: Text) key run
 input Item(line: Int, run: Int, tone: Tone, label: Text, gist: Text, body: Bool) key line
 input Body(line: Int, part: Int, text: Text, diff: Bool) key line, part
+input Truncated(line: Int, label: Text) key line
+input FullLoaded(line: Int) key line
+input FullFailed(line: Int, why: Text) key line
 input Failed(line: Int, why: Text) key line
 input EarlierFailed(line: Int, why: Text) key line
 input LaterFailed(line: Int, why: Text) key line
 
 -- What the program asks the host for: the rows before a line, or after
 -- one, as either end of those that came comes near the screen (Near); a
--- run's items, and an item's body, when each is opened.
+-- run's items, an item's body when opened, and a truncated item's full
+-- content when expanded in place.
 effect LoadBefore(line: Int)
 effect LoadAfter(line: Int)
 effect LoadRun(run: Int)
 effect Load(line: Int)
-msg Earlier(line: Int), Later(line: Int), Fill(run: Int)
+effect LoadFull(line: Int)
+msg Earlier(line: Int), Later(line: Int), Fill(run: Int), ShowFull(line: Int)
 state Opened(run: Int) key run
 state Asked(line: Int) key line
+state FullAsked(line: Int) key line
 
 -- Whether every run is open, as the host says, from its bar (Opening); or
 -- folded, as when it doesn't say. Each run, and each item, still opens and
@@ -265,6 +271,8 @@ id TagRow(Text), TagFold(Text), TagName(Text), TagSize(Text), UntaggedRow, Untag
 id EditCell(Text, CtxId), Editor(CtxId), LabelField(CtxId), TagsField(CtxId), SaveRoot(CtxId), CancelRoot(CtxId)
 id Log, Before, After, TurnMark(Int), Said(Int), SaidText(Int), RunBox(Int), RunWait(Int)
 id Ent(Int), Part(Int, Int), Wait(Int), GapAfter(Int), GapBefore(Int)
+id Expand(Int), ExpandWait(Int), ExpandErr(Int), ExpandRetry(Int)
+id SaidExpand(Int), SaidExpandWait(Int), SaidExpandErr(Int), SaidExpandRetry(Int)
 id Side, Pins, NoPins, PinTurn(Int), PinRow(Int), TurnList, TurnRow(Int)
 
 Window(Top, title=t) :- Page(t, items, turnto, begin):
@@ -327,8 +335,12 @@ Window(Top, title=t) :- Page(t, items, turnto, begin):
       Entry(TurnMark(n), label=head, text="", mark=text(n), tone=Strong, to=turnto + text(n), order=start * 2 - 1) :- RowAt(start)
     for Message(l, n, tone, label, said, links):
       Entry(Said(l), label=label, text="", mark=text(l), tone=tone, to=items + text(l), order=l * 2, star=True, starred=s) :- StarOf(l, s):
-        Code(SaidText(l), text=said) :- not Formatted(l)
-        Prose(SaidText(l), text=said, links=links) :- Formatted(l)
+        Code(SaidText(l), text=said, order=0) :- not Formatted(l)
+        Prose(SaidText(l), text=said, links=links, order=0) :- Formatted(l)
+        Button(SaidExpand(l), text=more, on=ShowFull(l), order=1) :- Truncated(l, more), not FullLoaded(line=l), not FullAsked(line=l)
+        Label(SaidExpandWait(l), text="loading", tone=Dim, order=1) :- FullAsked(l), not FullLoaded(line=l), not FullFailed(line=l)
+        Label(SaidExpandErr(l), text="couldn't load full item: " + why, tone=Error, order=1) :- FullFailed(l, why), not FullLoaded(line=l)
+        Button(SaidExpandRetry(l), text=more, on=ShowFull(l), order=2) :- Truncated(l, more), FullFailed(line=l), not FullLoaded(line=l)
     for Run(l, n, last, what):
       Entry(RunBox(l), label=what, text="", mark=text(l), tone=Dim, fold=True, to=items + text(l), order=l * 2, open=o) :- RunOpen(l, o):
         Label(RunWait(l), text="loading", tone=Dim) :- Opened(l), not RunLoaded(run=l), not RunFailed(run=l)
@@ -336,11 +348,19 @@ Window(Top, title=t) :- Page(t, items, turnto, begin):
         for Item(i, l, tone, label, gist, body):
           Entry(Ent(i), label=label, text=gist, mark=text(i), tone=tone, fold=body, to=items + text(i), order=i, star=True, starred=s) :- StarOf(i, s):
             Code(Part(i, k), text=b, diff=d, order=k) :- Body(i, k, b, d)
+            Button(Expand(i), text=more, on=ShowFull(i), order=1000000) :- Truncated(i, more), not FullLoaded(line=i), not FullAsked(line=i)
+            Label(ExpandWait(i), text="loading", tone=Dim, order=1000000) :- FullAsked(i), not FullLoaded(line=i), not FullFailed(line=i)
+            Label(ExpandErr(i), text="couldn't load full item: " + why, tone=Error, order=1000000) :- FullFailed(i, why), not FullLoaded(line=i)
+            Button(ExpandRetry(i), text=more, on=ShowFull(i), order=1000001) :- Truncated(i, more), FullFailed(line=i), not FullLoaded(line=i)
             Label(Wait(i), text="loading", tone=Dim) :- Asked(i), not Body(line=i), not Failed(line=i)
             Label(Wait(i), text="couldn't load it: " + why, tone=Error) :- Failed(i, why), not Body(line=i)
     for Lone(l, _):
       Entry(Ent(l), label=label, text=gist, mark=text(l), tone=tone, fold=body, to=items + text(l), order=l * 2, star=True, starred=s) :- Item(l, l, tone, label, gist, body), not Run(line=l), StarOf(l, s):
         Code(Part(l, k), text=b, diff=d, order=k) :- Body(l, k, b, d)
+        Button(Expand(l), text=more, on=ShowFull(l), order=1000000) :- Truncated(l, more), not FullLoaded(line=l), not FullAsked(line=l)
+        Label(ExpandWait(l), text="loading", tone=Dim, order=1000000) :- FullAsked(l), not FullLoaded(line=l), not FullFailed(line=l)
+        Label(ExpandErr(l), text="couldn't load full item: " + why, tone=Error, order=1000000) :- FullFailed(l, why), not FullLoaded(line=l)
+        Button(ExpandRetry(l), text=more, on=ShowFull(l), order=1000001) :- Truncated(l, more), FullFailed(line=l), not FullLoaded(line=l)
         Label(Wait(l), text="loading", tone=Dim) :- Asked(l), not Body(line=l), not Failed(line=l)
         Label(Wait(l), text="couldn't load it: " + why, tone=Error) :- Failed(l, why), not Body(line=l)
     for Gap(above, below):
@@ -450,3 +470,7 @@ on Toggled(TurnList, v):
 on Toggled(Ent(i), True):
   Asked(i) :- Item(line=i, body=True), not Body(line=i)
   Load(i) :- Item(line=i, body=True), not Body(line=i)
+
+on ShowFull(i):
+  FullAsked(i) :- Truncated(line=i), not FullLoaded(line=i)
+  LoadFull(i) :- Truncated(line=i), not FullLoaded(line=i)

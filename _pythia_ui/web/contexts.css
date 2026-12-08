@@ -58,6 +58,8 @@ white-space:nowrap;text-overflow:ellipsis}
 .g-entry.g-tone-error>.g-entry-head>.g-entry-text,.g-entry.g-tone-error>details>.g-entry-head>.g-entry-text,
 .g-entry.g-tone-dim>.g-entry-head>.g-entry-text,.g-entry.g-tone-dim>details>.g-entry-head>.g-entry-text{
 font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+/* In-place expansion button for truncated item bodies and messages. */
+.g-entry-body>.g-button{align-self:flex-start;cursor:pointer}
 .contexts-ends{display:none;position:fixed;right:1rem;bottom:1rem;z-index:15;flex-direction:column;gap:.35rem}
 .contexts-log .contexts-ends{display:flex}
 .contexts-aside .contexts-ends{right:calc(var(--contexts-panel,min(22rem,40vw)) + 2rem)}

@@ -77,7 +77,7 @@ from .._save_lock import last
 from .activity import GRAY, away, doing
 from .contexts import Context, content_text, message_content, parse, shown_path
 from .store import Store
-from .pages import (GIST_CHARS, TITLE_CHARS, Block, Fold, Inline, Line, Note, Pages,
+from .pages import (CUT, GIST_CHARS, TITLE_CHARS, Block, Fold, Inline, Line, Note, Pages,
                     Renderer, Response, cut, gist, h, hidden, when)
 from .wikiview import WikiView
 from ..wiki import START_PAGE, Wiki, WikiError, check_name
@@ -208,28 +208,42 @@ def turn_label(name: str, count: int) -> str:
     return f"{name} \u00b7 {count:,} item{'' if count == 1 else 's'}"
 
 
-def texts(renderer: Renderer, parts) -> List[Tuple[str, bool]]:
-    """An item's parts as its body's texts, each with whether it's a diff: a block, cut as
-    the plain pages cut it, then how much more it has; and a fold's parts, without its
-    summary. The items that a context prefix keeps (a Nest) show nothing, as in the CLI:
-    the log showed each where it first appeared, and the prefix's own text, its summary or
-    its pointer to the log, is its body already."""
+def _more_label(more: int) -> str:
+    return f"Show all (+{more:,} character{'' if more == 1 else 's'})"
+
+
+def body_parts(renderer: Renderer, parts) -> Tuple[List[Tuple[str, bool]], int]:
+    """An item's parts as (text, diff) pairs, cut at ``renderer.cut``, plus the
+    total number of omitted characters across cut blocks (0 if nothing was cut).
+
+    A fold's parts are unwrapped without its summary. The items that a context
+    prefix keeps (a Nest) show nothing, as in the CLI.
+    """
     found: List[Tuple[str, bool]] = []
+    more = 0
     for part in parts:
         if isinstance(part, Block):
             text = part.text
             if renderer.cut is not None and len(text) > renderer.cut:
-                found.append((text[:renderer.cut], part.diff))
-                found.append((f"\u2026 {len(text) - renderer.cut:,} more characters: the whole "
-                              "item is on its line's page.", False))
+                prefix = text[:renderer.cut]
+                marker = "\u2026" if prefix.endswith("\n") else "\n\u2026"
+                found.append((prefix + marker, part.diff))
+                more += len(text) - renderer.cut
             else:
                 found.append((text, part.diff))
         elif isinstance(part, (Inline, Note, Line)):
             if part.text.strip():
                 found.append((part.text, False))
         elif isinstance(part, Fold):
-            found.extend(texts(renderer, part.parts))
-    return found
+            nested, nested_more = body_parts(renderer, part.parts)
+            found.extend(nested)
+            more += nested_more
+    return found, more
+
+
+def texts(renderer: Renderer, parts) -> List[Tuple[str, bool]]:
+    """An item's parts as its body's texts, each with whether it's a diff."""
+    return body_parts(renderer, parts)[0]
 
 
 def item(renderer: Renderer, line: int, run: int, record: dict) -> Optional[dict]:
@@ -242,9 +256,9 @@ def item(renderer: Renderer, line: int, run: int, record: dict) -> Optional[dict
     shown = renderer.shown(record)
     if shown is None:
         return None
-    body = texts(renderer, shown.parts)
+    body, more = body_parts(renderer, shown.parts)
     line_gist = gist(record) or (cut(_one_line(body[0][0]), GIST_CHARS) if body else "")
-    whole = len(body) == 1 and not body[0][1] and body[0][0].strip() == line_gist
+    whole = not more and len(body) == 1 and not body[0][1] and body[0][0].strip() == line_gist
     tone = TYPE_TONES.get(record.get("type")) or TONES.get(shown.css, "Dim")
     return {"line": line, "run": run, "tone": tone,
             "label": safe_text(shown.label), "gist": safe_text(line_gist),
@@ -771,13 +785,16 @@ class View:
             record = parse(index.read(first, first + 1)[0]) if alone else None
             if record is not None and index.kind(first) in _TALK and not woke(record):
                 shown = renderer.shown(record)
-                said = "" if shown is None else "\n\n".join(
-                    text for text, _diff in texts(renderer, shown.parts))
+                parts, more = ([], 0) if shown is None else body_parts(renderer, shown.parts)
+                said = "\n\n".join(text for text, _diff in parts)
                 steps.append(["+", "Message", {
                     "line": first + 1, "turn": turn,
                     "tone": "Dim" if shown is None else TONES.get(shown.css, "Dim"),
                     "label": "" if shown is None else safe_text(shown.label),
                     "text": safe_text(said)}])
+                if more:
+                    steps.append(["+", "Truncated", {
+                        "line": first + 1, "label": _more_label(more)}])
             elif record is not None:
                 fact = item(renderer, first + 1, first + 1, record)
                 if fact is not None:
@@ -900,28 +917,55 @@ class View:
                 steps.append(["+", "Item", fact])
         return _steps(steps)
 
-    def body(self, pages: Pages, cid: str, text: str) -> Response:
-        """Line ``text`` of root ``cid``: its item's body, as Body facts."""
+    def body(self, pages: Pages, cid: str, text: str, *, full: bool = False) -> Response:
+        """Line ``text`` (or ``LINE/full``) of root ``cid``: its item's body, as Body
+        facts, with a Truncated fact when cut or a FullLoaded fact (and full Message for
+        standalone message rows) when ``full`` is requested."""
         context = pages.roots.get(cid)
         if context is None:
             return _plain(404, "There's no such root context here.")
+        line_text, sep, tail = text.partition("/")
+        if sep:
+            if tail != "full":
+                return _plain(404, f"{context.label} has no line {text[:24]}.")
+            full = True
         try:
             context.refresh()
-            line = int(text) if _LINE.match(text) else 0
-            if not 1 <= line <= len(context):
-                return _plain(404, f"{context.label} has no line {text[:24]}.")
-            record = parse(context.index.read(line - 1, line)[0])
-            renderer = pages._renderer(context, fold=frozenset())
-            self._call_of(renderer, context, line, record)
-            shown = renderer.shown(record)
+            with context.index.lock:
+                line = int(line_text) if _LINE.match(line_text) else 0
+                if not 1 <= line <= len(context):
+                    return _plain(404, f"{context.label} has no line {line_text[:24]}.")
+                kind = context.index.kind(line - 1)
+                turn = context.turn_of(line - 1)
+                record = parse(context.index.read(line - 1, line)[0])
+                renderer = pages._renderer(
+                    context, cut=None if full else CUT, fold=frozenset(),
+                )
+                self._call_of(renderer, context, line, record)
+                shown = renderer.shown(record)
         except OSError as exc:
             return _plain(404, f"{context.label}'s log can't be read: {exc}")
-        parts = [] if shown is None else texts(renderer, shown.parts)
+        parts, more = ([], 0) if shown is None else body_parts(renderer, shown.parts)
         if not parts:
             return _plain(404, f"Line {line} of {context.label} has no body.")
-        return _steps([["+", "Body", {"line": line, "part": part, "text": safe_text(body),
-                                      "diff": diff}]
-                       for part, (body, diff) in enumerate(parts)])
+        steps: list = [
+            ["+", "Body", {"line": line, "part": part, "text": safe_text(body), "diff": diff}]
+            for part, (body, diff) in enumerate(parts)
+        ]
+        if full:
+            if kind in _TALK and not woke(record):
+                said = "\n\n".join(body for body, _diff in parts)
+                steps.append(["+", "Message", {
+                    "line": line, "turn": turn,
+                    "tone": "Dim" if shown is None else TONES.get(shown.css, "Dim"),
+                    "label": "" if shown is None else safe_text(shown.label),
+                    "text": safe_text(said)}])
+                if self.wiki is not None:
+                    self.wiki.link_messages(pages, steps)
+            steps.append(["+", "FullLoaded", {"line": line}])
+        elif more:
+            steps.append(["+", "Truncated", {"line": line, "label": _more_label(more)}])
+        return _steps(steps)
 
     def _call_of(self, renderer: Renderer, context: Context, line: int, record: dict) -> None:
         """A tool's result: its call, shown first to ``renderer``, which shows the result as a
