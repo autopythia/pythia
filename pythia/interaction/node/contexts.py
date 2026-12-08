@@ -40,7 +40,7 @@ BAD = "<bad>"
 # user's lines that start it.
 INPUT_LINES = 8
 
-Kind = Tuple[str, Optional[str]]  # a line's type, and a message's role
+Kind = Tuple[str, Optional[str]]  # a line's type, and a message's role or prominent tool name
 Call = Tuple[str, str, bool]  # a call's ID, its tool's name, and whether the user made it
 
 _INIT_TYPES = frozenset(("init", "session_init"))
@@ -166,7 +166,12 @@ def record_kind(record: object) -> Tuple[Kind, Optional[Call]]:
         return (BAD, None), None
     item_type = record["type"]
     role = record.get("role")
-    kind = (item_type, role if item_type == "message" and isinstance(role, str) else None)
+    sub: Optional[str] = None
+    if item_type == "message" and isinstance(role, str):
+        sub = role
+    elif item_type == "tool_call" and record.get("name") == "update_plan":
+        sub = "update_plan"
+    kind = (item_type, sub)
     call = (record.get("call") if item_type == "user_tool_call"
             else record if item_type == "tool_call" else None)
     if (isinstance(call, dict) and isinstance(call.get("name"), str)
@@ -186,8 +191,9 @@ def line_kind(data: bytes, start: int = 0, end: Optional[int] = None
             call = _TOOL_CALL.match(data, start, end)
             if call is not None:
                 try:
-                    return ("tool_call", None), (_decoded(call.group(2)),
-                                                 _decoded(call.group(1)), False)
+                    name = _decoded(call.group(1))
+                    sub = "update_plan" if name == "update_plan" else None
+                    return ("tool_call", sub), (_decoded(call.group(2)), name, False)
                 except ValueError:
                     pass
         elif item_type == b"message":

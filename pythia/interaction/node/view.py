@@ -135,10 +135,10 @@ CHUNK_ROWS = 200
 MESSAGE_CUT = 100_000
 # A run's summary names this many tools at most.
 SUMMARY_TOOLS = 3
-# The lines that are rows alone: a user's message, or the assistant's; and a compaction's,
-# its checkpoint and its record, which the CLI shows as items of their own, standing
+# The lines that are rows alone and show open by default: a user's message, the
+# assistant's, and update_plan tool calls; plus compactions (which fold), standing
 # between the runs before them and after them.
-_TALK = (("message", "user"), ("message", "assistant"))
+_TALK = (("message", "user"), ("message", "assistant"), ("tool_call", "update_plan"))
 _COMPACTIONS = frozenset(("context_prefix", "context_compaction", "opaque_compaction",
                           "compaction_metadata"))
 # How icron's wake-ups start (Wakeup.text): user messages whose rows are rows alone,
@@ -931,7 +931,7 @@ class View:
             return
         index = context.index
         for before in range(line - 2, max(-1, line - 2 - CALL_LINES), -1):
-            if index.kind(before) == ("tool_call", None):
+            if index.kind(before)[0] == "tool_call":
                 call = parse(index.read(before, before + 1)[0])
                 if call.get("call_id") == call_id:
                     renderer.shown(call)

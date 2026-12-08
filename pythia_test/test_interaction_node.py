@@ -1139,11 +1139,13 @@ class StyleTests(WorkspaceTest):
                 (9, "[tool-ret] exec_command [ok]", "a.py … 2 lines"),
                 (10, "[tool-call] apply_patch", "a.py"),
                 (13, "[tool-ret] apply_patch [ok]", "Done!"),
-                (14, "[tool-call] update_plan", "[x] Read  [&gt;] Fix"),
                 (5, "[reasoning]", "Looking at the files.")):
             self.assertRegex(body, re.escape(f'id="L{line}"><summary>') + ".*?"
                              + re.escape(f"{label}</span> <span class=gist>{line_gist}</span>"
                                          "</summary>"))
+        # update_plan shows open by default, like user and assistant messages.
+        self.assertIn('<div class="it tool t-tool_call" id="L14">', body)
+        self.assertIn("[x] Read\n[&gt;] Fix", body)
         # Reasoning that folds holds no fold of its own.
         self.assertNotIn("<details><summary>Looking at the files.</summary>", body)
         self.assertIn('<div class="it user t-message" id="L3">', body)
@@ -1544,11 +1546,11 @@ class ViewTests(WorkspaceTest):
         self.assertEqual(self.facts(steps, "Chunk"), [{"first": 1, "last": 63}])
         messages = {fact["line"]: fact for fact in self.facts(steps, "Message")}
         runs = {fact["line"]: fact for fact in self.facts(steps, "Run")}
-        self.assertEqual(sorted(messages), [3, 18, 30, 34, 48, 54, 60])
+        self.assertEqual(sorted(messages), [3, 14, 18, 30, 34, 48, 54, 60])
         self.assertEqual([(line, run["last"], run["text"]) for line, run in sorted(runs.items())], [
             (1, 2, "2 other"),
-            (5, 17, "3 tool calls (1 apply_patch, 1 exec_command, 1 update_plan) | 1 reasoning | "
-             "3 other"),
+            (5, 13, "2 tool calls (1 apply_patch, 1 exec_command) | 1 reasoning | 2 other"),
+            (15, 17, "1 tool result | 1 other"),
             (19, 21, "2 other"), (22, 23, "1 tool call (1 compact)"),
             (26, 29, "1 tool call (1 exec_command) | 1 other"), (31, 33, "2 other"),
             (36, 47, "3 tool calls (1 exec_command, 1 icron, 1 retry) | 3 other"),
@@ -1569,12 +1571,14 @@ class ViewTests(WorkspaceTest):
                          "cached=0 elapsed=0.02s attempts=0")
         self.assertEqual(self.get("lem/run/1/24").status, 404)  # no run's
         self.assertEqual(self.get("lem/run/1/25").status, 404)
+        self.assertEqual(self.get("lem/run/1/14").status, 404)  # update_plan shows alone
         context = contexts.Roots(self.ws.registry).get(LOCAL).refresh()
         rows = {**messages, **runs, **lones}
         self.assertEqual({line: fact["turn"] for line, fact in rows.items()},
                          {line: context.turn_of(line - 1) for line in rows})
         for line, tone, label, text in (
                 (3, "User", "[user]", 'Fix the bug <script>alert(1)</script> & "quoted"'),
+                (14, "Tool", "[tool-call] update_plan", "[x] Read\n[>] Fix"),
                 (18, "Assistant", "[assistant]",
                  "Fixed\\u202e it.\\u2028Next\\U000e0041 \U0001f469\u200d\U0001f4bb"),
                 (54, "User", "[user]", "Look at this.\n\n[image] image/png 11.7 KiB"),
@@ -1685,16 +1689,16 @@ class ViewTests(WorkspaceTest):
             self.assertEqual(self.get(f"lem/tab/{cid}").status, 404, cid)
 
     def test_rows_around_a_line_keep_its_row_whole(self):
-        # Line 6 is inside turn 1's run, lines 5 to 17: the rows around it start with the
+        # Line 6 is inside turn 1's run, lines 5 to 13: the rows around it start with the
         # row before that run, and the run comes whole.
         with mock.patch.object(view, "CHUNK_ROWS", 3):
             steps = self.steps("lem/rows/1/around/6")
-        self.assertEqual(self.facts(steps, "Chunk"), [{"first": 3, "last": 18}])
+        self.assertEqual(self.facts(steps, "Chunk"), [{"first": 3, "last": 14}])
         self.assertEqual([(rel, fields["line"]) for _, rel, fields in steps if rel != "Chunk"],
-                         [("Message", 3), ("Run", 5), ("Message", 18)])
+                         [("Message", 3), ("Run", 5), ("Message", 14)])
         with mock.patch.object(view, "CHUNK_ROWS", 3):
             first = self.steps("lem/rows/1/around/1")
-        self.assertEqual(self.facts(first, "Chunk"), [{"first": 1, "last": 17}])  # 3 after
+        self.assertEqual(self.facts(first, "Chunk"), [{"first": 1, "last": 13}])  # 3 after
         for line in ("0", "64", "x", ""):
             self.assertEqual(self.get(f"lem/rows/1/around/{line}").status, 404, line)
 
@@ -2094,6 +2098,26 @@ class GrowTests(unittest.TestCase):
         with mock.patch.object(view, "MESSAGE_CUT", 1000):
             self.assertEqual(said(), [text[:1000] + "\n\n\u2026 4,999 more characters: the "
                                       "whole item is on its line's page."])
+
+    def test_update_plan_shows_open_by_default_and_on_growth(self):
+        plan = call("update_plan", "p1", {
+            "explanation": "Revising steps",
+            "plan": [{"step": "Investigate", "status": "completed"},
+                     {"step": "Implement", "status": "in_progress"}],
+        })
+        # Reordered keys still resolve to ("tool_call", "update_plan") via fallback JSON parse.
+        reordered = json.dumps({"arguments_json": plan["arguments_json"], "call_id": "p2",
+                                "name": "update_plan", "type": "tool_call"}).encode()
+        self.assertEqual(contexts.line_kind(json.dumps(plan).encode())[0], ("tool_call", "update_plan"))
+        self.assertEqual(contexts.line_kind(reordered)[0], ("tool_call", "update_plan"))
+        self.append([plan, sample(), SAMPLE_END, result("p1", "Plan updated")])
+        steps = self.steps("lem/rows/1/after/7")
+        messages = [fields for _, rel, fields in steps if rel == "Message"]
+        self.assertEqual(messages, [{
+            "line": 8, "turn": 1, "tone": "Tool", "label": "[tool-call] update_plan",
+            "text": "note: Revising steps\n[x] Investigate\n[>] Implement",
+        }])
+        self.assertEqual(step_problems(json.loads(PROGRAM.read_text()), steps), [])
 
     def test_its_length_and_the_turns_that_changed(self):
         grow = self.grown()

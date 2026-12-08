@@ -768,14 +768,16 @@ class Renderer:
                   else f'<a class=ln href="{h(self.linker.line(line))}">{line}</a>')
         title = f' title="{h(tip)}"' if tip else ""
         head = f"{number}<span class=lb{title}>{h(label)}</span>"
-        if self._folds(kind) and body:
+        if self._folds(kind, record) and body:
             line_gist = gist(record)
             shown_gist = f" <span class=gist>{h(line_gist)}</span>" if line_gist else ""
             return (f'<details class="{classes}"{anchor}><summary>{head}{shown_gist}</summary>'
                     f"{body}</details>\n")
         return f'<div class="{classes}"{anchor}>{head}{body}</div>\n'
 
-    def _folds(self, kind: object) -> bool:
+    def _folds(self, kind: object, record: Optional[dict] = None) -> bool:
+        if kind == "tool_call" and isinstance(record, dict) and record.get("name") == "update_plan":
+            return False
         return isinstance(kind, str) and kind in self.fold
 
     def html(self, parts: Iterable) -> str:
