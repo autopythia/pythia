@@ -54,7 +54,7 @@ class _UsageError(Exception):
 
 def _argument_patch(argument: str) -> str:
     """The patch given as the argument, as UTF-8 text."""
-    if len(argument.splitlines()) <= 1:
+    if "\n" not in argument.rstrip("\r\n"):
         # A patch has several lines, so a one-line argument is something else.
         if argument.startswith("-"):
             raise _UsageError(f"unknown option {argument}: the only argument is the patch itself")

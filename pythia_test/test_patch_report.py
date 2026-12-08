@@ -438,12 +438,13 @@ class ApplyPatchDiagnosticsTests(unittest.TestCase):
         self.assertEqual(_apply_patch_text(self.root, valid, enable_workspace=True), "M doc.txt")
         self.assertEqual((self.root / "doc.txt").read_text(encoding="utf-8"), "after\n*** End Patch\n")
 
-        # Trailing code fence, blank line, and second patch give clear diagnostics.
+        # Trailing blank lines after *** End Patch are ignored; non-blank trailing content fails clearly.
+        blank = "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch\n\n"
+        self.assertEqual(_apply_patch_text(self.root, blank, enable_workspace=True), "A a.txt")
+        self.assertEqual((self.root / "a.txt").read_text(encoding="utf-8"), "hi\n")
+
         fence = "*** Begin Patch\n*** Update File: doc.txt\n@@\n-after\n+x\n*** End Patch\n```\n"
         self.assertIn("patch line 7: unexpected code fence after '*** End Patch'", self._apply_expect_error(fence))
-
-        blank = "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch\n\n"
-        self.assertIn("patch line 5: unexpected blank line after '*** End Patch'", self._apply_expect_error(blank))
 
         extra = "*** Begin Patch\n*** Delete File: doc.txt\n*** End Patch\n*** Begin Patch\n"
         extra_msg = self._apply_expect_error(extra)
@@ -556,21 +557,23 @@ class ApplyPatchDiagnosticsTests(unittest.TestCase):
                 "*** End Patch",
             )
         )
-        real_write_text = Path.write_text
         real_write_bytes = Path.write_bytes
+        a_writes = 0
+        b_writes = 0
 
-        def fail_second_write(path_self: Path, *args, **kwargs):
+        def flaky_write_bytes(path_self: Path, data: bytes):
+            nonlocal a_writes, b_writes
             if path_self.name == "b.txt":
-                raise OSError(28, "No space left on device")
-            return real_write_text(path_self, *args, **kwargs)
-
-        def fail_restore(path_self: Path, *args, **kwargs):
+                b_writes += 1
+                if b_writes == 1:
+                    raise OSError(28, "No space left on device")
             if path_self.name == "a.txt":
-                raise OSError(13, "Permission denied")
-            return real_write_bytes(path_self, *args, **kwargs)
+                a_writes += 1
+                if a_writes == 2:
+                    raise OSError(13, "Permission denied")
+            return real_write_bytes(path_self, data)
 
-        with mock.patch.object(Path, "write_text", fail_second_write), \
-                mock.patch.object(Path, "write_bytes", fail_restore):
+        with mock.patch.object(Path, "write_bytes", flaky_write_bytes):
             rb_msg = self._apply_expect_error(two_file)
         self.assertIn("writing b.txt failed: No space left on device.", rb_msg)
         self.assertIn("Rollback could not restore: a.txt (Permission denied)", rb_msg)

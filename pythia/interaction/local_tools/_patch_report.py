@@ -312,6 +312,28 @@ class FileView:
             self._loose = [loose(line) for line in self.lines]
         return self._loose
 
+    def find_line(self, text: str, start: int = 0) -> Optional[int]:
+        """First line at or after start matching text (stripped, loosely, or as a
+        word-boundary prefix so ``class Foo`` matches ``class Foo(Base):``)."""
+        target = text.strip()
+        if not target:
+            return None
+        start = max(0, start)
+        for position in range(start, len(self.lines)):
+            if self.lines[position].strip() == target:
+                return position
+        key = loose(target)
+        loose_lines = self.loose_lines()
+        for position in range(start, len(self.lines)):
+            if loose_lines[position] == key:
+                return position
+        for position in range(start, len(self.lines)):
+            line = self.lines[position].strip()
+            after = line[len(target) : len(target) + 1]
+            if line.startswith(target) and not (after.isalnum() or after == "_"):
+                return position
+        return None
+
     def window(self, start: int, expected: Sequence[str], keys: Sequence[str]) -> Window:
         loose_lines = self.loose_lines()
         exact = explained = prefix = 0
@@ -395,6 +417,8 @@ class HunkFacts:
     written: Tuple[str, ...]  # unchanged and added
     added: Tuple[str, ...]
     changes: bool
+    anchor: str = ""
+    anchor_line: int = 0
     end_marker: str = ""
     end_marker_line: int = 0
 
@@ -426,6 +450,7 @@ def hunk_failure(
     placed: Sequence[Placed],
     cursor: int,
     *,
+    anchor_index: Optional[int] = None,
     hint: Optional[int] = None,
 ) -> Problem:
     lead = facts.lead()
@@ -443,12 +468,44 @@ def hunk_failure(
             signature=signature,
         )
 
+    names = (
+        f"its `@@` line (patch line {facts.anchor_line}) names {inline(facts.anchor)}"
+        if facts.anchor
+        else ""
+    )
+    if facts.anchor and anchor_index is None:
+        earlier = view.find_line(facts.anchor)
+        later = None if earlier is None else _after(placed, earlier)
+        if earlier is not None and later is not None:
+            return failed(
+                f"{lead}: {names}, which is file line {earlier + 1}, above hunk "
+                f"{later.number} ({later.where}). Hunks must follow the file's order: "
+                f"move this one before hunk {later.number}."
+            )
+        if earlier is not None:
+            shared = next(
+                (m for m in placed if m.start <= earlier < m.start + m.length),
+                None,
+            )
+            if shared is not None:
+                return failed(
+                    f"{lead}: {names}, which is file line {earlier + 1}, inside hunk "
+                    f"{shared.number} ({shared.where}). Merge these hunks or choose an "
+                    f"anchor after hunk {shared.number}."
+                )
+        return failed(
+            f"{lead}: {names}, but no line of the file reads that. The text after `@@` "
+            "must be a line of the file above the change, such as its `def` or `class` "
+            "line; or leave it out."
+        )
+
     if not facts.expected:
         return failed(f"{lead}: the hunk has no expected context lines to match.")
 
+    start = cursor if anchor_index is None else anchor_index
     found = view.find_all(texts)
     if found:
-        later_ones = [position for position in found if position >= cursor]
+        later_ones = [position for position in found if position >= start]
         if later_ones and facts.end_marker:
             where = span(later_ones[0] + 1, later_ones[0] + size, "file")
             return failed(
@@ -456,6 +513,14 @@ def hunk_failure(
                 f"(patch line {facts.end_marker_line}) says they end the file, which has "
                 f"{count(len(view.lines), 'line')}."
             )
+        if anchor_index is not None:
+            between = [position for position in found if cursor <= position < anchor_index]
+            if between:
+                where = span(between[-1] + 1, between[-1] + size, "file")
+                return failed(
+                    f"{lead}: the lines it expects are at {where}, but {names}, file line "
+                    f"{anchor_index + 1}, and they must come after it."
+                )
         before = [position for position in found if position < cursor]
         if before:
             position = before[-1]
@@ -489,7 +554,7 @@ def hunk_failure(
                 f"{lead}: the lines it expects aren't in the file, but the lines it would "
                 f"write are, at {where}. The change looks already made; leave this hunk out."
             )
-    window = view.closest(texts, near=cursor if hint is None else hint)
+    window = view.closest(texts, near=start if hint is None else hint)
     if window is not None and window.differing and (
         2 * (window.exact + window.explained) >= size
         or _shift(view, facts, window) is not None
