@@ -282,10 +282,113 @@ class FittingTests(unittest.TestCase):
         self.assertIn("<b>Messages</b>", named(style_markdown(_TABLE, width=12)))
 
 
+class BreakTests(unittest.TestCase):
+    def test_br_breaks_lines_in_prose_styles_and_headings(self):
+        cases = {
+            "one<br>two": "one\ntwo",
+            "one<br/>two<br />three<BR>four<Br  />five": "one\ntwo\nthree\nfour\nfive",
+            "one <br> two": "one\ntwo",
+            "  - item <br> next": "  - item\nnext",
+            "one<br><br>two": "one\n\ntwo",
+            "one<br>\ntwo": "one\ntwo",
+            "one<br><br>\ntwo": "one\n\ntwo",
+            "one\n<br>\ntwo": "one\n\ntwo",
+            "one<br>": "one",
+            "one<br>   ": "one",
+            "one<br><br>": "one\n",
+            "\\<br>": "\\<br>",
+            "\\\\<br>next": "\\\\\nnext",
+            "**a<br>b**": "<b>a</b>\n<b>b</b>",
+            "**a <br> b**": "<b>a</b>\n<b>b</b>",
+            "**a**<br>**b**": "<b>a</b>\n<b>b</b>",
+            "~~a<br>b~~": "<s>a</s>\n<s>b</s>",
+            "**a `<br>` <br> b**": "<b>a `<br>`</b>\n<b>b</b>",
+            "## Title<br>Sub": "<g>##</g> <b><u>Title</u></b>\n<b><u>Sub</u></b>",
+            "## Title<br>Sub ##": "<g>##</g> <b><u>Title</u></b>\n<b><u>Sub</u></b> <g>##</g>",
+            "### **Bold**<br>~~Struck~~": "<g>###</g> <b>Bold</b>\n<b><s>Struck</s></b>",
+        }
+        for text, shown in cases.items():
+            with self.subTest(text=text):
+                rendered = style_markdown(text)
+                self.assertEqual(named(rendered), shown)
+                balanced(self, rendered)
+
+    def test_what_is_not_a_br_shows_as_written(self):
+        for text in (
+            "`<br>`",
+            "``a <br> b``",
+            "```html\n<br>\n```",
+            "\\<br>",
+            "<br class=\"x\">",
+            "<branch>",
+            "<br/ >",
+            "</br>",
+            "<b>bold</b>",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(style_markdown(text), text)
+
+    def test_br_inside_table_cells_and_headers(self):
+        text = "\n".join((
+            "| Key<br>Name | Notes |",
+            "|:--|--:|",
+            "| a | first<br>second<br/>`third<br>literal` |",
+            "| b | one <br><br> two<br> |",
+        ))
+        rendered = style_markdown(text)
+        balanced(self, rendered)
+        self.assertEqual(named(rendered), "\n".join((
+            "<g>|</g> <b>Key</b>  <g>|</g>              <b>Notes</b> <g>|</g>",
+            "<g>|</g> <b>Name</b> <g>|</g>                    <g>|</g>",
+            "<g>|:-----|-------------------:|</g>",
+            "<g>|</g> a    <g>|</g>              first <g>|</g>",
+            "<g>|</g>      <g>|</g>             second <g>|</g>",
+            "<g>|</g>      <g>|</g> `third<br>literal` <g>|</g>",
+            "<g>|</g> b    <g>|</g>                one <g>|</g>",
+            "<g>|</g>      <g>|</g>                    <g>|</g>",
+            "<g>|</g>      <g>|</g>                two <g>|</g>",
+        )))
+        lines = plain(rendered).split("\n")
+        self.assertEqual(len({columns(line) for line in lines}), 1)
+
+    def test_br_in_fitted_table_preserves_breaks_and_wraps_long_segments(self):
+        text = "\n".join((
+            "| Option | Behavior |",
+            "|---|---|",
+            "| Files | Choose:<br>• `--file PATH`: exact<br>• `--include GLOB`: glob |",
+        ))
+        natural = style_markdown(text)
+        balanced(self, natural)
+        self.assertEqual(plain(natural).split("\n"), [
+            "| Option | Behavior                 |",
+            "|--------|--------------------------|",
+            "| Files  | Choose:                  |",
+            "|        | • `--file PATH`: exact   |",
+            "|        | • `--include GLOB`: glob |",
+        ])
+        fitted = style_markdown(text, width=26)
+        balanced(self, fitted)
+        fitted_lines = plain(fitted).split("\n")
+        self.assertEqual({columns(line) for line in fitted_lines}, {26})
+        self.assertIn("Choose:", fitted_lines[2])
+        self.assertTrue(fitted_lines[3].split("|")[2].strip().startswith("• `--file"))
+        # Too narrow falls back cleanly and stays balanced.
+        narrow = style_markdown("| a | **one<br>two** |\n|---|---|\n| 1 | 2 |", width=8)
+        balanced(self, narrow)
+
+    def test_br_in_display_item_wraps_inside_gutter(self):
+        item = DisplayItem("[assistant] first<br>second", label="assistant", is_markdown=True)
+        self.assertEqual(
+            named(item.render()),
+            "   <g>⌜<0>[assistant] first\n   <g>⌞<0>second",
+        )
+
+
 class SafetyTests(unittest.TestCase):
     def test_every_line_closes_its_styles(self):
         text = "\n".join(("# **T**", "## A `**b**`", "a **b** c", "", _TABLE, "",
-                          "| **h** | x |", "|:-:|--:|", "| **one two three** | 4 |"))
+                          "## H<br>**Sub**", "**bold<br>break**", "",
+                          "| **h**<br>2 | x |", "|:-:|--:|", "| **one two<br>three** | 4 |"))
         for width in (None, 200, 60, 30, 12):
             with self.subTest(width=width):
                 balanced(self, style_markdown(text, width=width))

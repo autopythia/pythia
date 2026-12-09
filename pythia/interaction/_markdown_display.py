@@ -1,6 +1,6 @@
 """Markdown in assistant messages, styled for a terminal (``display.assistant``).
 
-Four things are styled with ANSI escapes, and everything else shows as
+Five things are formatted, and everything else shows as
 written (doc/interaction-markdown-display-plan.md):
 
 - ATX headings: the ``#`` markers stay, in gray; the text is bold, and also
@@ -8,6 +8,8 @@ written (doc/interaction-markdown-display-plan.md):
   prefix (the label), after a blank line.
 - ``**bold**``: the markers are hidden, and the text is bold.
 - ``~~strikethrough~~``: the markers are hidden, and the text is struck through.
+- ``<br>`` (and ``<br/>`` / ``<br />``, case-insensitive): breaks the line in
+  prose, headings, and pipe table cells.
 - Pipe tables: their columns are aligned and, given a width, fitted to it by
   wrapping the cells; the header row is bold and the borders are gray.
 
@@ -45,6 +47,7 @@ _HEADING = re.compile(
     r"(?:(?P<before>[ \t]+)(?P<closing>#+))?(?P<trail>[ \t]*)$"
 )
 _DELIMITER_CELL = re.compile(r"^:?-+:?$")
+_BR = re.compile(r"<br[ \t]*/?>", re.IGNORECASE)
 # The fewest columns of text that a fitted table column gets (fewer when its
 # widest cell is narrower); a table that can't give every column that many
 # shows as written.
@@ -125,7 +128,9 @@ def _heading(match) -> str:
     if match.group("gap") is not None:
         parts.append(match.group("gap"))
         if text:
-            parts.append(on + _render(_inline_runs(text), bold=True) + off)
+            styled = [on + _render(runs, bold=True) + off if runs else ""
+                      for runs in _inline_lines(text)]
+            parts.append("\n".join(styled))
     if match.group("closing") is not None:
         parts += [match.group("before"), _gray(match.group("closing"))]
     parts.append(match.group("trail"))
@@ -137,8 +142,9 @@ def _gray(text: str) -> str:
 
 
 def _inline(line: str) -> str:
-    """A line with its ``**bold**`` and ``~~strikethrough~~`` styled, and its code spans as written."""
-    return _render(_inline_runs(line))
+    """A line with its ``**bold**``, ``~~strikethrough~~``, and ``<br>`` breaks
+    formatted, and its code spans as written."""
+    return "\n".join(_render(runs) for runs in _inline_lines(line))
 
 
 def _render(runs: Sequence[Tuple[str, bool, bool]], *, bold: bool = False) -> str:
@@ -173,25 +179,39 @@ def _overlaps(a: Tuple[int, int], b: Tuple[int, int]) -> bool:
     return (a[0] < b[0] < a[1] < b[1]) or (b[0] < a[0] < b[1] < a[1])
 
 
-def _inline_runs(line: str) -> List[Tuple[str, bool, bool]]:
-    """``line`` as runs of (text, bold, strike), with paired ``**`` and ``~~`` taken out.
+def _breaks(line: str, spans: Sequence[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """The ``<br>`` / ``<br/>`` / ``<br />`` tags in ``line``, unescaped and
+    outside code spans, as (start, end)."""
+    return [
+        match.span() for match in _BR.finditer(line)
+        if not _escaped(line, match.start())
+        and not any(start <= match.start() < stop for start, stop in spans)
+    ]
+
+
+def _inline_lines(line: str) -> List[List[Tuple[str, bool, bool]]]:
+    """``line`` split on ``<br>`` tags into lines of (text, bold, strike) runs,
+    with paired ``**`` and ``~~`` taken out.
 
     A delimiter is a run of exactly two asterisks or two tildes, unescaped and
     outside code spans, that can open (CommonMark's left-flanking) or close
     (right-flanking). A closer pairs with the nearest opener of the same kind
     before it; ``**`` and ``~~`` may nest inside one another, while partially
-    overlapping pairs stay literal.
+    overlapping pairs stay literal. Spaces immediately around ``<br>`` are
+    trimmed, and a trailing ``<br>`` at the end of a line produces no extra
+    blank line.
     """
     if not line:
-        return []
+        return [[]]
     spans = _code_spans(line)
     bold_pairs = _pair_delimiters(line, spans, "*")
     strike_pairs = [
         pair for pair in _pair_delimiters(line, spans, "~")
         if not any(_overlaps(pair, bp) for bp in bold_pairs)
     ]
-    if not bold_pairs and not strike_pairs:
-        return [(line, False, False)]
+    br_spans = _breaks(line, spans)
+    if not bold_pairs and not strike_pairs and not br_spans:
+        return [[(line, False, False)]]
     hidden = [False] * len(line)
     bold_flags = [False] * len(line)
     strike_flags = [False] * len(line)
@@ -205,16 +225,32 @@ def _inline_runs(line: str) -> List[Tuple[str, bool, bool]]:
         hidden[closing] = hidden[closing + 1] = True
         for idx in range(opening + 2, closing):
             strike_flags[idx] = True
-    runs: List[Tuple[str, bool, bool]] = []
+    br_starts = set()
+    for start, stop in br_spans:
+        br_starts.add(start)
+        for idx in range(start, stop):
+            hidden[idx] = True
+    segments: List[_Chars] = []
+    current: _Chars = []
+    after_break = False
     for idx, ch in enumerate(line):
+        if idx in br_starts:
+            while current and current[-1][0] in (" ", "\t"):
+                current.pop()
+            segments.append(current)
+            current = []
+            after_break = True
+            continue
         if hidden[idx]:
             continue
-        b, s = bold_flags[idx], strike_flags[idx]
-        if runs and runs[-1][1] == b and runs[-1][2] == s:
-            runs[-1] = (runs[-1][0] + ch, b, s)
-        else:
-            runs.append((ch, b, s))
-    return runs
+        if after_break and ch in (" ", "\t"):
+            continue
+        after_break = False
+        current.append((ch, bold_flags[idx], strike_flags[idx]))
+    segments.append(current)
+    if br_spans and len(segments) > 1 and not segments[-1]:
+        segments.pop()
+    return [_runs(seg) for seg in segments]
 
 
 def _code_spans(line: str) -> List[Tuple[int, int]]:
@@ -364,11 +400,15 @@ def _alignment(cell: str) -> Optional[str]:
     return "right" if right else "left" if left else None
 
 
-def _chars(text: str, *, bold: bool = False) -> _Chars:
-    """A cell's visible characters, with their bold and strike; a tab counts as a space."""
-    return [(char, bold or strong, struck)
-            for part, strong, struck in _inline_runs(text.replace("\t", " "))
-            for char in part]
+def _cell_lines(text: str, *, bold: bool = False) -> List[_Chars]:
+    """A cell's explicit lines (split on ``<br>``), each as visible
+    (character, bold, strike) triples; a tab counts as a space."""
+    return [
+        [(char, bold or strong, struck)
+         for part, strong, struck in runs
+         for char in part]
+        for runs in _inline_lines(text.replace("\t", " "))
+    ]
 
 
 def _width(chars: Sequence[Tuple[str, bool, bool]]) -> int:
@@ -397,20 +437,22 @@ def _layout_table(first: str, header: List[str], aligns: List[Optional[str]],
     indent = " " * _indent(first)
     columns = max([len(header), *(len(row) for row in body)])
     aligns = aligns + [None] * (columns - len(aligns))
-    rows = [[_chars(text, bold=number == 0) for text in row] + [[]] * (columns - len(row))
+    rows = [[_cell_lines(text, bold=number == 0) for text in row] + [[[]]] * (columns - len(row))
             for number, row in enumerate([header, *body])]
-    natural = [max(1, max(_width(row[column]) for row in rows)) for column in range(columns)]
+    natural = [max(1, max(_width(seg) for row in rows for seg in row[column]))
+               for column in range(columns)]
     if width is None:
         widths = natural
     else:
-        longest = [max([_width(word) for row in rows for word in _words(row[column])] or [1])
+        longest = [max([_width(word) for row in rows for seg in row[column]
+                        for word in _words(seg)] or [1])
                    for column in range(columns)]
         widths = _fit(natural, longest, width - len(indent) - (3 * columns + 1))
         if widths is None:
             return None
     lines = []
     for number, row in enumerate(rows):
-        wrapped = [_wrap(cell, widths[column]) for column, cell in enumerate(row)]
+        wrapped = [_wrap_cell(cell, widths[column]) for column, cell in enumerate(row)]
         for line in range(max(len(cell) for cell in wrapped)):
             parts = [indent, _gray("|")]
             for column, cell in enumerate(wrapped):
@@ -458,6 +500,14 @@ def _share(needs: List[int], amount: int) -> List[int]:
             amount -= take
         open_ = [index for index in open_ if given[index] < needs[index]]
     return given
+
+
+def _wrap_cell(segments: Sequence[_Chars], width: int) -> List[_Chars]:
+    """Wrap each explicit ``<br>``-separated line of a cell to ``width``."""
+    lines: List[_Chars] = []
+    for segment in segments:
+        lines.extend(_wrap(segment, width))
+    return lines or [[]]
 
 
 def _wrap(chars: _Chars, width: int) -> List[_Chars]:

@@ -248,11 +248,11 @@ var glui = (function () {
   // whole document (mdFigure); and tables, as GitHub writes them.
   // Its inlines: code, emphasis, strong, struck, links, autolinks and bare
   // URLs, and backslash's escapes; a line that ends in two spaces or a
-  // backslash breaks. A link goes to one of the host's own paths, or to
-  // http, https or mailto, in a new tab, without a referrer; any other
-  // shows as text. With `links`, the host's map of links (mdMap), Obsidian's
-  // links show too, and the links and images whose targets it has, as it
-  // says (mdMapped).
+  // backslash, or a <br> tag, breaks. A link goes to one of the host's own
+  // paths, or to http, https or mailto, in a new tab, without a referrer;
+  // any other shows as text. With `links`, the host's map of links (mdMap),
+  // Obsidian's links show too, and the links and images whose targets it
+  // has, as it says (mdMapped).
   function prose(w, view) {
     var e = element(view, "div");
     var shown = null;
@@ -296,6 +296,7 @@ var glui = (function () {
   // as QuickJS does, so that a text of many takes no longer than another.
   var TICKS = /`+/y;
   var AUTOLINK = /<((?:https?:\/\/|mailto:)[^\s<>]*)>/iy;
+  var BR = /<br[ \t]*\/?>/iy;
   var BARE = /https?:\/\/[^\s<>`]+/iy;
   // An Obsidian link, [[target]] or [[target|label]], from its lastIndex;
   // and the targets that an embed, ![[target]] or ![alt](target), shows
@@ -775,6 +776,17 @@ var glui = (function () {
           flush();
           mdLink(view, parent, found[1], found[1], true, depth);
           i += found[0].length;
+          continue;
+        }
+        BR.lastIndex = i;
+        found = BR.exec(source);
+        if (found !== null) {
+          flush();
+          parent.appendChild(element(view, "br"));
+          i += found[0].length;
+          if (source[i] === "\n") {
+            i++;
+          }
           continue;
         }
       }

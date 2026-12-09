@@ -373,3 +373,42 @@ main.g-window
           td role="cell"
             strong
               code.g-prose-code "ok"
+
+=== <br> breaks a line in paragraphs, emphasis, and table cells, while code, escapes, and other tags stay literal
+["+", "Text", {"n": 1, "text": "one<br>two<br/>three<br />four<BR>\nfive\n\n**bold<br>break** and `<br>` and \\<br> and <br class=\"x\"> and <branch>.\n\n| Col | Notes |\n|---|---|\n| a | first<br>second<br/>`third<br>literal` |"}]
+---
+page title: "prose"
+main.g-window
+  div.g-prose
+    p
+      "one"
+      br
+      "two"
+      br
+      "three"
+      br
+      "four"
+      br
+      "five"
+    p
+      strong
+        "bold"
+        br
+        "break"
+      " and "
+      code.g-prose-code "<br>"
+      " and <br> and <br class=\"x\"> and <branch>."
+    table role="table"
+      thead role="rowgroup"
+        tr role="row"
+          th role="columnheader" "Col"
+          th role="columnheader" "Notes"
+      tbody role="rowgroup"
+        tr role="row"
+          td role="cell" "a"
+          td role="cell"
+            "first"
+            br
+            "second"
+            br
+            code.g-prose-code "third<br>literal"
