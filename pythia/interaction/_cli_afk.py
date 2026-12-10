@@ -39,7 +39,7 @@ from datetime import timedelta
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .loop.icron import Icron, IcronError, Job
+from .loop.icron import Icron, IcronError, Job, WAKE_HEADER
 from .model_catalog import AfkDefaults
 from .model_catalog import AfkWhen
 from .model_catalog import DEFAULT_AFK_INTERVAL_SECONDS
@@ -118,6 +118,9 @@ class Afk:
         self.until_source: Optional[str] = None
         self.carried: Optional[dict] = None
         self.in_auto = False
+        self._announced = False  # True once main received a reminder for the current AFK session
+        self._pending_off: Optional[str] = None  # AFK-off user message waiting for main's next turn
+        self._passed_off: List[Tuple[float, str]] = []  # spent OFF once rules kept for reboot source lookup
         now = icron.clock()
         # The user's last message for main, or the CLI's start: since, when a
         # rule turns AFK on. A duration counts from it, or from the command
@@ -139,6 +142,8 @@ class Afk:
                                     (OFF, defaults.auto_disable, AUTO_DISABLE)):
             for when in rules or ():
                 if _passed(when, now):
+                    if kind == OFF and when.kind == "once":
+                        self._passed_off.append((when.moment.timestamp(), source))
                     self._passed.append(f"afk: {source}'s {when} has passed, so it's ignored.")
                 else:
                     self._set_rule(kind, when, source, now)
@@ -194,14 +199,20 @@ class Afk:
             return self._remove_rule(kind, when, now)
         return self._add_rule(kind, when, now)
 
-    def message(self) -> None:
+    def message(self, *, paired: bool = True) -> None:
         """The user queued a message they typed, for main: text, /steer <text>,
         or /task <text>; wake-ups and the tools' messages never come here. It
         ends AFK, and a duration counts from it, armed again."""
         on = self.sync()
         self.wrote()
         if on:
-            self.disable("message")
+            self.disable("message", paired=paired)
+
+    def take_off_message(self) -> Optional[str]:
+        """Consume the pending AFK-off context message, if any, for main's next
+        turn or steer batch."""
+        text, self._pending_off = self._pending_off, None
+        return text
 
     def wrote(self) -> None:
         """The user wrote to main: a duration counts from now, armed. Without
@@ -237,12 +248,30 @@ class Afk:
         rule gives ``since``, the user's last message, and ``why``, which the
         notice says. An IcronError leaves AFK as it was."""
         now = self.icron.clock()
+        self._prune_spent_off(now)
         old = self.job_id if self.sync() else None
-        job = self._schedule(now if since is None else since, text,
-                             after=self.icron.limits.min_delay)
-        if old is not None:
+        old_announced = self._was_announced() if old is not None else False
+        since_at = now if since is None else since
+        # Validate reminder before touching an existing job; when restarting at
+        # max_jobs, cancel the replaced job first so restarting uses 0 net slots.
+        reminder = self._reminder(since_at, text)
+        self._validate_reminder(reminder)
+        cancelled_old = False
+        if old is not None and self._user_pending_count() >= self.icron.limits.max_jobs:
             with suppress(IcronError):  # it ended meanwhile
                 self.icron.cancel(old, by="user")
+            cancelled_old = True
+        try:
+            job = self._schedule(since_at, text, after=self.icron.limits.min_delay)
+        except IcronError:
+            if cancelled_old:
+                self._clear()
+            raise
+        if old is not None and not cancelled_old:
+            with suppress(IcronError):  # it ended meanwhile
+                self.icron.cancel(old, by="user")
+        self._announced = old_announced
+        self._armed = False
         self.on_at = now
         self._refresh_until(now)
         head = ("afk: on again" if old is not None else "afk: on" if why is None
@@ -252,25 +281,39 @@ class Afk:
                      f"that you're away (job {job.job_id}). Your next message ends "
                      f"it{self._until_clause(now)}.")
 
-    def disable(self, how: str) -> None:
+    def disable(self, how: str, *, paired: bool = False) -> None:
         """Turn AFK off: cancel its job, which also withdraws a reminder that
         wasn't delivered yet. ``how`` is "message", the user's, or "time", a
         rule's, which leaves a duration disarmed (see __init__)."""
+        now = self.icron.clock()
         job_id, since, until, source = self.job_id, self.since, self.until, self.until_source
+        announced = self._was_announced()
         self._clear()
+        self._announced = False
         if how != "message":
             self._armed = False
         suspended = self.icron.main.state == "suspended"
         with suppress(IcronError):  # it ended meanwhile
             self.icron.cancel(job_id, by="user")
-        span = _span(self.icron.clock() - since)
+        span = _span(now - since)
         if how == "message":
             self._notice(f"afk: off after {span}: you wrote to main.")
+            if announced:
+                self._record_off(
+                    f"The user is no longer AFK (ended after {span}: they wrote to you).",
+                    now,
+                    paired=paired,
+                )
             return
         # Main that yielded until AFK's next reminder can't wake up now.
         waits = ("; main now waits for your message"
                  if suspended and self.icron.main.state != "suspended" else "")
         self._notice(f"afk: off at {_hm(until)} ({source}), after {span}{waits}.")
+        if announced:
+            self._record_off(
+                f"The user is no longer AFK (ended at {_hm(until)} by {source}, after {span}).",
+                now,
+            )
 
     def sync(self) -> bool:
         """Whether AFK is on: its job is pending. A job that ended another way,
@@ -280,12 +323,22 @@ class Afk:
             return False
         job = self._job()
         if job is not None and job.pending:
+            if job.delivered:
+                self._announced = True
             return True
         what = {"cancelled": "was cancelled", "failed": "failed"}.get(
             None if job is None else job.state, "ended")
-        self._notice(f"afk: off; its job {self.job_id} {what}.")
+        job_id = self.job_id
+        announced = self._announced or (job is not None and job.delivered)
+        self._notice(f"afk: off; its job {job_id} {what}.")
         self._clear()
+        self._announced = False
         self._armed = False
+        if announced:
+            self._record_off(
+                f"The user is no longer AFK (its job {job_id} {what}).",
+                self.icron.clock(),
+            )
         return False
 
     def tick(self, *, may_enable: bool) -> None:
@@ -299,12 +352,11 @@ class Afk:
         self._next_check = check + _CHECK_SECONDS
         now = self.icron.clock()
         on = self.sync()
+        was_on = on
         if on and self.until is not None and now >= self.until:
             self.disable("time")
             on = False
-        spent = self.rules[OFF].get("once")
-        if spent is not None and now >= spent.when.moment.timestamp():
-            del self.rules[OFF]["once"]  # whether AFK was on then or not
+        self._prune_spent_off(now)
         fired: Optional[Tuple[_Rule, str]] = None
         gone = []
         for cls in ("once", "daily", "after"):
@@ -313,12 +365,12 @@ class Afk:
                 continue
             if cls == "after":
                 idle = now - self._count_from
-                if (not on and fired is None and may_enable and self._armed
+                if (not was_on and not on and fired is None and may_enable and self._armed
                         and idle >= rule.when.seconds):
                     self._armed = False
                     fired = (rule, f"after {_span(idle)} without a message")
                 continue
-            if now < rule.next or not (on or may_enable):
+            if now < rule.next or not (was_on or may_enable):
                 continue
             at = rule.next
             if cls == "daily":  # on already, it waits for the next day
@@ -326,7 +378,7 @@ class Afk:
             else:
                 del self.rules[ON]["once"]
                 gone.append(f"autoafk: {rule.when} has passed, so that rule is gone.")
-            if not on and fired is None:
+            if not was_on and not on and fired is None:
                 fired = (rule, f"at {_hm(at)}")
         if fired is not None:
             self._enable_by_rule(*fired)
@@ -347,6 +399,7 @@ class Afk:
         kinds, with their sources, and AFK, if it's on. It's JSON, so that a
         reboot can carry it over."""
         on = self.sync()
+        self._prune_spent_off(self.icron.clock())
         return {
             "enable": self._rules_state(ON), "disable": self._rules_state(OFF),
             "enable_changed": self.changed[ON], "disable_changed": self.changed[OFF],
@@ -384,6 +437,7 @@ class Afk:
         self._count_from, self._armed = now, True
         afk = saved["afk"]
         old = self.job_id if self.sync() else None
+        old_announced = self._was_announced() if old is not None else False
         if old is not None:
             self._clear()
             with suppress(IcronError):  # it ended meanwhile
@@ -393,15 +447,31 @@ class Afk:
         elif afk["until"] is not None and afk["until"] <= now:
             state = f"off, since its end at {_hm(afk['until'])} passed in auto mode"
         else:
-            try:
-                job = self._schedule(afk["since"], afk["text"],
-                                     after=self.icron.limits.min_delay)
-            except IcronError as exc:
-                state = f"off, since its job couldn't start again: {exc}"
+            on_at = now if afk["on_at"] is None else afk["on_at"]
+            ends = self._ends(on_at, now)
+            next_until = min(ends)[0] if ends else None
+            if next_until is not None and next_until <= now:
+                state = f"off, since its end at {_hm(next_until)} passed in auto mode"
             else:
-                self.on_at = afk["on_at"]
-                self._refresh_until(now)
-                state = f"on since {_hms(afk['since'])} (job {job.job_id})"
+                try:
+                    job = self._schedule(afk["since"], afk["text"],
+                                         after=self.icron.limits.min_delay)
+                except IcronError as exc:
+                    state = f"off, since its job couldn't start again: {exc}"
+                else:
+                    self.on_at = afk["on_at"]
+                    self._armed = False
+                    self._refresh_until(now)
+                    state = f"on since {_hms(afk['since'])} (job {job.job_id})"
+        if self.job_id is not None:
+            self._announced = old_announced
+        else:
+            self._announced = False
+            if old_announced:
+                self._record_off(
+                    "The user is no longer AFK (/noauto ended auto mode's AFK).",
+                    now,
+                )
         rules = self._listing(ON, now)
         return state + (f", and it turns on {rules}" if rules else "")
 
@@ -412,8 +482,10 @@ class Afk:
         state's keys (cli._reboot_state): "autoafk", the rules' state, and,
         while AFK is on, "afk" (since, due, and until, as the first versions
         wrote it) and "afk_text"."""
-        carried = {"autoafk": self._autoafk_state()}
         job = None if self.job_id is None else self._job()
+        if job is not None and job.delivered:
+            self._announced = True
+        carried = {"autoafk": self._autoafk_state()}
         if job is not None and job.pending:
             carried["afk"] = {"since": self.since, "due": job.due, "until": self.until}
             if self.text is not None:
@@ -434,6 +506,8 @@ class Afk:
         self._seen, self._count_from = state["seen"], state["count_from"]
         self._armed = state["armed"]
         self.on_at = state.get("on_at")
+        self._announced = bool(state.get("announced", False))
+        self._pending_off = state.get("pending_off")
         lists = {ON: state.get("enable"), OFF: state.get("disable")}
         if "when" in state:
             lists[ON] = [] if state["when"] is None else [[state["when"], AUTOAFK]]
@@ -445,6 +519,8 @@ class Afk:
             for text, source in rules:
                 when = parse_afk_when(text)
                 if _passed(when, now):
+                    if kind == OFF and when.kind == "once":
+                        self._passed_off.append((when.moment.timestamp(), source))
                     self._notice(f"{_LABEL[kind]}: {when} passed during the reboot, so that "
                                  "rule is gone.")
                 else:
@@ -454,19 +530,36 @@ class Afk:
         """In a restarted CLI: AFK as a reboot carried it over, from its next
         reminder on (at once if that's past), unless its end passed
         meanwhile."""
-        now, soonest = self.icron.clock(), self.icron.limits.min_delay
+        now = self.icron.clock()
+        soonest, max_delay = self.icron.limits.min_delay, self.icron.limits.max_delay
         since, due, until = carried["since"], carried["due"], carried["until"]
         on_at = now if self.on_at is None else self.on_at
-        source = next((src for end, src in self._ends(on_at) if abs(end - (until or 0)) < 1),
+        candidates = [*self._ends(on_at, now, prune=False), *self._passed_off]
+        source = next((src for end, src in candidates if abs(end - (until or 0)) < 1),
                       AUTO_DISABLE)
+        if (until is None or until > now) and not self.changed[OFF] and self.rules[OFF]:
+            ends = self._ends(on_at, now)
+            if ends:
+                until, source = min(ends)
         if until is not None and until <= now:
+            self.on_at = None
             self._armed = False
             self._notice(f"afk: off at {_hm(until)} ({source}), during the reboot.")
+            if self._announced:
+                self._announced = False
+                self._record_off(
+                    f"The user is no longer AFK (ended at {_hm(until)} by {source}, "
+                    "during the reboot).",
+                    now,
+                )
             return
-        if due is not None and due >= now + soonest:
+        if due is not None and now + soonest <= due <= now + max_delay:
             job = self._schedule(since, text, at=datetime.fromtimestamp(due).astimezone())
+        elif due is not None and due > now + max_delay:
+            job = self._schedule(since, text, after=min(self.interval, max_delay))
         else:
             job = self._schedule(since, text, after=soonest)
+        self._armed = False
         self.on_at, self.until, self.until_source = on_at, until, source
         self._notice(f"afk: still on since {_hms(since)}, carried over the reboot (job "
                      f"{job.job_id}); next reminder at {_hms(job.due)}. Your next message ends "
@@ -497,6 +590,8 @@ class Afk:
             tail = f"/no{label} {when} removes this."
         self._notice(f"{label}: AFK {also}turns {kind} "
                      f"{self._describe(kind, when, now, detail=True)}{instead}. {tail}")
+        if kind == OFF and self.job_id is not None and self.until is not None and now >= self.until:
+            self.disable("time")
         return True
 
     def _remove_rule(self, kind: str, when: AfkWhen, now: float) -> bool:
@@ -538,7 +633,8 @@ class Afk:
         """Make ``when`` its class's rule of ``kind``. A duration that turns
         AFK on counts from now, armed (``fresh``), unless a reboot carried its
         count over."""
-        rule = _Rule(when, source, now)
+        set_at = (self.on_at if not fresh and kind == OFF and self.on_at is not None else now)
+        rule = _Rule(when, source, set_at)
         if kind == ON:
             if when.kind == "after":
                 if fresh:
@@ -550,18 +646,28 @@ class Afk:
         self.rules[kind][when.kind] = rule
         return rule
 
+    def _prune_spent_off(self, now: float) -> None:
+        spent = self.rules[OFF].get("once")
+        if spent is not None and now >= spent.when.moment.timestamp():
+            self._passed_off.append((spent.when.moment.timestamp(), spent.source))
+            del self.rules[OFF]["once"]
+
     def _refresh_until(self, now: float) -> None:
         """While AFK is on: the soonest end that a rule sets, and its source."""
+        self._prune_spent_off(now)
         if self.job_id is None:
             self.until = self.until_source = None
             return
-        ends = self._ends(now if self.on_at is None else self.on_at)
+        ends = self._ends(now if self.on_at is None else self.on_at, now)
         self.until, self.until_source = min(ends) if ends else (None, None)
 
-    def _ends(self, on_at: float) -> List[Tuple[float, str]]:
+    def _ends(self, on_at: float, now: Optional[float] = None, *,
+              prune: bool = True) -> List[Tuple[float, str]]:
         """Where each rule that turns AFK off ends AFK that turned on at
         ``on_at``: a duration after it, a time of day at its next after AFK
         turned on, or the rule was set, and a date and time at it."""
+        if prune and now is not None:
+            self._prune_spent_off(now)
         ends = []
         for rule in self.rules[OFF].values():
             when = rule.when
@@ -584,6 +690,10 @@ class Afk:
         state = {"seen": self._seen, "count_from": self._count_from, "armed": self._armed}
         if self.job_id is not None and self.on_at is not None:
             state["on_at"] = self.on_at
+        if self._announced:
+            state["announced"] = True
+        if self._pending_off is not None:
+            state["pending_off"] = self._pending_off
         for kind, key in ((ON, "enable"), (OFF, "disable")):
             if self.changed[kind]:
                 state[key] = self._rules_state(kind)
@@ -628,6 +738,7 @@ class Afk:
 
     def _rules_text(self, kind: str, now: float) -> str:
         """/autoafk or /autonoafk alone: when AFK turns on and off by itself."""
+        self._prune_spent_off(now)
         label = _LABEL[kind]
         on, off = self._listing(ON, now, detail=True), self._listing(OFF, now)
         mode = "in auto mode, until /noauto, " if self.in_auto else ""
@@ -648,6 +759,41 @@ class Afk:
         return False
 
     # The job.
+
+    def _was_announced(self) -> bool:
+        if self._announced:
+            return True
+        job = None if self.job_id is None else self._job()
+        return job is not None and job.delivered
+
+    def _user_pending_count(self) -> int:
+        return sum(job.pending and job.origin == "user" for job in self.icron.jobs(by="user"))
+
+    def _validate_reminder(self, reminder: str) -> None:
+        limit = self.icron.limits.max_chars
+        if len(reminder) > limit:
+            raise IcronError(f"icron.schedule(): message must be at most {limit} characters.")
+        try:
+            reminder.encode("utf-8")
+        except UnicodeError:
+            raise IcronError("icron.schedule(): message must be valid UTF-8 text.") from None
+
+    def _record_off(self, reason: str, now: float, *, paired: bool = False) -> None:
+        """Record an AFK ON -> OFF transition for model context.
+
+        When main is running and no paired user message is about to carry it, send an
+        immediate icron wake-up so the running turn sees AFK ended at its next
+        interrupt point; otherwise hold it so main's next turn or steer batch
+        prepends it without starting a spurious idle turn.
+        """
+        if not paired and self.icron.main.state == "running":
+            try:
+                self.icron.main.resume(reason)
+                self._pending_off = None
+                return
+            except IcronError:
+                pass
+        self._pending_off = f"{WAKE_HEADER} at {_iso(now)}.\n\nFrom /afk:\n{reason}"
 
     def _schedule(self, since: float, text: Optional[str], **when) -> Job:
         job = self.icron.schedule(self._reminder(since, text), every=self.interval, by="user",

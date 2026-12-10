@@ -744,7 +744,7 @@ class RebootTests(_AfkCase):
         self.assertEqual(carried["afk"], {"since": NOW + 60, "due": NOW + 61, "until": until})
         self.assertEqual(carried["afk_text"], "Back at 13:00.")
         self.assertEqual(carried["autoafk"], {
-            "seen": NOW, "count_from": NOW, "armed": True, "on_at": NOW + 60,
+            "seen": NOW, "count_from": NOW, "armed": False, "on_at": NOW + 60,
             "enable": [["18:00", "/autoafk"]], "disable": [["8h", "/autonoafk"]]})
         rebooted = cli._parse_reboot_state(json.loads(json.dumps(carried)))
         self.assertEqual((rebooted.afk, rebooted.afk_text, rebooted.autoafk, rebooted.auto,
@@ -886,7 +886,9 @@ class SessionTests(_IcronControllerCase):
         self.assertTrue(reminder.startswith(f"{WAKE_HEADER} at {_iso(NOW + 1)}."), reminder)
         self.assertTrue(reminder.endswith(f"(the user's, from /afk; due {_iso(NOW + 1)}, every "
                                           f"1800 s):\n{_reminder(NOW, 'Back soon.')}"), reminder)
-        self.assertEqual(_users(model.calls[2][0].items)[-1], "I'm back.")
+        users = _users(model.calls[2][0].items)
+        self.assertEqual(users[-1], "I'm back.")
+        self.assertIn("The user is no longer AFK (ended after 1s: they wrote to you).", users[-2])
         self.assertEqual(statuses[0], "idle | afk since 12:00 | icron: 1 job, next 12:30:01")
         self.assertEqual(statuses[1], "idle")
         texts = [item.text for item in terminal.items]
@@ -957,10 +959,151 @@ class RebootSessionTests(_RebootCase):
                 "--compaction-coldstart-reboot"], icron=icron)
         self.assertEqual(carried["afk"], {"since": NOW, "due": NOW + 1801, "until": None})
         self.assertEqual(carried["afk_text"], "Lunch.")
-        self.assertEqual(set(carried["autoafk"]), {"seen", "count_from", "armed", "on_at"})
+        self.assertEqual(set(carried["autoafk"]),
+                         {"seen", "count_from", "armed", "on_at", "announced"})
+        self.assertTrue(carried["autoafk"]["announced"])
         texts = [item.text for item in terminal.items]
         self.assertFalse(any("not rebooting" in text or "icron: dropped" in text
                              for text in texts), texts)
+
+
+class TransitionAndBugFixTests(_AfkCase):
+    def test_afk_off_transition_reaches_model_context_across_end_paths(self):
+        # 1. Cancelled before first reminder was delivered: no spurious AFK-off message.
+        job_id = self.turn_on()
+        self.enter(f"/cron cancel {job_id}")
+        self.assertIsNone(self.afk.take_off_message())
+        self.assertEqual(self.icron.undelivered(), 0)
+        # 2. Ended by auto_disable while main is running: immediate icron wake-up.
+        self.state.afk = self.afk = Afk(self.icron, AfkDefaults(auto_disable="30m"),
+                                        self.state.notice)
+        self.turn_on()
+        self.remind()
+        self.icron.begin_turn()
+        self.icron.take_wakes()
+        self.tick(30 * 60 - 1)
+        wake = self.icron.take_wakes()
+        self.assertIsNotNone(wake)
+        self.assertIn("The user is no longer AFK (ended at 12:30 by [afk] auto_disable, after 30m).",
+                      wake.text())
+        self.end_turn()
+        # 3. Ended by /cron cancel while idle: queued in pending_off (no unsolicited turn),
+        #    and prepended to the next query.
+        job_id = self.turn_on()
+        self.remind()
+        self.icron.take_wakes()
+        self.enter(f"/cron cancel {job_id}")
+        self.assertEqual(self.icron.undelivered(), 0)
+        first = cli._Submission("Next question.", cli.Message("user", "Next question."))
+        turn_text, interaction = cli._take_query(self.state, first, model_ready=True)
+        self.assertEqual(turn_text, "Next question.")
+        self.assertEqual(len(interaction.items), 2)
+        self.assertIn(f"The user is no longer AFK (its job {job_id} was cancelled).",
+                      interaction.items[0].content_text)
+        self.assertEqual(interaction.items[1].content_text, "Next question.")
+        # 4. Ended by /task while a turn is running: notifies the running turn immediately.
+        self.turn_on()
+        self.remind()
+        self.icron.begin_turn()
+        self.icron.take_wakes()
+        self.state.turn_active = True
+        self.enter("/task Later task.")
+        wake = self.icron.take_wakes()
+        self.assertIsNotNone(wake)
+        self.assertIn("The user is no longer AFK", wake.text())
+        self.state.turn_active = False
+        self.end_turn()
+        # 5. Expired during reboot when previously announced: queued for next turn.
+        afk2 = Afk(self.icron, AfkDefaults(), self.state.notice)
+        afk2.restore_autoafk({"seen": NOW - 3600, "count_from": NOW - 3600, "armed": False,
+                              "on_at": NOW - 3600, "announced": True})
+        afk2.restore({"since": NOW - 3600, "due": NOW + 600, "until": NOW - 60})
+        off = afk2.take_off_message()
+        self.assertIsNotNone(off)
+        self.assertIn("during the reboot", off)
+
+    def test_afk_restart_works_at_max_jobs(self):
+        for _ in range(15):
+            self.icron.schedule("ping", after=600, by="user", via="/cron")
+        first = self.turn_on("/afk First.")
+        self.remind()
+        self.icron.take_wakes()
+        # At 16/16 user jobs, restarting /afk replaces the existing AFK job cleanly.
+        notices = self.enter("/afk Second.")
+        second = self.afk.job_id
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.job(first).state, "cancelled")
+        self.assertEqual(self.job(second).state, "scheduled")
+        self.assertTrue(notices[0].startswith("afk: on again, with your text;"), notices)
+        # Announced state carried over from first job even before second job fires.
+        self.enter(f"/cron cancel {second}")
+        self.assertIsNotNone(self.afk.take_off_message())
+
+    def test_spent_off_once_rule_does_not_kill_new_afk(self):
+        ts = datetime.fromtimestamp(NOW + 60).astimezone().strftime("%Y-%m-%d %H:%M")
+        self.state.afk = self.afk = Afk(self.icron, AfkDefaults(auto_disable=ts),
+                                        self.state.notice)
+        self.clock.now = NOW + 60.5  # 0.5s past the "once" rule, before tick() ran
+        notices = self.enter("/afk")
+        self.assertEqual(notices, [_on(self.afk.job_id)])
+        self.assertIsNone(self.afk.until)
+        self.assertEqual(self.tick(5), [])
+        self.assertIsNotNone(self.afk.job_id)
+
+    def test_autonoafk_already_elapsed_disables_afk_immediately(self):
+        job_id = self.turn_on()
+        self.clock.now += 2 * 3600
+        notices = self.enter("/autonoafk 1h")
+        self.assertEqual(len(notices), 2)
+        self.assertTrue(notices[0].startswith("autonoafk: AFK turns off once it has been on 1h"))
+        self.assertTrue(notices[1].startswith("afk: off at 13:00 (/autonoafk), after 2h."))
+        self.assertIsNone(self.afk.job_id)
+        self.assertEqual(self.job(job_id).state, "cancelled")
+
+    def test_off_and_on_rules_at_same_timestamp_do_not_reenable_in_same_tick(self):
+        self.state.afk = self.afk = Afk(
+            self.icron, AfkDefaults(auto_enable="13:00", auto_disable="1h"), self.state.notice)
+        job_id = self.turn_on()
+        notices = self.tick(3600)  # 13:00: auto_disable ends AFK, auto_enable must NOT fire now
+        self.assertEqual(notices, ["afk: off at 13:00 ([afk] auto_disable), after 1h."])
+        self.assertIsNone(self.afk.job_id)
+        self.assertEqual(self.job(job_id).state, "cancelled")
+        # Daily 13:00 advanced to tomorrow.
+        self.assertEqual(self.tick(60), [])
+        self.assertIsNone(self.afk.job_id)
+
+    def test_reboot_restore_preserves_daily_source_clears_on_at_clamps_due_and_refreshes_catalog(self):
+        # 1. Daily /autonoafk passed during reboot: source stays /autonoafk, on_at is cleared.
+        self.enter("/autonoafk 12:30")
+        self.turn_on()
+        self.afk.freeze()
+        carried = self.afk.carried
+        self.icron.cancel(self.afk.job_id, by="user")
+        self.clock.now = NOW + 31 * 60  # 12:31
+        afk2 = Afk(self.icron, AfkDefaults(), self.state.notice)
+        _notices(self.state)
+        afk2.restore_autoafk(carried["autoafk"])
+        afk2.restore(carried["afk"], carried.get("afk_text"))
+        self.assertEqual(_notices(self.state),
+                         ["afk: off at 12:30 (/autonoafk), during the reboot."])
+        self.assertIsNone(afk2.on_at)
+        self.assertIsNone(afk2.job_id)
+        # 2. Backward clock step (due > now + max_delay): clamps instead of failing.
+        afk3 = Afk(self.icron, AfkDefaults(), self.state.notice)
+        far_due = self.clock.now + self.icron.limits.max_delay + 3600
+        afk3.restore({"since": self.clock.now - 60, "due": far_due, "until": None})
+        self.assertIsNotNone(afk3.job_id)
+        self.assertLessEqual(self.job(afk3.job_id).due,
+                             self.clock.now + self.icron.limits.max_delay)
+        self.icron.cancel(afk3.job_id, by="user")
+        # 3. Edited catalog [afk] auto_disable picked up on restore when not changed by command.
+        afk4 = Afk(self.icron, AfkDefaults(auto_disable="1h"), self.state.notice)
+        afk4.restore_autoafk({"seen": self.clock.now - 600, "count_from": self.clock.now - 600,
+                              "armed": False, "on_at": self.clock.now - 600})
+        afk4.restore({"since": self.clock.now - 600, "due": self.clock.now + 600, "until": None})
+        self.assertEqual(afk4.until, self.clock.now - 600 + 3600)
+        self.assertEqual(afk4.until_source, "[afk] auto_disable")
+        self.icron.cancel(afk4.job_id, by="user")
 
 
 if __name__ == "__main__":

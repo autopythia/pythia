@@ -1086,7 +1086,7 @@ class _UIState:
         elif self.afk is not None:
             # Typed input, for main: only the user's own text comes here, not
             # icron's wake-ups or the tools' messages.
-            self.afk.message()
+            self.afk.message(paired=steered or not self.turn_active)
         if not submission.steers and self.phase not in {"idle", "failed", "auth needed"}:
             self.notice("Queued as the next query; it waits for the current turn to end.")
         if flush is not None:
@@ -2124,6 +2124,10 @@ def _take_interrupt(state: _UIState) -> _Interrupt:
             wakeup = None if state.icron is None else state.icron.take_wakes()
             if wakeup is not None:  # None: withdrawn since it was queued
                 messages.append(Message("user", wakeup.text()))
+    if messages and state.afk is not None:
+        off = state.afk.take_off_message()
+        if off is not None:
+            messages.insert(0, Message("user", off))
     return _Interrupt(tuple(records), tuple(messages))
 
 
@@ -2149,7 +2153,12 @@ def _take_query(state: _UIState, first: _Submission, *, model_ready: bool) -> Tu
             entry = _wake_submission(state, model_ready)
         if entry is not None:
             batch.append(entry)
-    return ("\n\n".join(s.text for s in batch), UserInteraction(tuple(s.message for s in batch)))
+    items = [s.message for s in batch]
+    if state.afk is not None:
+        off = state.afk.take_off_message()
+        if off is not None:
+            items.insert(0, Message("user", off))
+    return ("\n\n".join(s.text for s in batch), UserInteraction(tuple(items)))
 
 
 # Records of the user's commands (doc/cli-slash-commands-plan.md): a
@@ -2810,11 +2819,14 @@ def _is_autoafk_state(state) -> bool:
     on_at, a time, while AFK is on; and enable and disable, the rules that
     commands or auto mode changed (_is_rules). Or when, in 33b31af's shape:
     the one rule that turned AFK on, or null."""
-    required, optional = {"seen", "count_from", "armed"}, {"on_at", "enable", "disable", "when"}
+    required = {"seen", "count_from", "armed"}
+    optional = {"on_at", "enable", "disable", "when", "announced", "pending_off"}
     if not (isinstance(state, dict) and required <= set(state) <= required | optional
             and _is_time(state["seen"]) and _is_time(state["count_from"])
             and isinstance(state["armed"], bool)
-            and ("on_at" not in state or _is_time(state["on_at"]))):
+            and ("on_at" not in state or _is_time(state["on_at"]))
+            and ("announced" not in state or isinstance(state["announced"], bool))
+            and ("pending_off" not in state or _is_afk_text(state["pending_off"]))):
         return False
     if "when" in state and not (state["when"] is None or _is_rule(state["when"])):
         return False
@@ -3842,6 +3854,12 @@ async def _drive_interaction_body(
                 await _append(context, user.context_items(), state, writer)
                 state.displays.extend(user.display_items())
             else:  # /retry, /continue, or a resumed save's new instructions
+                if should_sample and state.afk is not None:
+                    off = state.afk.take_off_message()
+                    if off is not None:
+                        note = UserInteraction((Message("user", off),))
+                        await _append(context, note.context_items(), state, writer)
+                        state.displays.extend(note.display_items())
                 turn_text = _last_user_text(context)
             if should_sample:
                 sampling_attempt = True

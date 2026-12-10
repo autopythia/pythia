@@ -240,6 +240,12 @@ class NoautoJobTests(_AutoCase):
         self.icron.take_wakes()
         self.assertEqual(self.job(job_id).state, "scheduled")  # its run ended once queued
         self.enter("/noauto")
+        # Ending auto's AFK mid-turn notifies the running turn via a host wake-up
+        # (not from the cancelled AFK job); after that wake-up, nothing fires.
+        wake = self.icron.take_wakes()
+        self.assertIsNotNone(wake)
+        self.assertEqual([(d.job, d.origin) for d in wake.deliveries], [(None, "host")])
+        self.assertIn("The user is no longer AFK (/noauto ended auto mode's AFK).", wake.text())
         self.stopped(job_id)
         self.end_turn()
         self.stopped(job_id)
@@ -256,6 +262,20 @@ class NoautoJobTests(_AutoCase):
         self.assertEqual(len({first, again, job_id}), 3)
         self.enter("/noauto")
         self.stopped(first, again, job_id)
+
+    def test_auto_at_max_jobs_replaces_existing_afk_job_cleanly(self):
+        self.state.afk = self.afk = Afk(self.icron, AfkDefaults(auto_disable="1h"),
+                                        self.state.notice)
+        self.state.auto = self.auto = _auto(self.state, self.afk)
+        for _ in range(15):
+            self.icron.schedule("ping", after=600, by="user", via="/cron")
+        old = self.turn_on("/afk Old note.")
+        notices = self.enter("/auto")
+        self.assertTrue(self.auto.on)
+        self.assertNotEqual(self.afk.job_id, old)
+        self.assertEqual(self.job(old).state, "cancelled")
+        self.assertEqual(_afk_jobs(self.icron), [self.afk.job_id])
+        self.assertFalse(any("not turned on" in n for n in notices), notices)
 
     def test_main_that_yielded_until_afk_s_reminder_then_waits_for_your_message(self):
         self.enter("/auto")
