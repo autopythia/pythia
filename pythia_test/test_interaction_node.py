@@ -2096,6 +2096,41 @@ class GrowTests(unittest.TestCase):
                        message("user", "Wake-up from icron, by hand.")):
             self.assertFalse(view.woke(record), record)
 
+    def test_icron_error_wake_ups_show_with_error_tone(self):
+        err_repeat = (
+            "Wake-up from icron at 2026-12-09T12:01:00+00:00.\n\n"
+            "Job abcd-1 (your code; due 2026-12-09T12:01:00+00:00, every 60 s) "
+            "failed and ended (it will not run again):\nError:\n  ZeroDivisionError: division by zero"
+        )
+        err_bg = (
+            "Wake-up from icron at 2026-12-09T12:02:00+00:00.\n\n"
+            "Background task from job abcd-2 (your code) failed "
+            "(Task exception was never retrieved):\nError:\n  RuntimeError: boom"
+        )
+        normal_with_failed_body = (
+            "Wake-up from icron at 2026-12-09T12:03:00+00:00.\n\n"
+            "Job abcd-3 (your code; due 2026-12-09T12:03:00+00:00):\n"
+            "[disk check] probe failed:\n89% /"
+        )
+        self.append([
+            *answer(), summary(),
+            message("user", err_repeat), BOUNDARY, *answer("Fixed."), summary(),
+            message("user", err_bg), BOUNDARY, *answer("Fixed bg."), summary(),
+            message("user", normal_with_failed_body), BOUNDARY, *answer("Checked."), summary(),
+        ])
+        steps = self.steps("lem/facts/c/1")
+        items = {fields["line"]: fields for _, rel, fields in steps if rel == "Item"}
+        lones = [fields["line"] for _, rel, fields in steps if rel == "Lone"]
+        self.assertEqual(lones, [12, 18, 24])
+        self.assertEqual(items[12]["tone"], "Error")
+        self.assertEqual(items[18]["tone"], "Error")
+        # A normal icron message whose body mentions "failed:" keeps the User tone.
+        self.assertEqual(items[24]["tone"], "User")
+        # Legacy HTML renderer also assigns the err class to icron error wake-ups.
+        renderer = self.app.pages._renderer(self.app.pages.roots.get("1"))
+        self.assertEqual(renderer.shown(message("user", err_repeat)).css, "err")
+        self.assertEqual(renderer.shown(message("user", normal_with_failed_body)).css, "user")
+
     def test_a_message_shows_whole_up_to_its_cut(self):
         text = " ".join(["word"] * 1200)  # 5,999 characters, past the plain pages' cut
         self.append([message("assistant", text), sample(), SAMPLE_END])

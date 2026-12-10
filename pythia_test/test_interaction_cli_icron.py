@@ -416,6 +416,53 @@ class WakeUpTests(_IcronControllerCase):
         self.assertEqual(_users(model.calls[2][0].items)[-1], "Next query.")
         self.assertTrue(_users(model.calls[3][0].items)[-1].endswith("):\nFrom icron."))
 
+    async def test_failed_main_code_job_during_tool_call_notifies_cli_and_steers_model(self):
+        probe, entered, release = _blocking_probe()
+        model = _Model(self.path,
+                       _calls(_icron("c1", call="schedule(every=60)",
+                                     code="print('checking')\n1 / 0"),
+                              ToolCall("probe", "p1", "{}")),
+                       _answer("Saw the job error and fixed it."))
+        terminal = _Terminal(_once([
+            (lambda t, s: entered.is_set(), lambda t: self.advance(60)),
+            (lambda t, s: "icron: 1 due" in s, lambda t: release.set()),
+            (_idle_with("[assistant] Saw the job error and fixed it."), _exit)]))
+        try:
+            self.assertEqual(await self._run(model, terminal, ["--prompt", "hello"], (probe,)), 0)
+        finally:
+            release.set()
+        self.assertEqual(len(model.calls), 2)
+        items = model.calls[1][0].items
+        self.assertEqual(items[-2], ToolResult("p1", "probed"))
+        wake = items[-1].content_text
+        self.assertTrue(wake.startswith(f"{WAKE_HEADER} at "), wake)
+        self.assertIn("failed and ended (it will not run again):\nOutput:\n  checking\nError:\n",
+                      wake)
+        self.assertIn("ZeroDivisionError: division by zero", wake)
+        # Option 2B: CLI notice was emitted too.
+        texts = _texts(terminal)
+        self.assertTrue(any(text.startswith("[cli] icron: job ") and "ZeroDivisionError" in text
+                            for text in texts), texts)
+
+    async def test_failed_main_code_job_while_idle_starts_a_recovery_turn(self):
+        model = _Model(self.path,
+                       _calls(_icron("c1", call="schedule(every=60)",
+                                     code="raise ValueError('poller broke')")),
+                       _answer("Scheduled poller."),
+                       _answer("Recovered poller."))
+        terminal = _Terminal(_once([
+            (_idle_with("[assistant] Scheduled poller."), lambda t: self.advance(60)),
+            (_idle_with("[assistant] Recovered poller."), _exit)]))
+        self.assertEqual(await self._run(model, terminal, ["--prompt", "hello"]), 0)
+        self.assertEqual(len(model.calls), 3)
+        wake = _users(model.calls[2][0].items)[-1]
+        self.assertTrue(wake.startswith(f"{WAKE_HEADER} at "), wake)
+        self.assertIn("failed and ended (it will not run again):", wake)
+        self.assertIn("ValueError: poller broke", wake)
+        texts = _texts(terminal)
+        self.assertTrue(any(text.startswith("[cli] icron: job ")
+                            and "ValueError: poller broke" in text for text in texts), texts)
+
     async def test_main_s_code_drives_main_until_the_tests_pass(self):
         code = ("for attempt in range(3):\n"
                 "    if attempt == 2:\n"

@@ -39,9 +39,10 @@ from ..compaction import _LEGACY_COLDSTART_POINTER_PREFIX as LEGACY_POINTER_PREF
 from ..compaction import _LEGACY_SUMMARY_PREFIX as LEGACY_SUMMARY_PREFIX
 from ..display import _describe_non_text_source, _runs_text
 from ..display import _format_byte_count as byte_count
+from ..loop.icron import is_error_wakeup
 from ..registry import KEY_STEM, Entry, abbreviate, save_prefix_of
-from .contexts import (BAD, Context, Roots, TurnRow, key_of, message_content, parse,
-                       shown_path)
+from .contexts import (BAD, Context, Roots, TurnRow, content_text, key_of, message_content,
+                       parse, shown_path)
 from .styles import DEFAULT_STYLE, FIELD, Style, Styles
 
 # Where the plain pages are, past the base: the glui view's pages took their place.
@@ -871,6 +872,8 @@ class Renderer:
             if len(source_lines) > 1:
                 parts.append(Block("\n".join(source_lines), links=tuple(links)))
         css = role if role in ("user", "assistant") else ""
+        if role == "user" and is_error_wakeup(content_text(content)):
+            css = "err"
         return css, f"[{role}]", None, tuple(parts)
 
     def _reasoning(self, record: dict):

@@ -160,12 +160,13 @@ class ExecResult:
 
 @dataclass(frozen=True)
 class Delivery:
-    """One wake-up: what a run sent main, or the end of one of main's jobs."""
+    """One wake-up: what a run sent main, the end of one of main's jobs, or an
+    asynchronous error from main's code."""
 
     job: Optional[Job]       # None: host code that ran outside any run
     origin: str
     text: str
-    kind: str = "message"    # or "end"
+    kind: str = "message"    # "message", "end", or "error"
     due: Optional[float] = None  # the slot that fired the run that sent it
     merged: int = 0          # firings merged into that run by the delivery
 
@@ -187,12 +188,16 @@ class Wakeup:
             head += " It resumes your turn that ended with yield."
         parts = [head]
         for delivery in self.deliveries:
-            label = _delivery_label(delivery)
             parts.append("")
-            if delivery.kind == "end":
-                parts.append(f"{label} {delivery.text}")
+            if delivery.kind == "error":
+                if delivery.job is not None:
+                    parts.append(f"{_delivery_label(delivery)} {delivery.text}")
+                else:
+                    parts.append(delivery.text)
+            elif delivery.kind == "end":
+                parts.append(f"{_delivery_label(delivery)} {delivery.text}")
             else:
-                parts += [f"{label}:", delivery.text]
+                parts += [f"{_delivery_label(delivery)}:", delivery.text]
         return "\n".join(parts)
 
 
@@ -431,7 +436,10 @@ class Icron:
         self._counter = 0
         self._jobs: Dict[JobId, _Job] = {}  # every job that hasn't ended
         self._ended = deque(maxlen=_ENDED_KEPT)
+        self._job_origins: Dict[JobId, str] = {}  # job_id -> origin, for detached loop errors
         self._wakes: List[_Wake] = []  # sent, not yet delivered
+        self._loop_errors_dropped = 0  # detached loop errors omitted past the queue cap
+        self._loop_error_base: Optional[str] = None
         self._delivered: List[_Wake] = []  # delivered since the last handoff
         self._handoff_waiters: list = []
         self._namespaces: dict = {}
@@ -647,6 +655,7 @@ class Icron:
                        due=due, every=every, remaining=remaining, via=via, text=text,
                        call=_making_call(by))
             self._jobs[job_id] = job
+            self._record_origin_locked(job_id, by)
             snapshot = job.snapshot()
         self._poke()
         return snapshot
@@ -693,6 +702,7 @@ class Icron:
             run._caller_waits = True
             job.run = run
             self._jobs[job_id] = job
+            self._record_origin_locked(job_id, by)
         try:
             self._loop.call_soon_threadsafe(self._spawn, run)
         except RuntimeError:  # the loop closed meanwhile
@@ -925,6 +935,8 @@ class Icron:
             if not self._wakes:
                 return None
             wakes, self._wakes = self._wakes, []
+            self._loop_errors_dropped = 0
+            self._loop_error_base = None
             resumes = self._state == "suspended"
             if resumes:  # the suspension ends with this delivery
                 self._state, self._suspended_on = "running", None
@@ -1014,6 +1026,11 @@ class Icron:
     def _new_id_locked(self) -> JobId:
         self._counter += 1
         return f"{self._prefix}-{self._counter}"
+
+    def _record_origin_locked(self, job_id: JobId, origin: str) -> None:
+        self._job_origins[job_id] = origin
+        if len(self._job_origins) > 4096:
+            del self._job_origins[next(iter(self._job_origins))]
 
     def _check_room_locked(self, call: str, by: str) -> None:
         if by == "host":
@@ -1130,8 +1147,8 @@ class Icron:
             if self._closed or self._stopping:
                 raise IcronError(f"{call}: icron is stopping; nothing was sent.")
             origin = "host" if run is None else run.origin
-            if origin != "host" and sum(wake.origin == origin for wake in self._wakes) \
-                    >= self._limits.max_jobs:
+            if origin != "host" and sum(wake.origin == origin and wake.kind == "message"
+                                        for wake in self._wakes) >= self._limits.max_jobs:
                 raise IcronError(f"{call}: {self._limits.max_jobs} wake-ups from "
                                  f"{_WHO[origin]} code already wait for delivery.")
             job = None if run is None else run._job
@@ -1230,8 +1247,18 @@ class Icron:
             loop.run_until_complete(self._watch(ready))
         except BaseException as exc:
             ready.set()
+            deliver = False
+            with self._lock:
+                if not self._closed and not self._stopping:
+                    self._wakes.append(_Wake(None, None, _watcher_error_text(exc), "error",
+                                             None, "main"))
+                    deliver = True
+                    self._release_if_idle_locked()
+                    self._changed.notify_all()
             self._say(f"icron: the watcher stopped ({type(exc).__name__}); no job runs "
                       "again.")
+            if deliver:
+                self._call_deliver()
         finally:
             try:
                 loop.run_until_complete(loop.shutdown_asyncgens())
@@ -1423,19 +1450,27 @@ class Icron:
             if run._stream:
                 notices = self._stream_end_locked(run)
             if outcome != "done" or job.due is None or job.cancelled:
+                had_more = job.due is not None
                 self._end_locked(job, outcome)
-                # The end of a code job goes where nobody has it yet: to a
-                # suspended main that waits for it, or to a notice. A cancel's
-                # caller knows of it, and a message job's message was its point.
+                # Errors in main's background jobs always reach main (as an
+                # error wake-up) and also notify the CLI. Normal ends of main's
+                # code jobs reach main only while suspended with no prior wake;
+                # otherwise, and for user/host jobs, only a CLI notice is sent.
                 if not self._closed and not self._stopping and not run._stream \
-                        and not run._caller_waits and job.kind != "message" \
-                        and outcome != "cancelled":
-                    if self._end_reaches_main_locked(job):
-                        self._wakes.append(_Wake(job, run, _end_text(job, run), "end", None,
-                                                 job.origin))
+                        and not run._caller_waits and outcome != "cancelled":
+                    if job.origin == "main" and outcome == "failed":
+                        self._wakes.append(_Wake(
+                            job, run, _error_text(job, run, had_more=had_more),
+                            "error", None, job.origin))
                         deliver = True
-                    elif job.origin != "host" or outcome == "failed":
                         notices.append(_end_notice(job, run))
+                    elif job.kind != "message":
+                        if self._end_reaches_main_locked(job):
+                            self._wakes.append(_Wake(job, run, _end_text(job, run), "end", None,
+                                                     job.origin))
+                            deliver = True
+                        elif job.origin != "host" or outcome == "failed":
+                            notices.append(_end_notice(job, run))
                 self._release_if_idle_locked()
             else:
                 job.state = "scheduled"
@@ -1508,12 +1543,80 @@ class Icron:
                     return ExecResult(state, run.output(), job=job.snapshot(), reason=reason)
                 self._changed.wait(left if cancel is None else min(left, 0.05))
 
+    def _attribute_loop_exception_locked(self, context) -> Tuple[Optional[str], Optional[JobId]]:
+        """Best-effort attribution of an asyncio loop exception to (origin, job_id)."""
+        future = context.get("future") or context.get("task")
+        if future is not None:
+            get_ctx = getattr(future, "get_context", None)
+            if callable(get_ctx):
+                try:
+                    run = get_ctx().get(_CURRENT_RUN)
+                except Exception:
+                    run = None
+                if run is not None:
+                    return run.origin, run.job_id
+            get_coro = getattr(future, "get_coro", None)
+            if callable(get_coro):
+                coro = get_coro()
+                code = getattr(coro, "cr_code", None) or getattr(coro, "gi_code", None)
+                job_id = None if code is None else _job_id_from_filename(code.co_filename)
+                if job_id is not None:
+                    return self._job_origins.get(job_id), job_id
+        exception = context.get("exception")
+        tb = getattr(exception, "__traceback__", None)
+        while tb is not None:
+            job_id = _job_id_from_filename(tb.tb_frame.f_code.co_filename)
+            if job_id is not None:
+                return self._job_origins.get(job_id), job_id
+            tb = tb.tb_next
+        handle = context.get("handle")
+        callback = getattr(handle, "_callback", None)
+        code = getattr(callback, "__code__", None)
+        if code is not None:
+            job_id = _job_id_from_filename(code.co_filename)
+            if job_id is not None:
+                return self._job_origins.get(job_id), job_id
+        if set(self._namespaces) == {"main"}:
+            return "main", None
+        return None, None
+
     def _loop_exception(self, loop, context) -> None:
         if self._closed:
             return
+        raw_message = str(context.get("message") or "error in the watcher loop")
+        message = " ".join(raw_message.split()) or "error in the watcher loop"
         exception = context.get("exception")
-        detail = "" if exception is None else f" ({type(exception).__name__})"
-        self._say(f"icron: {context.get('message', 'error in the watcher loop')}{detail}")
+        if exception is None:
+            detail = ""
+        else:
+            exc_text = " ".join(str(exception).split())
+            summary = f"{type(exception).__name__}: {exc_text}" if exc_text else type(exception).__name__
+            detail = f" ({_clip_head(summary, 300)})"
+        deliver = False
+        with self._lock:
+            if not self._closed and not self._stopping:
+                origin, job_id = self._attribute_loop_exception_locked(context)
+                if origin == "main":
+                    pending = [wake for wake in self._wakes
+                               if wake.kind == "error" and wake.job is None
+                               and wake.origin == "main"]
+                    if len(pending) < self._limits.max_jobs:
+                        self._wakes.append(_Wake(
+                            None, None, _loop_error_text(message, exception, job_id),
+                            "error", None, "main"))
+                        deliver = True
+                        self._changed.notify_all()
+                    else:
+                        self._loop_errors_dropped += 1
+                        last = pending[-1]
+                        if self._loop_error_base is None:
+                            self._loop_error_base = last.text
+                        dropped = self._loop_errors_dropped
+                        last.text = (f"{self._loop_error_base}\n(+{dropped} more background task "
+                                     f"error{'s' if dropped != 1 else ''} omitted)")
+        self._say(f"icron: {message}{detail}")
+        if deliver:
+            self._call_deliver()
 
 
 def log_state(items: Sequence[InteractionItem], *, now: Optional[float] = None) -> Optional[str]:
@@ -1978,9 +2081,7 @@ def _whose(job) -> str:
 
 
 def _end_text(job: _Job, run: Run) -> str:
-    """A wake-up's text for the end of one of main's jobs."""
-    if run._outcome == "failed":
-        return f"failed:\n{run._error}"
+    """A wake-up's text for the normal quiet end of one of main's code jobs."""
     text = "ended without a message for you."
     output = run.output()
     text += f" Its last output:\n{output.rstrip()}" if output.strip() else " It printed nothing."
@@ -1989,8 +2090,64 @@ def _end_text(job: _Job, run: Run) -> str:
     return text
 
 
+def _error_text(job: _Job, run: Run, *, had_more: bool = False) -> str:
+    """A wake-up's text for a failed run of one of main's jobs, with Output and
+    Error blocks matching exec's tool-result format."""
+    head = "failed and ended (it will not run again):" if had_more else "failed:"
+    lines = [head]
+    lines += _block("Output", run.output())
+    lines += _block("Error", run._error or "")
+    return "\n".join(lines)
+
+
+def _loop_error_text(message: str, exc: Optional[BaseException],
+                     job_id: Optional[JobId]) -> str:
+    """A wake-up's text for a detached task / event-loop exception from main's code."""
+    label = " ".join(message.split()) or "error in the watcher loop"
+    if job_id is not None:
+        head = f"Background task from job {job_id} (your code) failed ({label}):"
+    else:
+        head = f"Error in icron event loop ({label}):"
+    body = _format_error(exc) if exc is not None else message
+    return "\n".join([head, *_block("Error", body)])
+
+
+def _watcher_error_text(exc: BaseException) -> str:
+    """A wake-up's text when the watcher loop exits unexpectedly."""
+    head = f"icron watcher stopped ({type(exc).__name__}); scheduled jobs will not run again:"
+    return "\n".join([head, *_block("Error", _format_error(exc))])
+
+
+def _job_id_from_filename(filename: str) -> Optional[JobId]:
+    if filename.startswith("<icron ") and filename.endswith(">"):
+        return filename[len("<icron "):-1]
+    return None
+
+
+_ERROR_WAKE_LINE = re.compile(
+    r"^(?:"
+    r"Job [a-z0-9]{4}-\d+ \([^\n]+\) failed(?: and ended \(it will not run again\))?:"
+    r"|Background task from job [a-z0-9]{4}-\d+ \(your code\) failed \([^\n]+\):"
+    r"|Error in icron event loop \([^\n]+\):"
+    r"|icron watcher stopped \([^\n]+\); scheduled jobs will not run again:"
+    r")$"
+)
+
+
+def is_error_wakeup(text: str) -> bool:
+    """Whether ``text`` is an icron wake-up message reporting an error."""
+    if not text.startswith(f"{WAKE_HEADER} at "):
+        return False
+    for block in text.split("\n\n")[1:]:
+        first = block.split("\n", 1)[0]
+        if _ERROR_WAKE_LINE.match(first):
+            return True
+    return False
+
+
 def _end_notice(job: _Job, run: Run) -> str:
-    head = f"icron: job {job.job_id} ({_WHO[job.origin]} code)"
+    suffix = " code" if job.kind != "message" else ""
+    head = f"icron: job {job.job_id} ({_WHO[job.origin]}{suffix})"
     if run._outcome == "failed":
         last = (run._error or "").strip().splitlines()[-1:] or ["?"]
         return f"{head} failed: {_clip_head(last[0], 300)}"
@@ -2162,8 +2319,9 @@ _SUMMARIES = {
              "works. Returns what it printed, its last expression's value, or the traceback; if "
              "it still runs after wait seconds (at most {max_wait}), it goes on as a job."),
     "schedule": ("a job that sends you message, or runs the code field. Code sends you nothing "
-                 "unless it calls main.resume(text); a code job's end, with its output or error, "
-                 "reaches you only while you wait in a yield. It first fires after "
+                 "unless it calls main.resume(text); errors in your code always reach you with "
+                 "their output and traceback (ending a failed job), while a code job's normal "
+                 "end reaches you only while you wait in a yield. It first fires after "
                  "`after` seconds, or at `at` (ISO 8601, best with a UTC offset), or else "
                  "in `every` seconds; with every it repeats, count times in all (default: "
                  "no limit). "
@@ -2244,8 +2402,10 @@ _HELP_REST = (
     "before your next sample, once the current tool batch is done; between turns, they start "
     "one, and after a yield they resume you. Each names the job it comes from. Code sends "
     "them with main.resume(text); what it prints stays in its run's output, which jobs() "
-    "shows. A code job's end, with its output, value, or error, comes as one only while you "
-    "wait in a yield; otherwise only the user sees a notice of it.\n"
+    "shows. Errors in your code jobs, backgrounded exec runs, or detached tasks always reach "
+    "you as a message with their output and traceback (and a failed run ends its job). A code "
+    "job's normal end, with its output or value, comes as one only while you wait in a yield; "
+    "otherwise only the user sees a notice of it.\n"
     "Limits:\n"
     "  {max_jobs} pending jobs and {max_jobs} undelivered messages each, for you and for the "
     "user; after from {min_delay} to {max_delay} seconds ({max_days}); `at` up to {max_days} "
@@ -2284,8 +2444,8 @@ _DETAILS = {
         "The call returns when the code ends, sends you a message (you get it after this tool "
         "batch), or awaits the end of your turn; when wait runs out; when the user interrupts "
         "the wait; or at the call's deadline. Code still running then goes on as a job, which "
-        "jobs() lists and cancel() ends; if you yield meanwhile, its next message or its end "
-        "resumes you.\n"
+        "jobs() lists and cancel() ends; if it later fails, its output and traceback reach you "
+        "as a message, and if you yield meanwhile, its next message or its end resumes you.\n"
         "The result's first line is Script completed, Script failed, Script cancelled, Script "
         "running with job ID …, or Script pending with job ID … until icron's event loop is "
         "free. Then the call's wall time, with the reason in parentheses when the code didn't "
@@ -2317,9 +2477,10 @@ _DETAILS = {
         "cancelled, or count times.\n"
         "  count: how many firings in all, with every; firings that merge count too. Default: "
         "no limit.\n"
-        "A failed run ends its job. A code job's end, after its last firing or a failed one, "
-        "reaches you, with its output, value, or error, only while you wait in a yield; "
-        "otherwise only the user sees a notice of it. You can have {max_jobs} pending jobs.",
+        "A failed run ends its job and always sends you its output and traceback (and notifies "
+        "the user). A code job's normal end, after its last firing, reaches you with its output "
+        "or value only while you wait in a yield; otherwise only the user sees a notice of it. "
+        "You can have {max_jobs} pending jobs.",
         ('{"call": "schedule(\'Check CI run 123.\', after=600)"}',
          '{"call": "schedule(\'Post the summary.\', at=\'2026-10-25T17:00:00+00:00\')"}',
          '{"call": "schedule(every=600, count=6)", '
@@ -2594,5 +2755,5 @@ _PARAMETERS = {
 __all__ = [
     "ACTIONS", "Code", "CompactRequest", "ContextHandle", "Delivery", "ExecResult", "Icron",
     "IcronError", "IcronLimits", "IcronStatus", "Job", "MAIN", "ORIGINS", "Run", "TOOL_NAME",
-    "WAKE_HEADER", "Wakeup", "code_origin", "log_state",
+    "WAKE_HEADER", "Wakeup", "code_origin", "is_error_wakeup", "log_state",
 ]

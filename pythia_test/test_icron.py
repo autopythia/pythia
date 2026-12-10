@@ -18,7 +18,9 @@ from pythia.interaction.environment import current_call, results_due_scope
 from pythia.interaction.loop import Icron, IcronError, IcronLimits, TurnHost, Yield, run_turn
 from pythia.interaction.loop import turn_yield
 from pythia.interaction.loop.supervision import YieldTool
-from pythia.interaction.loop.icron import CompactRequest, WAKE_HEADER, call_text, code_origin, log_state
+from pythia.interaction.loop.icron import (
+    CompactRequest, WAKE_HEADER, call_text, code_origin, is_error_wakeup, log_state,
+)
 from pythia.interaction.loop.kernel import TurnResult
 from pythia.interaction.runtime_config import InteractionConfigSnapshot
 
@@ -61,7 +63,10 @@ class _IcronCase(unittest.TestCase):
         self.icron = Icron(clock=self.clock, limits=self.limits)
         self.addCleanup(self.icron.close, 1.0)
 
-    def start(self):
+    def start(self, *, limits=None):
+        if limits is not None:
+            self.icron = Icron(clock=self.clock, limits=limits)
+            self.addCleanup(self.icron.close, 1.0)
         def deliver():
             self.deliveries += 1
             self.delivered.set()
@@ -878,9 +883,10 @@ class ToolTests(_IcronCase):
                       'main.resume(\'Credit is low.\')"}', description)
         for text in (description, self.icron.help(), self.icron.help("schedule")):
             with self.subTest(text=text[:20]):
-                self.assertIn("Code sends you nothing unless it calls main.resume(text); a code "
-                              "job's end, with its output or error, reaches you only while you "
-                              "wait in a yield.", text)
+                self.assertIn("Code sends you nothing unless it calls main.resume(text); errors "
+                              "in your code always reach you with their output and traceback "
+                              "(ending a failed job), while a code job's normal end reaches you "
+                              "only while you wait in a yield.", text)
         self.assertIn("It needs something that will resume you: a message job, yours or the "
                       "user's, or code of yours that calls main.resume(text) or ends.",
                       description)
@@ -888,9 +894,11 @@ class ToolTests(_IcronCase):
                       "leaves you waiting until the user writes.", self.icron.help("yield_"))
         self.assertIn("It is how code tells you something: what code prints stays in its run's "
                       "output", self.icron.help("main.resume"))
-        self.assertIn("A code job's end, with its output, value, or error, comes as one only "
-                      "while you wait in a yield; otherwise only the user sees a notice of it.",
-                      self.icron.help())
+        self.assertIn("Errors in your code jobs, backgrounded exec runs, or detached tasks "
+                      "always reach you as a message with their output and traceback (and a "
+                      "failed run ends its job). A code job's normal end, with its output or "
+                      "value, comes as one only while you wait in a yield; otherwise only the "
+                      "user sees a notice of it.", self.icron.help())
 
     def test_help_shows_an_overview_and_each_name_in_full(self):
         overview = self.icron.help()
@@ -1065,10 +1073,187 @@ class YieldTests(_IcronCase):
         icron.handoff(_yield("yielded"))
         self.wait_for(failing.job.job_id, "failed")
         self.wait_for(messaging.job.job_id, "done")
-        texts = [(d.job.job_id, d.kind, d.text.splitlines()[0])
-                 for d in icron.take_wakes().deliveries]
-        self.assertEqual(sorted(texts), sorted([(failing.job.job_id, "end", "failed:"),
+        wakeup = icron.take_wakes()
+        texts = [(d.job.job_id, d.kind, d.text.splitlines()[0]) for d in wakeup.deliveries]
+        self.assertEqual(sorted(texts), sorted([(failing.job.job_id, "error", "failed:"),
                                                 (messaging.job.job_id, "message", "progress")]))
+        # Option 2B: the CLI also receives a one-line failure notice.
+        self.assertIn(f"icron: job {failing.job.job_id} (main's code) failed: "
+                      "ZeroDivisionError: division by zero", self.notices)
+
+    def test_failed_main_code_job_always_delivers_error_wake_and_notice(self):
+        icron = self.start()
+        # Failing repeating job while main is running (mid-turn): delivers error
+        # wake with Output + Error blocks, notes that it won't run again, and
+        # emits the [cli] notice.
+        icron.begin_turn()
+        repeating = icron.schedule(code="print('before boom')\n1 / 0", every=60, by="main")
+        self.advance(60)
+        self.wait_for(repeating.job_id, "failed")
+        self.wait_delivery()
+        wakeup = icron.take_wakes()
+        self.assertFalse(wakeup.resumes_yield)
+        (delivery,) = wakeup.deliveries
+        self.assertEqual((delivery.job.job_id, delivery.kind, delivery.origin),
+                         (repeating.job_id, "error", "main"))
+        rendered = wakeup.text()
+        self.assertTrue(is_error_wakeup(rendered))
+        self.assertIn("failed and ended (it will not run again):\nOutput:\n  before boom\nError:\n",
+                      rendered)
+        self.assertIn("  ZeroDivisionError: division by zero", rendered)
+        self.assertEqual(self.notices, [f"icron: job {repeating.job_id} (main's code) failed: "
+                                        "ZeroDivisionError: division by zero"])
+        icron.handoff(_yield("ended"))
+        # Failing one-shot job while main is quiescent (idle between turns):
+        # also delivers error wake + notice, without the repeating suffix.
+        self.notices.clear()
+        oneshot = icron.schedule(code="raise RuntimeError('idle fail')", after=30, by="main")
+        self.advance(30)
+        self.wait_for(oneshot.job_id, "failed")
+        wakeup = icron.take_wakes()
+        self.assertIsNotNone(wakeup)
+        (delivery,) = wakeup.deliveries
+        self.assertEqual(delivery.kind, "error")
+        self.assertTrue(delivery.text.startswith("failed:\nError:\n"))
+        self.assertNotIn("will not run again", delivery.text)
+        self.assertIn("RuntimeError: idle fail", delivery.text)
+        self.assertEqual(self.notices, [f"icron: job {oneshot.job_id} (main's code) failed: "
+                                        "RuntimeError: idle fail"])
+
+    def test_failed_job_after_main_resume_delivers_both_message_and_error(self):
+        icron = self.start()
+        # Models sometimes call asyncio.create_task(main.resume(...)), which
+        # queues a wake-up and then immediately raises TypeError. Even while
+        # suspended, BOTH the message and the error must reach main.
+        job = icron.schedule(code="asyncio.create_task(main.resume('new mail'))",
+                             every=60, by="main")
+        icron.begin_turn()
+        icron.yield_("Waiting for mail.")
+        icron.handoff(_yield("yielded"))
+        self.advance(60)
+        self.wait_for(job.job_id, "failed")
+        wakeup = icron.take_wakes()
+        self.assertTrue(wakeup.resumes_yield)
+        self.assertEqual([(d.kind, d.job.job_id) for d in wakeup.deliveries],
+                         [("message", job.job_id), ("error", job.job_id)])
+        self.assertEqual(wakeup.deliveries[0].text, "new mail")
+        self.assertIn("TypeError", wakeup.deliveries[1].text)
+        self.assertTrue(is_error_wakeup(wakeup.text()))
+        self.assertTrue(any(f"job {job.job_id} (main's code) failed:" in n for n in self.notices))
+
+    def test_backgrounded_exec_failure_delivers_error_wake_while_sync_exec_does_not(self):
+        icron = self.start()
+        # Synchronous exec failure returns directly in ExecResult, with no wake or notice.
+        sync_fail = icron.exec("1 / 0", by="main")
+        self.assertEqual(sync_fail.state, "failed")
+        self.assertEqual((icron.undelivered(), self.notices), (0, []))
+        # Backgrounded exec that fails after wait expires delivers error wake + notice.
+        bg = icron.exec("print('step 1')\nawait asyncio.sleep(0.15)\nraise ValueError('late')",
+                        wait=0.01, by="main")
+        self.assertEqual(bg.state, "running")
+        self.wait_for(bg.job.job_id, "failed")
+        wakeup = icron.take_wakes()
+        self.assertIsNotNone(wakeup)
+        (delivery,) = wakeup.deliveries
+        self.assertEqual((delivery.job.job_id, delivery.kind), (bg.job.job_id, "error"))
+        self.assertIn("Output:\n  step 1\nError:\n", delivery.text)
+        self.assertIn("ValueError: late", delivery.text)
+        self.assertEqual(self.notices, [f"icron: job {bg.job.job_id} (main's code) failed: "
+                                        "ValueError: late"])
+
+    def test_detached_task_error_attributed_to_main_delivers_error_wake_and_caps_bursts(self):
+        icron = self.start(limits=IcronLimits(max_jobs=3))
+        # A detached task spawned by main's exec is attributed to main via its
+        # compiled frame and delivered as an error wake + CLI notice.
+        res = icron.exec(
+            "async def bg():\n    await asyncio.sleep(0.02)\n    raise RuntimeError('bg boom')\n"
+            "_t = asyncio.create_task(bg())\n",
+            by="main",
+        )
+        self.assertEqual(res.state, "done")
+        # Drop reference so asyncio invokes _loop_exception when GC collects the failed task.
+        time.sleep(0.06)
+        icron.exec("import gc; del _t; gc.collect()", by="main")
+        self.assertTrue(_until(lambda: icron.undelivered() >= 1))
+        wakeup = icron.take_wakes()
+        (delivery,) = wakeup.deliveries
+        self.assertEqual((delivery.job, delivery.origin, delivery.kind), (None, "main", "error"))
+        self.assertIn(f"Background task from job {res.job.job_id} (your code) failed",
+                      delivery.text)
+        self.assertIn("RuntimeError: bg boom", delivery.text)
+        self.assertTrue(is_error_wakeup(wakeup.text()))
+        self.assertTrue(any("RuntimeError: bg boom" in n for n in self.notices))
+        # A user-owned detached task stays [cli]-only and does not wake main.
+        self.notices.clear()
+        icron.exec(
+            "async def ubg():\n    await asyncio.sleep(0.02)\n    raise RuntimeError('user bg')\n"
+            "_ut = asyncio.create_task(ubg())\n",
+            by="user",
+        )
+        time.sleep(0.06)
+        icron.exec("import gc; del _ut; gc.collect()", by="user")
+        self.assertTrue(_until(lambda: any("user bg" in n for n in self.notices)))
+        self.assertEqual(icron.undelivered(), 0)
+        # A burst of detached main errors is capped at max_jobs with an omitted count.
+        self.notices.clear()
+        icron.exec(
+            "async def burst(n):\n    raise ValueError(f'b{n}')\n"
+            "_ts = [asyncio.create_task(burst(i)) for i in range(5)]\n",
+            by="main",
+        )
+        time.sleep(0.06)
+        icron.exec("import gc; del _ts; gc.collect()", by="main")
+        self.assertTrue(_until(lambda: sum("ValueError: b" in n for n in self.notices) >= 5))
+        wakeup = icron.take_wakes()
+        self.assertEqual(len(wakeup.deliveries), 3)
+        self.assertIn("(+2 more background task errors omitted)", wakeup.deliveries[-1].text)
+
+    def test_error_wakes_do_not_consume_main_resume_quota_and_normal_end_stays_quiet(self):
+        icron = self.start(limits=IcronLimits(max_jobs=2))
+        # Queue 2 error wakes, then verify main.resume still has its full quota of 2.
+        for i in range(2):
+            j = icron.schedule(code=f"raise ValueError('e{i}')", after=10, by="main")
+        self.advance(10)
+        self.assertTrue(_until(lambda: icron.undelivered() == 2))
+        r = icron.exec("main.resume('m1')\nmain.resume('m2')", by="main")
+        self.assertEqual(r.state, "done")
+        self.assertEqual(icron.undelivered(), 4)
+        icron.take_wakes()
+        # A normal (non-failing) end while running or quiescent does not wake main.
+        self.notices.clear()
+        quiet = icron.schedule(code="print('all ok')", after=10, by="main")
+        self.advance(10)
+        self.wait_for(quiet.job_id, "done")
+        self.assertEqual(icron.undelivered(), 0)
+        self.assertEqual(self.notices, [f"icron: job {quiet.job_id} (main's code) finished."])
+
+    def test_is_error_wakeup_distinguishes_errors_from_normal_messages(self):
+        ts = "Wake-up from icron at 2026-12-09T12:01:00+00:00."
+        self.assertTrue(is_error_wakeup(
+            f"{ts}\n\nJob abcd-1 (your code; due 2026-12-09T12:01:00+00:00, every 60 s) "
+            "failed and ended (it will not run again):\nError:\n  ZeroDivisionError"))
+        self.assertTrue(is_error_wakeup(
+            f"{ts} It resumes your turn that ended with yield.\n\n"
+            "Job abcd-2 (your code, from exec at 12:00:50) failed:\nError:\n  boom"))
+        self.assertTrue(is_error_wakeup(
+            f"{ts}\n\nJob abcd-1 (your code):\nnew mail\n\n"
+            "Job abcd-1 (your code; due 2026-12-09T12:01:00+00:00, every 60 s) "
+            "failed and ended (it will not run again):\nError:\n  TypeError"))
+        self.assertTrue(is_error_wakeup(
+            f"{ts}\n\nBackground task from job abcd-1 (your code) failed "
+            "(Task exception was never retrieved):\nError:\n  RuntimeError"))
+        self.assertTrue(is_error_wakeup(
+            f"{ts}\n\nError in icron event loop (Exception in callback):\nError:\n  ValueError"))
+        self.assertTrue(is_error_wakeup(
+            f"{ts}\n\nicron watcher stopped (RuntimeError); scheduled jobs will not run again:\n"
+            "Error:\n  RuntimeError"))
+        # Normal message whose body happens to say "failed:" is NOT an error wake-up.
+        self.assertFalse(is_error_wakeup(
+            f"{ts}\n\nJob 1rqe-34 (your code; due 2026-11-29T18:06:11+00:00):\n"
+            "[disk check] probe failed:\n89% /"))
+        self.assertFalse(is_error_wakeup(
+            f"{ts}\n\nJob abcd-1 (your code) ended without a message for you. It printed nothing."))
+        self.assertFalse(is_error_wakeup("Job abcd-1 (your code) failed:\nnot a wake-up"))
 
     def test_code_resumes_a_yielded_main_by_its_message_or_its_end_not_by_firing(self):
         icron = self.start()
