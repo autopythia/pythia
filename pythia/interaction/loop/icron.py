@@ -138,6 +138,7 @@ class Job:
     output: str = ""                 # the latest run's output, clipped
     error: Optional[str] = None      # a failed run's traceback
     via: Optional[str] = None        # the host's word for how it came: /cron or /afk
+    delivered: bool = False          # True once at least one wake-up from this job was taken
 
     @property
     def pending(self) -> bool:
@@ -350,6 +351,7 @@ class _Job:
         self.error: Optional[str] = None
         self.cancelled = False
         self.woke_in_suspension = False
+        self.delivered = False
 
     def code_text(self) -> Optional[str]:
         if self.code is None or isinstance(self.code, str):
@@ -363,7 +365,7 @@ class _Job:
             state = "cancelled"  # its run, if any, is unwinding
         return Job(self.job_id, self.origin, self.kind, state, self.due, self.message,
                    self.code_text(), self.every, self.remaining, self.created, self.started,
-                   self.ended, output, self.error, self.via)
+                   self.ended, output, self.error, self.via, self.delivered)
 
 
 class _Wake:
@@ -940,6 +942,9 @@ class Icron:
             resumes = self._state == "suspended"
             if resumes:  # the suspension ends with this delivery
                 self._state, self._suspended_on = "running", None
+            for wake in wakes:
+                if wake.job is not None:
+                    wake.job.delivered = True
             deliveries = tuple(Delivery(
                 None if wake.job is None else wake.job.snapshot(), wake.origin, wake.text,
                 wake.kind, None if wake.run is None else wake.run.due,
@@ -1146,6 +1151,8 @@ class Icron:
         with self._lock:
             if self._closed or self._stopping:
                 raise IcronError(f"{call}: icron is stopping; nothing was sent.")
+            if run is not None and run._cancelled:
+                raise asyncio.CancelledError()
             origin = "host" if run is None else run.origin
             if origin != "host" and sum(wake.origin == origin and wake.kind == "message"
                                         for wake in self._wakes) >= self._limits.max_jobs:
@@ -1381,8 +1388,15 @@ class Icron:
     async def _execute(self, run: Run) -> None:
         _CURRENT_RUN.set(run)
         with self._lock:
-            run._started = run._job.started = self._clock()
-            self._changed.notify_all()
+            if run._cancelled:
+                cancelled = True
+            else:
+                cancelled = False
+                run._started = run._job.started = self._clock()
+                self._changed.notify_all()
+        if cancelled:
+            self._finish(run, "cancelled")
+            return
         try:
             value = await self._call(run)
         except asyncio.CancelledError:

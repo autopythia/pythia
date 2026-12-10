@@ -256,6 +256,44 @@ class FiringTests(_IcronCase):
         self.assertEqual([job.state for job in icron.jobs() if job.job_id == slow.job.job_id],
                          ["cancelled"])
 
+    def test_cancel_before_fired_run_starts_leaks_no_wake_up(self):
+        icron = self.start()
+        for kwargs in ({"after": 1, "every": 1800}, {"after": 1}):
+            with self.subTest(kwargs=kwargs):
+                job = icron.schedule("AFK reminder", by="user", via="/afk", **kwargs)
+                self.assertFalse(self.job(job.job_id).delivered)
+                entered, gate = threading.Event(), threading.Event()
+
+                def fire_and_hold():
+                    with icron._lock:
+                        icron._fire_due_locked()
+                    entered.set()
+                    gate.wait(2.0)
+
+                self.clock.now += 2
+                icron._loop.call_soon_threadsafe(fire_and_hold)
+                self.assertTrue(entered.wait(2.0))
+                try:
+                    cancelled = icron.cancel(job.job_id, by="user")
+                    self.assertEqual(cancelled.state, "cancelled")
+                    self.assertEqual(icron.undelivered(), 0)
+                finally:
+                    gate.set()
+                self.wait_for(job.job_id, "cancelled")
+                time.sleep(0.05)
+                self.assertEqual(icron.undelivered(), 0)
+                self.assertIsNone(icron.take_wakes())
+                self.assertFalse(self.job(job.job_id).delivered)
+        # A job whose wake-up is taken records delivered=True on its snapshot.
+        live = icron.schedule("Delivered reminder", after=1, every=1800, by="user", via="/afk")
+        self.advance(2)
+        self.wait_delivery()
+        self.assertFalse(self.job(live.job_id).delivered)
+        self.assertIsNotNone(icron.take_wakes())
+        self.assertTrue(self.job(live.job_id).delivered)
+        icron.cancel(live.job_id, by="user")
+        self.assertTrue(self.job(live.job_id).delivered)
+
     def test_a_failed_run_ends_its_job_with_a_notice(self):
         icron = self.start()
         job = icron.schedule(code="1 / 0", every=60, by="user")
