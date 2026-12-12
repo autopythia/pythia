@@ -84,6 +84,12 @@ _CODEX_PRESETS = (
     ("codex-gpt-6.2-sol-high", "gpt-6.2-sol", {"effort": "high", "summary": "auto"}, "low", "chatgpt"),
     ("codex-gpt-6.2-sol-xhigh", "gpt-6.2-sol", {"effort": "xhigh", "summary": "auto"}, "low", "chatgpt"),
     ("codex-gpt-6.2-sol-max", "gpt-6.2-sol", {"effort": "max", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.3-astra", "gpt-6.3-astra", {"summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.3-astra-low", "gpt-6.3-astra", {"effort": "low", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.3-astra-medium", "gpt-6.3-astra", {"effort": "medium", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.3-astra-high", "gpt-6.3-astra", {"effort": "high", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.3-astra-xhigh", "gpt-6.3-astra", {"effort": "xhigh", "summary": "auto"}, "low", "chatgpt"),
+    ("codex-gpt-6.3-astra-max", "gpt-6.3-astra", {"effort": "max", "summary": "auto"}, "low", "chatgpt"),
     ("muse-spark-1.3", "muse-spark-1.3-contributor", {}, None, "meta"),
     ("muse-spark-1.3-xhigh", "muse-spark-1.3-contributor", {"effort": "xhigh"}, None, "meta"),
 )
@@ -174,13 +180,14 @@ class ModelCatalogTests(unittest.TestCase):
             "output_config": {"effort": "max"},
         })
 
-        self.assertEqual(len(list_model_specs()), 79)
+        self.assertEqual(len(list_model_specs()), 91)
         for base_name, preset_name in (("codex-gpt-5.6-sol", "codex-gpt-5.6-sol-medium"),
                                        ("codex-gpt-6-astra", "codex-gpt-6-astra-max"),
                                        ("codex-gpt-6.1-sol", "codex-gpt-6.1-sol-max"),
                                        ("codex-gpt-6.1-terra", "codex-gpt-6.1-terra-medium"),
                                        ("codex-gpt-6.2-astra", "codex-gpt-6.2-astra-max"),
                                        ("codex-gpt-6.2-sol", "codex-gpt-6.2-sol-high"),
+                                       ("codex-gpt-6.3-astra", "codex-gpt-6.3-astra-max"),
                                        ("muse-spark-1.3", "muse-spark-1.3-xhigh")):
             base = get_model_spec("codex", base_name)
             preset = get_model_spec("codex", preset_name)
@@ -229,20 +236,22 @@ class ModelCatalogTests(unittest.TestCase):
                         self.assertEqual(payload.get("text"), {"verbosity": verbosity} if verbosity else None)
 
     def test_gpt_6_2_without_prefix_requires_api_key_not_codex_login(self):
-        args = cli._build_parser().parse_args(["--model", "gpt-6.2-sol-low"])
-        with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(
-            responses, "load_codex_auth", side_effect=AssertionError("unexpected Codex login"),
-        ), self.assertRaisesRegex(ModelConfigurationError, "OPENAI_API_KEY"):
-            build_model(args)
+        for selector in ("gpt-6.2-sol-low", "gpt-6.3-astra-low"):
+            with self.subTest(selector=selector):
+                args = cli._build_parser().parse_args(["--model", selector])
+                with mock.patch.dict("os.environ", {}, clear=True), mock.patch.object(
+                    responses, "load_codex_auth", side_effect=AssertionError("unexpected Codex login"),
+                ), self.assertRaisesRegex(ModelConfigurationError, "OPENAI_API_KEY"):
+                    build_model(args)
 
     def test_gpt_6_2_does_not_advertise_unsupported_efforts_or_change_other_apis(self):
-        for family in ("astra", "sol"):
+        for wire in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
             for prefix, owner in (("", "responses"), ("codex-", "codex")):
-                for effort in ("none", "minimal", "ultra", "MAX"):
-                    selector = f"{prefix}gpt-6.2-{family}-{effort}"
+                for effort in ("none", "minimal", "ultra", "persistent", "MAX"):
+                    selector = f"{prefix}{wire}-{effort}"
                     with self.subTest(selector=selector):
                         self.assertEqual(model_catalog.BUILTIN_MODEL_CATALOG.matches(selector), ())
-                selector = f"{prefix}gpt-6.2-{family}"
+                selector = f"{prefix}{wire}"
                 for api in ("codex", "responses", "chat-completions", "messages", "claude-relay"):
                     if api == owner:
                         continue
@@ -478,7 +487,7 @@ class ModelCatalogTests(unittest.TestCase):
                            "urllib.request.urlopen"):
                 stack.enter_context(mock.patch(target, side_effect=AssertionError("unexpected effect")))
             module_spec.loader.exec_module(module)
-            self.assertEqual(len(module.list_model_specs()), 79)
+            self.assertEqual(len(module.list_model_specs()), 91)
             self.assertEqual(
                 module.get_model_spec("codex", "muse-spark-1.3").endpoint.auth,
                 "env:META_API_KEY",

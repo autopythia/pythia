@@ -1193,6 +1193,16 @@ _CODEX_GPT6_2_SOL = ModelSpec(
         "Pythia context/output policy override"
     ),
 )
+_CODEX_GPT6_3_ASTRA = ModelSpec(
+    name="codex-gpt-6.3-astra",
+    endpoint=replace(_CHATGPT, model="gpt-6.3-astra"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://chatgpt.com/backend-api/codex/models, 2026-12-12; "
+        "Pythia context/output policy override"
+    ),
+)
 _GPT5_6_SOL = ModelSpec(
     name="gpt-5.6-sol",
     endpoint=replace(_OPENAI, model="gpt-5.6-sol"),
@@ -1270,6 +1280,16 @@ _GPT6_2_SOL = ModelSpec(
     responses=_GPT6_RESPONSES,
     source=(
         "https://developers.openai.com/api/docs/models/gpt-6.2-sol; "
+        "Pythia context/output policy override"
+    ),
+)
+_GPT6_3_ASTRA = ModelSpec(
+    name="gpt-6.3-astra",
+    endpoint=replace(_OPENAI, model="gpt-6.3-astra"),
+    limits=_GPT_LIMITS,
+    responses=_GPT6_RESPONSES,
+    source=(
+        "https://developers.openai.com/api/docs/models/gpt-6.3-astra; "
         "Pythia context/output policy override"
     ),
 )
@@ -1416,6 +1436,7 @@ _MODEL_SPECS = (
     *_efforts(_CODEX_GPT6_1_TERRA, "medium", "max"),
     *_efforts(_CODEX_GPT6_2_ASTRA, *_GPT6_2_EFFORTS),
     *_efforts(_CODEX_GPT6_2_SOL, *_GPT6_2_EFFORTS),
+    *_efforts(_CODEX_GPT6_3_ASTRA, *_GPT6_2_EFFORTS),
     *_efforts(_SPARK, "xhigh"),
     *_efforts(_GPT5_6_SOL, "medium", "max"),
     *_efforts(_GPT6_ASTRA, "medium", "max"),
@@ -1425,6 +1446,7 @@ _MODEL_SPECS = (
     *_efforts(_GPT6_1_TERRA, "medium", "max"),
     *_efforts(_GPT6_2_ASTRA, *_GPT6_2_EFFORTS),
     *_efforts(_GPT6_2_SOL, *_GPT6_2_EFFORTS),
+    *_efforts(_GPT6_3_ASTRA, *_GPT6_2_EFFORTS),
     *_messages_efforts(_FABLE_5_1, "max"),
     *_messages_efforts(_FABLE_5_2, "max"),
     *_messages_efforts(_OPUS, "max"),
