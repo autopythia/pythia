@@ -462,3 +462,17 @@ def responses_answer(text):
     """A complete Responses stream (SSE bytes) with final text."""
     return sse(responses_message(text), {"type": "response.completed", "response": {
         "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}}})
+
+
+def responses_json_answer(text, *, response_id="resp_test"):
+    """A non-streaming Responses JSON response body with final text."""
+    return {
+        "id": response_id,
+        "status": "completed",
+        "output": [{
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": text}],
+        }],
+        "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3},
+    }

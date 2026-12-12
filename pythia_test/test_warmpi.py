@@ -41,6 +41,7 @@ from pythia.interaction.messages import MessagesPromptCaching, _messages_http_fa
 from pythia_test.interaction_helpers import (
     FakeRelayRuntime, ScriptedGateway, answer, chat_answer, chat_endpoint, codex_model,
     messages_answer, messages_endpoint, relay_model, responses_answer, responses_endpoint,
+    responses_json_answer,
 )
 from pythia_test.test_compaction_sequences import _Host, _Script, _exec_tool, _history, _result
 
@@ -394,7 +395,8 @@ _WIRES = (
     ("messages", lambda url: MessagesModel(messages_endpoint(
         url, "claude-opus-5.5-max", api_key="test-key", prefix_caching=MessagesPromptCaching())),
      lambda text: answer(messages_answer(text))),
-    ("responses", lambda url: ResponsesModel(responses_endpoint(url, "model")), _sse),
+    ("responses", lambda url: ResponsesModel(responses_endpoint(url, "model")),
+     lambda text: answer(responses_json_answer(text))),
     ("codex", lambda url: codex_model(responses_endpoint(url, "model", bearer_token="FAKE",
                                                          api_provider="codex")), _sse),
     ("chat-completions", lambda url: ChatCompletionsModel(chat_endpoint(api_url=url)),

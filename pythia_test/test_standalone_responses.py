@@ -19,7 +19,7 @@ from pythia.interaction import (
     create_default_compactor, parse_model_catalog,
 )
 from pythia.interaction import responses
-from pythia_test.interaction_helpers import responses_endpoint
+from pythia_test.interaction_helpers import responses_endpoint, responses_json_answer
 from pythia_test.test_responses import (
     _FakeSSEResponse, _ScriptedOpener, _completed_event, _http_error,
     _message_event, _request_headers, _request_payload,
@@ -40,7 +40,24 @@ extra_sample_params.truncation = "auto"
 TOOL_FIELDS = {"tools", "tool_choice", "parallel_tool_calls"}
 
 
+class _FakeJSONResponse:
+    def __init__(self, payload, *, status=200, headers=None):
+        self._raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
+        self.status = status
+        self.headers = headers or {"Content-Type": "application/json"}
+
+    def read(self, _n=-1):
+        return self._raw
+
+    def close(self):
+        pass
+
+
 def _ok(text="done"):
+    return _FakeJSONResponse(responses_json_answer(text))
+
+
+def _ok_sse(text="done"):
     return _FakeSSEResponse(_message_event(0, text), _completed_event())
 
 
@@ -166,10 +183,11 @@ class ResponsesModelIsolationTests(unittest.TestCase):
         self.assertFalse(TOOL_FIELDS & without_tools.keys())
         for index in (0, 1):
             payload = _request_payload(opener, index)
-            self.assertEqual((payload["store"], payload["stream"]), (False, True))
+            self.assertEqual((payload["store"], payload["stream"]), (False, False))
             self.assertNotIn("prompt_cache_key", payload)
             self.assertEqual(set(_request_headers(opener, index)),
                              {"accept", "authorization", "content-type", "user-agent"})
+            self.assertEqual(_request_headers(opener, index)["accept"], "application/json")
 
     def test_pi_compaction_sends_no_tools_and_never_installs_a_refusal(self):
         context = InteractionContext((
@@ -182,13 +200,16 @@ class ResponsesModelIsolationTests(unittest.TestCase):
             TurnSummary(sample_count=1),
             Message("user", "Second request."),
         ))
-        refusal = {
-            "type": "response.output_item.done",
-            "output_index": 0,
-            "item": {"type": "message", "role": "assistant",
-                     "content": [{"type": "refusal", "refusal": "I can't do that."}]},
+        refusal_body = {
+            "id": "resp_refusal",
+            "status": "completed",
+            "output": [{
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "refusal", "refusal": "I can't do that."}],
+            }],
         }
-        opener = _ScriptedOpener(_ok("## Goal\n- Finish."), _FakeSSEResponse(refusal, _completed_event()))
+        opener = _ScriptedOpener(_ok("## Goal\n- Finish."), _FakeJSONResponse(refusal_body))
         model = ResponsesModel(binding=_anonymous_binding(), opener=opener)
         self.assertIsInstance(create_default_compactor(model), PiCompactor)
         compactor = PiCompactor(model, keep_recent_tokens=0)  # Summarize everything.
@@ -269,7 +290,7 @@ class ResponsesModelConfigurationTests(unittest.TestCase):
                     # Both calls must enter the opener concurrently; serializing
                     # behind _credential_lock would raise BrokenBarrierError.
                     barrier.wait()
-                    return _ok(f"ok-{api}")
+                    return _ok_sse(f"ok-{api}") if api == "codex" else _ok(f"ok-{api}")
 
                 model = cls(binding=binding, opener=overlapping_opener)
 
@@ -295,18 +316,6 @@ class ResponsesModelConfigurationTests(unittest.TestCase):
 
     def test_nonstreaming_responses_decodes_json_and_errors(self):
         from pythia.interaction import ModelResponseError, SampleParams, model_from_binding
-
-        class _FakeJSONResponse:
-            def __init__(self, payload, *, status=200, headers=None):
-                self._raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode("utf-8")
-                self.status = status
-                self.headers = headers or {"Content-Type": "application/json"}
-
-            def read(self, _n=-1):
-                return self._raw
-
-            def close(self):
-                pass
 
         ok_body = {
             "id": "resp_nonstream_1",
@@ -370,7 +379,7 @@ class ResponsesModelConfigurationTests(unittest.TestCase):
             _FakeJSONResponse(failed_body),
             _FakeJSONResponse(b"not json"),
         )
-        model = model_from_binding(_anonymous_binding(), stream=False, opener=opener)
+        model = model_from_binding(_anonymous_binding(), opener=opener)
         sample = model.sample(
             _context(),
             sample_params=SampleParams(max_output_tokens=16384, temperature=0.7, top_p=0.95),
@@ -393,12 +402,42 @@ class ResponsesModelConfigurationTests(unittest.TestCase):
         self.assertEqual(tool_sample.stop_reason, "tool_use")
         self.assertEqual(tool_sample.tool_calls[0].call_id, "call_ns_1")
 
-        with self.assertRaisesRegex(ModelResponseError, "incomplete"):
+        with self.assertRaisesRegex(ModelResponseError, "incomplete") as incomplete_exc:
             model.sample(_context())
-        with self.assertRaisesRegex(ModelResponseError, "failed"):
+        self.assertEqual(incomplete_exc.exception.failure.response_id, "resp_nonstream_4")
+        with self.assertRaisesRegex(ModelResponseError, "failed") as failed_exc:
             model.sample(_context())
+        self.assertEqual(failed_exc.exception.failure.response_id, "resp_nonstream_5")
         with self.assertRaisesRegex(ModelResponseError, "invalid JSON"):
             model.sample(_context())
+
+        # Opt-in SSE streaming remains supported via stream=True.
+        sse_opener = _ScriptedOpener(_ok_sse("hello stream"), _ok_sse("hello bound stream"))
+        stream_model = ResponsesModel(binding=_anonymous_binding(), stream=True, opener=sse_opener)
+        self.assertEqual(stream_model.sample(_context()).last_assistant_text, "hello stream")
+        self.assertIs(_request_payload(sse_opener, 0)["stream"], True)
+        self.assertEqual(_request_headers(sse_opener, 0)["accept"], "text/event-stream")
+        bound_stream = model_from_binding(_anonymous_binding(), stream=True, opener=sse_opener)
+        self.assertEqual(bound_stream.sample(_context()).last_assistant_text, "hello bound stream")
+        self.assertIs(_request_payload(sse_opener, 1)["stream"], True)
+        self.assertEqual(_request_headers(sse_opener, 1)["accept"], "text/event-stream")
+
+        # Non-streaming body read retries record request/connection recovery labels.
+        class _FailRead:
+            status = 200
+            headers = {}
+            def __init__(self, exc):
+                self._exc = exc
+            def read(self):
+                raise self._exc
+            def close(self):
+                pass
+
+        retry_opener = _ScriptedOpener(_FailRead(TimeoutError("read")), _FailRead(OSError("reset")), _ok("recovered"))
+        retry_model = ResponsesModel(binding=_anonymous_binding(), opener=retry_opener, retry_sleep=lambda _d: None)
+        recovered = retry_model.sample(_context())
+        self.assertEqual(recovered.last_assistant_text, "recovered")
+        self.assertEqual(recovered.recovery, ("request_timeout_retry", "connection_retry"))
 
         with self.assertRaises(TypeError):
             ResponsesModel(binding=_anonymous_binding(), stream="no")

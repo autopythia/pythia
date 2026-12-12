@@ -32,6 +32,7 @@ from pythia.interaction import ModelAuthenticationError
 from pythia.interaction import ModelConfigurationError
 from pythia.interaction import InteractionContext
 from pythia.interaction import ModelTimeoutError
+from pythia.interaction import ResponsesModel
 from pythia.interaction import ResponsesOpaqueCompactor
 from pythia.interaction import SampleParams
 from pythia.interaction import StreamingResponsesEndpoint
@@ -85,6 +86,13 @@ def _models(opener, **options):
                 model="model",
                 max_output_tokens=100,
                 **options,
+            ),
+            opener=opener,
+            retry_sleep=_no_retry_sleep,
+        )),
+        ("responses non-streaming", ResponsesModel(
+            responses_endpoint(
+                api_url="http://localhost", model="model", bearer_token="FAKE", **options,
             ),
             opener=opener,
             retry_sleep=_no_retry_sleep,

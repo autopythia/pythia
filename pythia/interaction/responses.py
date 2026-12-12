@@ -967,13 +967,16 @@ class _StreamTrace:
         sequence = payload.get("sequence_number")
         if isinstance(sequence, int) and not isinstance(sequence, bool) and sequence >= 0:
             self.last_sequence_number = sequence
-        if event_type == "response.created":
-            response = payload.get("response")
-            if isinstance(response, Mapping):
-                self.response_id = _safe_diagnostic_value(
-                    response.get("id"),
-                    self.forbidden_values,
-                )
+        response = payload.get("response")
+        if isinstance(response, Mapping) and (
+            event_type == "response.created" or self.response_id is None
+        ):
+            response_id = _safe_diagnostic_value(
+                response.get("id"),
+                self.forbidden_values,
+            )
+            if response_id is not None:
+                self.response_id = response_id
         if event_type == "response.incomplete":
             response = payload.get("response")
             if isinstance(response, Mapping):
@@ -1493,6 +1496,7 @@ def _collect_json_sample(
         ) from exc
     if not isinstance(payload, Mapping):
         raise failure("Responses JSON body must be an object", category="invalid_response")
+    trace.response_id = _safe_diagnostic_value(payload.get("id"), forbidden_values)
 
     status = payload.get("status")
     if status == "failed" or isinstance(payload.get("error"), Mapping):
@@ -2587,7 +2591,11 @@ class _ResponsesModelBase:
                 except (TimeoutError, socket.timeout) as exc:
                     if transient_retries < max_transient_retries:
                         transient_retries += 1
-                        recovery.append("stream_timeout_retry")
+                        recovery.append(
+                            "stream_timeout_retry"
+                            if self._stream
+                            else "request_timeout_retry"
+                        )
                         _close_response(response)
                         response = None
                         call.wait(retry_delay_seconds(transient_retries, headers),
@@ -2605,7 +2613,11 @@ class _ResponsesModelBase:
                 except (OSError, http.client.HTTPException) as exc:
                     if transient_retries < max_transient_retries:
                         transient_retries += 1
-                        recovery.append("stream_transport_retry")
+                        recovery.append(
+                            "stream_transport_retry"
+                            if self._stream
+                            else "connection_retry"
+                        )
                         _close_response(response)
                         response = None
                         call.wait(retry_delay_seconds(transient_retries, headers),
@@ -2701,6 +2713,7 @@ class CodexResponsesModel(_ResponsesModelBase):
         self._initialize(
             endpoint,
             auth=auth,
+            stream=True,
             request_timeout_seconds=request_timeout_seconds,
             opener=opener,
             auth_opener=auth_opener,
@@ -2717,7 +2730,8 @@ class ResponsesModel(_ResponsesModelBase):
     credential for a binding whose auth is ``supplied``; ``env:NAME`` auth
     rereads its variable before each sample, and ``none`` sends no credential.
     There are no login files, OAuth refreshes, account pinning, Codex headers,
-    or remote compaction, so the default compaction mode is Pi.
+    or remote compaction, so the default compaction mode is Pi. Defaults to
+    non-streaming JSON (``stream=False``); pass ``stream=True`` for SSE.
     """
 
     def __init__(
@@ -2727,7 +2741,7 @@ class ResponsesModel(_ResponsesModelBase):
         binding: Optional[ModelBinding] = None,
         api_key: Optional[str] = None,
         api_key_file: Optional[Union[str, Path]] = None,
-        stream: bool = True,
+        stream: bool = False,
         request_timeout_seconds: Optional[float] = None,
         opener: Optional[Callable[..., Any]] = None,
         retry_sleep: Optional[Callable[[float], None]] = None,

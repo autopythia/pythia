@@ -524,12 +524,22 @@ endpoint.auth = codex-login
                 api_key_file=key_file,
             )
             self.assertIsInstance(m_resp, ResponsesModel)
+            self.assertFalse(m_resp._stream)
+
+            m_resp_stream = model_from_binding(
+                BUILTIN_MODEL_CATALOG.bind("responses", "gpt-4o-2024-11-20", endpoint_auth="supplied"),
+                api_key_file=key_file,
+                stream=True,
+            )
+            self.assertIsInstance(m_resp_stream, ResponsesModel)
+            self.assertTrue(m_resp_stream._stream)
 
             m_codex = model_from_binding(
                 BUILTIN_MODEL_CATALOG.bind("codex", "codex-gpt-6-luna", endpoint_auth="supplied"),
                 api_key_file=key_file,
             )
             self.assertIsInstance(m_codex, CodexResponsesModel)
+            self.assertTrue(m_codex._stream)
 
             m_msg = model_from_binding(
                 BUILTIN_MODEL_CATALOG.bind(

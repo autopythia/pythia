@@ -618,7 +618,7 @@ def model_from_binding(
             binding=binding,
             api_key=api_key,
             api_key_file=api_key_file,
-            stream=True if stream is None else stream,
+            stream=False if stream is None else stream,
             request_timeout_seconds=timeout,
             opener=opener,
             retry_sleep=retry_sleep,

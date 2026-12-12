@@ -39,7 +39,7 @@ from pythia.interaction.runtime_config import InteractionConfig, InteractionConf
 from pythia_test.interaction_helpers import ScriptedGateway, answer, chat_answer
 from pythia_test.interaction_helpers import chat_endpoint, codex_model, messages_answer
 from pythia_test.interaction_helpers import messages_endpoint, responses_answer
-from pythia_test.interaction_helpers import responses_endpoint, responses_message, stall
+from pythia_test.interaction_helpers import responses_endpoint, responses_json_answer, responses_message, stall
 from pythia_test.interaction_helpers import stall_body, stall_stream
 from pythia_test.test_compaction_preemption import _CONFIG as _COMPACTING
 from pythia_test.test_compaction_preemption import _two_request_context
@@ -448,6 +448,9 @@ _ADAPTERS = (
      lambda: answer(messages_answer("after")), False),
     ("responses", "Responses", "api",
      lambda url: ResponsesModel(responses_endpoint(url, "model")),
+     lambda: answer(responses_json_answer("after")), False),
+    ("responses-stream", "Responses", "api",
+     lambda url: ResponsesModel(responses_endpoint(url, "model"), stream=True),
      lambda: _sse_answer("after"), True),
     ("codex", "Codex Responses", "codex",
      lambda url: codex_model(responses_endpoint(url, "model", bearer_token="FAKE",

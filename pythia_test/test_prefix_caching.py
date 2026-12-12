@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import json
 import unittest
 
 from pythia.interaction import (
@@ -24,6 +25,7 @@ from pythia.interaction import (
     parse_model_catalog,
 )
 from pythia.interaction.model_catalog import EndpointSpec
+from pythia_test.interaction_helpers import responses_json_answer
 from pythia_test.test_responses import (
     _FakeSSEResponse,
     _ScriptedOpener,
@@ -34,8 +36,25 @@ from pythia_test.test_responses import (
 )
 
 
-def _ok(text: str = "done") -> _FakeSSEResponse:
+class _FakeJSONResponse:
+    def __init__(self, payload, *, status=200, headers=None):
+        self._raw = json.dumps(payload).encode("utf-8")
+        self.status = status
+        self.headers = headers or {"Content-Type": "application/json"}
+
+    def read(self, _n=-1):
+        return self._raw
+
+    def close(self):
+        pass
+
+
+def _ok_sse(text: str = "done") -> _FakeSSEResponse:
     return _FakeSSEResponse(_message_event(0, text), _completed_event())
+
+
+def _ok_json(text: str = "done") -> _FakeJSONResponse:
+    return _FakeJSONResponse(responses_json_answer(text))
 
 
 class ResponsesPrefixCachingTests(unittest.TestCase):
@@ -49,7 +68,7 @@ class ResponsesPrefixCachingTests(unittest.TestCase):
         )
 
     def test_explicit_init_sends_prompt_cache_key_without_codex_state(self):
-        opener = _ScriptedOpener(_ok(), _ok())
+        opener = _ScriptedOpener(_ok_json(), _ok_json())
         model = ResponsesModel(binding=self._binding(), opener=opener)
 
         with_init = InteractionContext((
@@ -84,7 +103,7 @@ class ResponsesPrefixCachingTests(unittest.TestCase):
         context = InteractionContext((Init("shared-prefix"), Message("user", "hello")))
 
         # Endpoint disabled omits prompt_cache_key even with explicit Init.
-        opener = _ScriptedOpener(_ok(), _ok())
+        opener = _ScriptedOpener(_ok_json(), _ok_json())
         disabled = ResponsesModel(binding=self._binding(prefix_caching="none"), opener=opener)
         disabled.sample(context)
         # Per-call "auto" overrides endpoint "none".
@@ -93,7 +112,7 @@ class ResponsesPrefixCachingTests(unittest.TestCase):
         self.assertEqual(_request_payload(opener, 1)["prompt_cache_key"], "shared-prefix")
 
         # Per-call "none" overrides default "auto".
-        opener2 = _ScriptedOpener(_ok())
+        opener2 = _ScriptedOpener(_ok_json())
         enabled = ResponsesModel(binding=self._binding(), opener=opener2)
         enabled.sample(context, sample_params=SampleParams(prefix_caching="none"))
         self.assertNotIn("prompt_cache_key", _request_payload(opener2, 0))
@@ -113,7 +132,7 @@ class CodexPrefixCachingTests(unittest.TestCase):
             endpoint_url="https://api.example.test/backend-api/codex/responses",
             endpoint_auth="none",
         )
-        opener = _ScriptedOpener(_ok(), _ok())
+        opener = _ScriptedOpener(_ok_sse(), _ok_sse())
         model = CodexResponsesModel(binding=binding, opener=opener)
         context = InteractionContext((Init("codex-prefix"), Message("user", "hello")))
 

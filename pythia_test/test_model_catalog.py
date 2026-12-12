@@ -228,10 +228,12 @@ class ModelCatalogTests(unittest.TestCase):
                         payload, state = model._build_request_payload(context, (), None)
                         headers = model._build_headers(state)
                         self.assertEqual(headers["Authorization"], f"Bearer {token}")
+                        self.assertEqual(headers["Accept"], "text/event-stream" if api == "codex" else "application/json")
                         self.assertEqual(headers.get("ChatGPT-Account-ID"),
                                          "test-account" if api == "codex" else None)
                         self.assertEqual("session_id" in headers, api == "codex")
                         self.assertEqual(payload["model"], wire)
+                        self.assertIs(payload["stream"], api == "codex")
                         self.assertEqual(payload.get("reasoning", {}), reasoning)
                         self.assertEqual(payload.get("text"), {"verbosity": verbosity} if verbosity else None)
 
