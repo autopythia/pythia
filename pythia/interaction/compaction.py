@@ -1524,7 +1524,8 @@ class CompactionLog:
     ``check`` reads; None when it is ``path``. Otherwise ``path`` is its
     public log (``save.PublicLogWriter``), which a compaction never reads, so
     it may drift from the full log without failing one. ``private`` is a
-    directory that the pointer tells the model to ignore, or None.
+    directory that the pointer tells the model to ignore for compaction, or
+    None.
     """
 
     path: Path
@@ -1789,7 +1790,8 @@ def compaction_log(path, environment=None, *, source=None,
     ``None`` without a save. An environment without a ``cwd`` (one without
     the default tools) gives the pointer an absolute path. ``source`` and
     ``private`` are as in ``CompactionLog``: the full log, when ``path`` is
-    its public log, and a directory that the pointer tells the model to ignore.
+    its public log, and a directory that the pointer tells the model to ignore
+    for compaction.
     """
     if path is None:
         return None
@@ -1844,6 +1846,11 @@ def _quoted_text(message: Message) -> str:
         return text
     omitted = len(text) - COLDSTART_USER_MESSAGE_CHARS
     return f"{text[:COLDSTART_USER_MESSAGE_CHARS]}\n[{omitted} more characters omitted]"
+
+
+def _indent_quoted(text: str) -> str:
+    """Indent quoted message lines by two spaces (blank lines stay empty)."""
+    return "\n".join(f"  {line}" if line else "" for line in text.split("\n"))
 
 
 def _quoted_user_messages(
@@ -1956,7 +1963,11 @@ class ColdstartCompactor:
         length = len(context)
         log_format = _COLDSTART_LOG_FORMAT if self.log.source is None else _PUBLIC_LOG_FORMAT
         private = self.log.private_reference()
-        ignore = "" if private is None else f" Ignore the contents of `{private}`; they are private."
+        ignore = (
+            "" if private is None
+            else f" For compaction, ignore `{private}` (treat it as private here; "
+                 "read the log above instead)."
+        )
         paragraphs = [
             f"{COLDSTART_POINTER_PREFIX} {where}, lines 1\u2013{length}; later "
             f"lines continue from here. {log_format} "
@@ -1965,7 +1976,7 @@ class ColdstartCompactor:
         for label, line, text in _quoted_user_messages(context.items):
             paragraphs.append(
                 f"{label} is on line {line}:\n"
-                f"<user-message>\n{text}\n</user-message>"
+                f"<user-message>\n{_indent_quoted(text)}\n</user-message>"
             )
         paragraphs.append(_summary_instruction(summary, length, session))
         return "\n\n".join(paragraphs) + _focus_suffix(focus)

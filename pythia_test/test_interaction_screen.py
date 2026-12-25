@@ -17,6 +17,7 @@ from pythia.interaction._save_lock import holder as lock_holder
 from pythia.interaction._save_lock import take as take_save_lock
 from pythia.interaction._screen import (
     AUTO_SEED_PROMPT,
+    DETACH_CWD_ENV,
     DETACH_ERROR_ENV,
     MAX_SCREEN_NAME_LEN,
     SCREEN_PREFIX,
@@ -124,6 +125,22 @@ class ScreenHelpersTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 0, "", "")
             started = start_detached("interaction-foo", ["python3"], ready_check=lambda s: s.sty == "1234.interaction-foo", poll_interval=0.01)
         self.assertEqual(started.sty, "1234.interaction-foo")
+        # Passing cwd forwards both subprocess cwd and DETACH_CWD_ENV; omitting clears stale env.
+        with mock.patch.dict(os.environ, {DETACH_CWD_ENV: "/stale/cwd"}, clear=False), \
+             mock.patch("pythia.interaction._screen.subprocess.run") as run, \
+             mock.patch("pythia.interaction._screen.list_screens", side_effect=[live, live]):
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            start_detached("interaction-foo", ["python3"], cwd="/user/work", stability=0.0)
+        self.assertEqual(run.call_args.kwargs["cwd"], "/user/work")
+        self.assertEqual(run.call_args.kwargs["env"][DETACH_CWD_ENV], "/user/work")
+        with mock.patch.dict(os.environ, {DETACH_CWD_ENV: "/stale/cwd"}, clear=False), \
+             mock.patch("pythia.interaction._screen.subprocess.run") as run, \
+             mock.patch("pythia.interaction._screen.list_screens", side_effect=[live, live]):
+            run.return_value = subprocess.CompletedProcess([], 0, "", "")
+            start_detached("interaction-foo", ["python3"], stability=0.0)
+        self.assertIsNone(run.call_args.kwargs["cwd"])
+        self.assertNotIn(DETACH_CWD_ENV, run.call_args.kwargs["env"])
+        self.assertEqual(os.environ.get(DETACH_CWD_ENV), None)
 
     def test_attach_screen_checks_tty_sty_and_execs_d_r(self):
         with mock.patch.object(os, "execvp") as execvp, \
@@ -212,6 +229,7 @@ class CliDetachAttachSeedTests(unittest.TestCase):
                 rc, out, err = self._run_main(None)
             self.assertEqual(rc, 0, err)
             self.assertIn("Started detached session 777.interaction-alpha", out)
+            self.assertIn("model: ", out)
             self.assertIn("ipythia -S alpha --attach", out)
             self.assertIn("screen -RR interaction-alpha", out)
             build_probe.assert_called_once()
@@ -221,6 +239,7 @@ class CliDetachAttachSeedTests(unittest.TestCase):
                 started.call_args.args[1],
                 ["python3", "-P", "-m", "pythia.interaction.cli", "--registry", str(reg), "-S", "alpha", "--seed"],
             )
+            self.assertEqual(started.call_args.kwargs.get("cwd"), os.getcwd())
             self.assertIsNotNone(started.call_args.kwargs.get("ready_check"))
             # Missing endpoint credential fails synchronously before spawning screen.
             with mock.patch("pythia.interaction.cli.default_registry_path", return_value=reg), \
@@ -325,6 +344,135 @@ class CliDetachAttachSeedTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("cannot be combined", err)
             self.assertIn("cannot be combined", err_file.read_text(encoding="utf-8"))
+
+    def test_main_pops_detach_cwd_and_applies_user_cwd_for_session(self):
+        orig_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            reg = root / "reg"
+            user_dir = root / "user-work"
+            other_dir = root / "screen-default"
+            user_dir.mkdir()
+            other_dir.mkdir()
+            observed_cwd = []
+            model = _Model(reg / "sess-cwd", _answer("ok"))
+
+            def fake_build(args, trace):
+                del args, trace
+                observed_cwd.append(os.getcwd())
+                return model
+
+            try:
+                os.chdir(other_dir)
+                with mock.patch.dict(os.environ, {DETACH_CWD_ENV: str(user_dir)}, clear=False), \
+                     mock.patch("pythia.interaction.cli._build_model", side_effect=fake_build):
+                    rc, _out, err = self._run_main([
+                        "--headless",
+                        "--registry", str(reg),
+                        "--mail", "none",
+                        "--wiki", "none",
+                        "-S", "sess-cwd",
+                        "--prompt", "hi",
+                    ])
+                    self.assertNotIn(DETACH_CWD_ENV, os.environ)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(observed_cwd, [str(user_dir)])
+                self.assertEqual(Path(os.getcwd()).resolve(), user_dir)
+                # Lock recorded the user's cwd too.
+                from pythia.interaction._save_lock import last as last_lock
+                self.assertEqual(
+                    (last_lock(cli_save_private_dir(reg / "sess-cwd")) or {}).get("cwd"),
+                    str(user_dir),
+                )
+                # Missing detach cwd fails cleanly and writes DETACH_ERROR_ENV.
+                err_file = root / "detach.err"
+                err_file.write_text("", encoding="utf-8")
+                missing = root / "gone"
+                with mock.patch.dict(
+                    os.environ,
+                    {DETACH_CWD_ENV: str(missing), DETACH_ERROR_ENV: str(err_file)},
+                    clear=False,
+                ):
+                    rc, _out, err = self._run_main(["--headless", "--prompt", "hi"])
+                    self.assertNotIn(DETACH_CWD_ENV, os.environ)
+                self.assertEqual(rc, 1)
+                self.assertIn("interaction CLI failed:", err)
+                self.assertIn("interaction CLI failed:", err_file.read_text(encoding="utf-8"))
+            finally:
+                os.chdir(orig_cwd)
+
+    def test_startup_notices_and_detach_echo_current_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cat = root / "catalog.ini"
+            cat.write_text(
+                "[catalog]\nversion = 4\n"
+                "[defaults]\nmodel = gemini-4-helium-xhigh\n",
+                encoding="utf-8",
+            )
+            save_prefix = root / "s"
+            model = _Model(save_prefix, _answer("done"))
+            # Catalog default selector differing from wire model echoes both.
+            with mock.patch("pythia.interaction.cli._build_model", return_value=model):
+                rc, _out, err = self._run_main([
+                    "--headless",
+                    "--model-catalog", str(cat),
+                    "--save", str(save_prefix),
+                    "--registry", "none",
+                    "--mail", "none",
+                    "--wiki", "none",
+                    "--prompt", "hi",
+                ])
+            self.assertEqual(rc, 0, err)
+            self.assertIn(
+                "[cli] Model: gemini-4-helium-xhigh (gemini-interactions / gemini-helium)",
+                err,
+            )
+            # Detached startup stdout also echoes the active model.
+            cmd = ["python3", "-m", "pythia.interaction.cli", "--model-catalog", str(cat), "--registry", str(root), "-S", "alpha", "-d"]
+            with mock.patch("pythia.interaction.cli.default_registry_path", return_value=root), \
+                 mock.patch("pythia.interaction.cli.shutil.which", return_value="/usr/bin/screen"), \
+                 mock.patch("pythia.interaction.cli.list_screens", return_value=()), \
+                 mock.patch("pythia.interaction.cli._command_line", return_value=cmd), \
+                 mock.patch("sys.argv", ["cli.py", "--model-catalog", str(cat), "--registry", str(root), "-S", "alpha", "-d"]), \
+                 mock.patch("pythia.interaction.cli._build_model", return_value=None), \
+                 mock.patch("pythia.interaction.cli.start_detached", return_value=ScreenSession("779.interaction-alpha", 779, "interaction-alpha", "Detached")):
+                rc, out, err = self._run_main(None)
+            self.assertEqual(rc, 0, err)
+            self.assertIn("model: gemini-4-helium-xhigh (gemini-interactions / gemini-helium)", out)
+            # Without user catalog defaults, pass-through reports server default + API.
+            with mock.patch("pythia.interaction.cli._build_model", return_value=_Model(root / "s-default", _answer("done"))):
+                rc, _out, err = self._run_main([
+                    "--headless",
+                    "--no-user-model-catalog",
+                    "--save", str(root / "s-default"),
+                    "--registry", "none",
+                    "--mail", "none",
+                    "--wiki", "none",
+                    "--prompt", "hi",
+                ])
+            self.assertEqual(rc, 0, err)
+            self.assertIn("[cli] Model: (server default) (chat-completions)", err)
+            # Selector equal to wire model omits redundant wire suffix.
+            with mock.patch("pythia.interaction.cli._build_model", return_value=_Model(root / "s-wire", _answer("done"))):
+                rc, _out, err = self._run_main([
+                    "--headless",
+                    "--no-user-model-catalog",
+                    "--endpoint-api", "chat-completions",
+                    "--endpoint-url", "http://127.0.0.1:8000/v1/chat/completions",
+                    "--endpoint-model", "served-dev",
+                    "--endpoint-auth", "none",
+                    "--save", str(root / "s-wire"),
+                    "--registry", "none",
+                    "--mail", "none",
+                    "--wiki", "none",
+                    "--prompt", "hi",
+                ])
+            self.assertEqual(rc, 0, err)
+            self.assertIn("[cli] Model: served-dev (chat-completions)", err)
+            # Bare raw args without binding/model/api omit the Model notice, while --model still echoes.
+            self.assertIsNone(cli._startup_model_description(cli._build_parser().parse_args([])))
+            self.assertEqual(cli._startup_model_description(cli._build_parser().parse_args(["--model", "m"])), "m")
 
     def test_unanswered_seed_is_retried_without_duplicating_user_item(self):
         base = [

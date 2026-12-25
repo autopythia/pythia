@@ -276,9 +276,9 @@ class ColdstartCompactorTests(unittest.TestCase):
             "(an earlier compaction). A summary template is in "
             "`.interaction/run.summary.md`; it covers no lines yet.\n\n"
             "The initial user message is on line 3:\n"
-            "<user-message>\nFix the bug.\n</user-message>\n\n"
+            "<user-message>\n  Fix the bug.\n</user-message>\n\n"
             "The latest user message is on line 11:\n"
-            "<user-message>\nNow the tests.\n</user-message>\n\n"
+            "<user-message>\n  Now the tests.\n</user-message>\n\n"
             "Read the summary, then the log's messages and anything else you need from it. "
             "Before you continue, fill in the summary to cover lines 1\u201312: keep exact "
             "paths, names and error messages, and change its first line to \"Covers lines "
@@ -436,7 +436,7 @@ class ColdstartCompactorTests(unittest.TestCase):
             context, tools=TOOLS))
         self.assertIn("lines 1\u20138; later lines continue from here.", pointer)
         self.assertIn("\n\nThe user message is on line 5:\n"
-                      "<user-message>\nFix the bug.\n</user-message>\n\n", pointer)
+                      "<user-message>\n  Fix the bug.\n</user-message>\n\n", pointer)
         for text in ("initial user message", "latest user message", "Old work.",
                      "An older pointer."):
             self.assertNotIn(text, pointer)
@@ -474,10 +474,10 @@ class ColdstartCompactorTests(unittest.TestCase):
                                       Message("user", "x" * 2_500), UserInteractionBoundary()))
         compactor = ColdstartCompactor(self.saved(context, cwd=self.root))
         result = compactor.compact(context, tools=TOOLS)
-        quotes = ("The initial user message is on line 3:\n<user-message>\n" + "y" * 2_000
-                  + "\n[100 more characters omitted]\n</user-message>",
-                  "The latest user message is on line 11:\n<user-message>\n" + "x" * 2_000
-                  + "\n[500 more characters omitted]\n</user-message>")
+        quotes = ("The initial user message is on line 3:\n<user-message>\n  " + "y" * 2_000
+                  + "\n  [100 more characters omitted]\n</user-message>",
+                  "The latest user message is on line 11:\n<user-message>\n  " + "x" * 2_000
+                  + "\n  [500 more characters omitted]\n</user-message>")
         for quote in quotes:
             self.assertIn(quote, _pointer(result))
         context.extend(result.context_items())
@@ -492,6 +492,24 @@ class ColdstartCompactorTests(unittest.TestCase):
         # inside its checkpoint, is never quoted.
         for quote in quotes:
             self.assertIn(quote, _pointer(again))
+
+    def test_multiline_user_messages_are_indented_inside_tags_with_empty_blank_lines(self):
+        body = "First line.\n\nSecond paragraph.\n</user-message>"
+        context = InteractionContext((
+            Init("session"),
+            Instructions("Agent prompt."),
+            Message("user", body),
+            UserInteractionBoundary(),
+            Message("assistant", "Working."),
+            ModelSampleBoundary(),
+        ))
+        pointer = _pointer(ColdstartCompactor(self.saved(context, cwd=self.root)).compact(
+            context, tools=TOOLS))
+        self.assertIn(
+            "The user message is on line 3:\n<user-message>\n"
+            "  First line.\n\n  Second paragraph.\n  </user-message>\n</user-message>",
+            pointer,
+        )
 
     def test_it_fails_unless_the_save_holds_the_context(self):
         context = InteractionContext(_history())
@@ -1054,7 +1072,7 @@ class CLITests(unittest.IsolatedAsyncioTestCase):
         # the pointer quotes it.
         [pointer] = request.model_items()
         self.assertTrue(is_coldstart_pointer(pointer))
-        self.assertIn("<user-message>\nnext\n</user-message>", pointer.content)
+        self.assertIn("<user-message>\n  next\n</user-message>", pointer.content)
         metadata = next(item for item in saved if isinstance(item, CompactionMetadata))
         self.assertEqual(metadata.protocol, "coldstart")
 

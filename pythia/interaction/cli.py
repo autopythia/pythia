@@ -74,6 +74,7 @@ from ._save_lock import describe as describe_save_holder
 from ._save_lock import holder as save_lock_holder
 from ._save_lock import take as take_save_lock
 from ._screen import AUTO_SEED_PROMPT
+from ._screen import DETACH_CWD_ENV
 from ._screen import DETACH_ERROR_ENV
 from ._screen import ScreenError
 from ._screen import attach_screen
@@ -4215,9 +4216,32 @@ def _relay_thinking(args) -> bool:
     return getattr(args, "model_api", None) == "claude-relay"
 
 
-def _startup_notices(state, args, save, config=None):
+def _startup_model_description(args, model: Optional[Model] = None) -> Optional[str]:
+    """Human-readable summary of the active model and endpoint API for startup notices."""
+    binding = getattr(args, "model_binding", None)
+    raw_selector = getattr(args, "model", None)
+    selector = raw_selector.strip() if isinstance(raw_selector, str) and raw_selector.strip() else None
+    raw_wire = binding.endpoint.model if binding is not None else initial_model_name(model)
+    wire = raw_wire.strip() if isinstance(raw_wire, str) and raw_wire.strip() else None
+    raw_api = binding.api if binding is not None else getattr(args, "model_api", None)
+    api = raw_api.strip() if isinstance(raw_api, str) and raw_api.strip() else None
+    name = selector or wire
+    if name is None and binding is None and api is None:
+        return None
+    shown = name or "(server default)"
+    if api is not None and wire is not None and wire != shown:
+        return f"{shown} ({api} / {wire})"
+    if api is not None:
+        return f"{shown} ({api})"
+    return shown
+
+
+def _startup_notices(state, args, save, config=None, model=None):
     for notice in save.notices:  # what preparing the save did, such as a migration
         state.notice(notice)
+    model_desc = _startup_model_description(args, model)
+    if model_desc is not None:
+        state.notice(f"Model: {model_desc}")
     reasoning = (getattr(args, "save_log_reasoning", "nil") if config is None
                  else config.get("save_log_reasoning"))
     state.notice(f"Save log: {save.shown}")
@@ -4349,7 +4373,7 @@ async def _run_headless(model, environment, args, path, *, trace=None, icron=Non
         lock=lock,
     )
     state.note_activity()
-    _startup_notices(state, args, save, config)
+    _startup_notices(state, args, save, config, model=model)
     if rebooted is not None:
         _carry_over(state, config, rebooted)
     loop = asyncio.get_running_loop()
@@ -4439,7 +4463,7 @@ async def _run(
         "automatic retries, and /cancel!! also cancels the retried attempt in flight. "
         "Ctrl-C/Ctrl-D is /exit!, and a second press /exit!!."
     )
-    _startup_notices(state, args, save, config)
+    _startup_notices(state, args, save, config, model=model)
     if rebooted is not None:
         _carry_over(state, config, rebooted)
     approval = getattr(args, "require_tool_approval", False)
@@ -4692,6 +4716,7 @@ def _detach_session(
             raise
     finally:
         close_model(probe)
+    launch_cwd = os.getcwd()
     child_argv = strip_detach_flags(_reboot_argv, value_options=parser_value_options(parser))
 
     def _child_ready(session) -> bool:
@@ -4702,9 +4727,16 @@ def _detach_session(
             and "phase" in holder
         )
 
-    started = start_detached(screen_name, child_argv, ready_check=_child_ready)
+    started = start_detached(
+        screen_name,
+        child_argv,
+        cwd=launch_cwd,
+        ready_check=_child_ready,
+    )
     flag = _attach_flag(args, save_path)
-    print(f"Started detached session {started.sty} (save: {save_path}).")
+    model_desc = _startup_model_description(args)
+    detail = f"model: {model_desc}, save: {save_path}" if model_desc else f"save: {save_path}"
+    print(f"Started detached session {started.sty} ({detail}).")
     print(f"Attach: ipythia {flag} --attach   (or: screen -RR {screen_name})")
     return 0
 
@@ -5239,8 +5271,9 @@ def _setup_services(
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     global _reboot_argv
-    # Popped immediately so subprocesses and /reboot never inherit it.
+    # Popped immediately so subprocesses and /reboot never inherit them.
     detach_error_file = os.environ.pop(DETACH_ERROR_ENV, None)
+    detach_cwd = os.environ.pop(DETACH_CWD_ENV, None)
     parser = _build_parser()
     args = parser.parse_args(argv)
     # Only a CLI run on the process's own arguments can run them again.
@@ -5254,6 +5287,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     lock = None
     migration_notice = None
     try:
+        if detach_cwd:
+            os.chdir(detach_cwd)
         if args.detach and args.attach:
             raise ValueError("--detach and --attach cannot be combined")
         if args.detach and args.headless:

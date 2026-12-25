@@ -17,6 +17,7 @@ from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 SCREEN_PREFIX = "interaction-"
 MAX_SCREEN_NAME_LEN = 50
+DETACH_CWD_ENV = "PYTHIA_DETACH_CWD"
 DETACH_ERROR_ENV = "PYTHIA_DETACH_ERROR_FILE"
 AUTO_SEED_PROMPT = (
     "This session was started with --seed=auto. Use icron to call help('motd') and orient "
@@ -220,6 +221,10 @@ def start_detached(
     os.close(fd)
     err_path = Path(err_name)
     env = {**os.environ, DETACH_ERROR_ENV: err_name}
+    if cwd is not None:
+        env[DETACH_CWD_ENV] = os.fspath(cwd)
+    else:
+        env.pop(DETACH_CWD_ENV, None)
     try:
         cmd = [screen_bin, "-dmS", screen_name, *child_argv]
         try:
@@ -299,6 +304,7 @@ def attach_screen(target: str, *, screen_bin: str = "screen") -> None:
 
 __all__ = [
     "AUTO_SEED_PROMPT",
+    "DETACH_CWD_ENV",
     "DETACH_ERROR_ENV",
     "MAX_SCREEN_NAME_LEN",
     "SCREEN_PREFIX",

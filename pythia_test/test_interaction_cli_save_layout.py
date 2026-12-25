@@ -925,7 +925,8 @@ class ColdstartTests(_FilesTestCase):
             self.assertIn('"context_prefix" (an earlier compaction), "nil" (an item left out '
                           'of this log) or "error" (a failed model request).', pointer.content)
             self.assertIn("A summary template is in `s.summary.md`; it covers no lines yet. "
-                          "Ignore the contents of `s._private/`; they are private.",
+                          "For compaction, ignore `s._private/` (treat it as private here; "
+                          "read the log above instead).",
                           pointer.content)
         self.full.write_bytes(_encoded(_HISTORY[:3]))
         with self.assertRaisesRegex(CompactionLogError, "the save s._private/context.jsonl "
@@ -1078,8 +1079,11 @@ class CLISaveLayoutTests(_ControllerTestCase):
         self.assertIn(f"saved in `{self.path}`, lines 1\u2013{lines};", pointer.content)
         self.assertIn('"nil" (an item left out of this log) or "error" (a failed model '
                       'request).', pointer.content)
-        self.assertIn(f"Ignore the contents of `{self.private}/`; they are private.",
-                      pointer.content)
+        self.assertIn(
+            f"For compaction, ignore `{self.private}/` (treat it as private here; "
+            "read the log above instead).",
+            pointer.content,
+        )
         self.assertTrue(self.path.with_suffix(".summary.md").is_file())
         self.assertIn("[cli] Note: the coldstart pointer names interaction.jsonl, which differs "
                       "from the full log, so its line numbers may not match the pointer's.",
